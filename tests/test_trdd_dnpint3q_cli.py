@@ -74,6 +74,36 @@ def test_class_replace_changing_one_method_still_applies(tmp_path):
     assert "return 2" not in f.read_text()
 
 
+def test_class_snippet_for_function_target_names_the_statement_kind(tmp_path):
+    """A one-class snippet for a function target says its one statement is a class_definition."""
+    f = tmp_path / "f.py"
+    f.write_text(OLD)
+    snippet = "class Replacement:\n    value = 1\n"
+    r = _run(tmp_path, "edit", "f.py", "--replace", "old_name", "--snippet", snippet)
+    assert r.returncode == 1, r.stderr
+    assert f.read_text() == OLD
+    assert (
+        "its one top-level statement is a class_definition, not a function definition"
+        in r.stderr
+    )
+    assert "has no definition line" not in r.stderr
+
+
+def test_function_snippet_for_class_target_names_the_statement_kind(tmp_path):
+    """A one-function snippet for a class target says its one statement is a function_definition."""
+    original = "class C:\n    value = 1\n"
+    f = tmp_path / "f.py"
+    f.write_text(original)
+    snippet = "def replacement():\n    return 1\n"
+    r = _run(tmp_path, "edit", "f.py", "--replace", "C", "--snippet", snippet)
+    assert r.returncode == 1, r.stderr
+    assert f.read_text() == original
+    assert (
+        "its one top-level statement is a function_definition, not a class definition"
+        in r.stderr
+    )
+
+
 def test_multi_edit_file_and_symlink_refused_before_writing(tmp_path):
     """Two entries, one a symlink to the other's file, exit 1 and write nothing."""
     f = tmp_path / "f.py"

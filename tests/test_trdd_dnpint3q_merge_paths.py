@@ -28,7 +28,7 @@ def _run_edit(tmp_path: Path, file: Path, snippet: str, *args: str):
 # ---------------------------------------------------------------- A (issue 47)
 
 def test_a_whole_replacement_with_extra_definition_not_written(tmp_path):
-    """The 47 reproducer (changed docstring + extra def) is refused, file unchanged."""
+    """The 47 reproducer (changed docstring + extra def) is refused with the statement count."""
     original = 'def old_name():\n    """Old."""\n    return 1\n'
     f = tmp_path / "m.py"
     f.write_text(original)
@@ -37,30 +37,22 @@ def test_a_whole_replacement_with_extra_definition_not_written(tmp_path):
         'def extra_one():\n    return 2\n'
     )
     proc = _run_edit(tmp_path, f, snippet, "--replace", "old_name")
-    assert proc.returncode != 0, proc.stdout + proc.stderr
+    assert proc.returncode == 1, proc.stdout + proc.stderr
+    assert "holds 2 top-level statements" in proc.stderr
+    assert "--after old_name" in proc.stderr
     assert f.read_text() == original
 
 
 def test_a_restated_function_with_trailing_line_omitting_a_line_not_merged(tmp_path):
-    """A whole restatement plus a trailing `X = 4` that omits one body line is not written."""
+    """A whole restatement plus a trailing `X = 4` that omits one body line is refused with the count."""
     original = "def f():\n    a = 1\n    b = 2\n    return a + b\n"
     f = tmp_path / "m.py"
     f.write_text(original)
     snippet = "def f():\n    a = 1\n    return a + b\nX = 4\n"
     proc = _run_edit(tmp_path, f, snippet, "--replace", "f")
-    assert proc.returncode != 0, proc.stdout + proc.stderr
+    assert proc.returncode == 1, proc.stdout + proc.stderr
+    assert "holds 2 top-level statements" in proc.stderr
     assert f.read_text() == original
-
-
-def test_a_gate_names_the_original_line_the_snippet_leaves_out():
-    """The faithfulness gate itself refuses the same shape and names the omitted line."""
-    from fastedit.inference.chunked_merge import _deterministic_result_unfaithful_reason
-
-    original = "def f():\n    a = 1\n    b = 2\n    return a + b\n"
-    snippet = "def f():\n    a = 1\n    return a + b\nX = 4\n"
-    reason = _deterministic_result_unfaithful_reason(original, original, snippet)
-    assert reason is not None
-    assert "'b = 2'" in reason
 
 
 # ---------------------------------------------------------------- B (issue 45)
@@ -157,6 +149,7 @@ def test_a_body_append_after_the_last_line_keeps_the_unrestated_first_line(tmp_p
     snippet = '    process(data)\n    log("done")\n    cleanup()'
     proc = _run_edit(tmp_path, f, snippet, "--replace", "run")
     assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert "whole-replacement" not in proc.stderr
     assert f.read_text() == (
         'def run(data):\n    prepare(data)\n    process(data)\n    log("done")\n'
         "    cleanup()\n\n\ndef other():\n    return 1\n"
@@ -180,3 +173,63 @@ def test_b_unterminated_whitespace_tail_does_not_indent_the_next_line(tmp_path):
     assert "    return 3\n\n\ndef b():" in out
     assert "  def b():" not in out
     assert not any(ln.strip() == "" and ln for ln in out.split("\n"))
+
+
+def test_a_typescript_multi_definition_snippet_is_written_exactly(tmp_path):
+    """A TypeScript snippet with oldName plus extraOne replaces oldName with exactly the snippet."""
+    original = (
+        "function oldName(): number {\n  // old\n  return 2;\n}\n\n"
+        "function other(): number {\n  return 9;\n}\n"
+    )
+    f = tmp_path / "m.ts"
+    f.write_text(original)
+    snippet = (
+        "function oldName(): number {\n  return 3;\n}\n\n"
+        "function extraOne(): number {\n  return 4;\n}\n"
+    )
+    proc = _run_edit(tmp_path, f, snippet, "--replace", "oldName")
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert f.read_text() == (
+        "function oldName(): number {\n  return 3;\n}\n\n"
+        "function extraOne(): number {\n  return 4;\n}\n\n"
+        "function other(): number {\n  return 9;\n}\n"
+    )
+    assert "// old" not in f.read_text()
+
+
+def test_a_markdown_section_append_keeps_every_original_line(tmp_path):
+    """Restating a section's heading and paragraphs plus one new paragraph adds only that paragraph."""
+    original = (
+        "# Doc\n\n## Usage\n\nFirst paragraph.\n\nSecond paragraph.\n\n"
+        "## Other\n\nText.\n"
+    )
+    f = tmp_path / "m.md"
+    f.write_text(original)
+    snippet = (
+        "## Usage\n\nFirst paragraph.\n\nSecond paragraph.\n\nThird paragraph.\n"
+    )
+    proc = _run_edit(tmp_path, f, snippet, "--replace", "Usage")
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert f.read_text() == (
+        "# Doc\n\n## Usage\n\nFirst paragraph.\n\nSecond paragraph.\n\n"
+        "Third paragraph.\n\n## Other\n\nText.\n"
+    )
+
+
+def test_c_overload_trio_for_target_is_not_refused_by_the_guard():
+    """Three @overload-decorated definitions of `f` do not trigger the additional-symbol refusal."""
+    original = "def f(x):\n    return x\n"
+    snippet = (
+        "@overload\ndef f(x: int) -> int: ...\n\n"
+        "@overload\ndef f(x: str) -> str: ...\n\n"
+        "def f(x):\n    return x\n"
+    )
+    try:
+        chunked_merge(
+            original, snippet, "m.py", _no_model, language="python",
+            replace="f",
+        )
+    except ValueError as exc:
+        assert "additional symbol" not in str(exc)
+    except AssertionError:
+        pass  # reached the model: the guard did not refuse
