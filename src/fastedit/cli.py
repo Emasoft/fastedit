@@ -666,6 +666,7 @@ def _try_deterministic_replace(path, original_code, original_lines, snippet, rep
     from .data_gen.ast_analyzer import validate_parse
     from .inference.chunked_merge import (
         _MAX_SNIPPET_CHARS,
+        _SNIPPET_HEAD_KINDS,
         ChunkedMergeResult,
         _deterministic_result_unfaithful_reason,
         _normalize_merged_eol,
@@ -776,8 +777,56 @@ def _try_deterministic_replace(path, original_code, original_lines, snippet, rep
     # original_lines outside [func_start:func_end] are never touched.
     line_ending = detect_line_ending(original_code)
 
+    # Issue #47: a marker-free snippet holding SEVERAL top-level definitions
+    # (the target's new definition plus a second one) is not a partial edit
+    # of the target. The text-match used to bind its anchors to the target's
+    # lines and write a merge that kept the old docstring beside the new one
+    # (exit 0). The decision is made on the snippet's SHAPE by the AST, before
+    # any text-match: a snippet with several definitions skips it and meets
+    # the definition floor and the direct swap below (which refuses Python
+    # multi-statement snippets with the statement-count message). WHY an AST
+    # gate and not a faithfulness-battery rule: every battery refusal reroutes
+    # the edit to the next path, which writes a body-only snippet as the whole
+    # new body and loses unrestated lines with exit 0 (a legitimate in-body
+    # append lost `prepare(data)`), and indentation cannot tell them apart in
+    # formats whose body is not indented (Markdown, TOML, YAML).
+    # Only a CODE definition is gated: a format symbol or a call-expression
+    # symbol (its spec) keeps the text-match, and so does a keep-marker snippet.
+    from .inference.ast_utils import _CALL_SYMBOL_SPECS, _FORMAT_SYMBOL_SPECS
+    format_spec = _FORMAT_SYMBOL_SPECS.get(language or "")
+    call_spec = _CALL_SYMBOL_SPECS.get(language or "")
+    multi_definition_snippet = False
+    if (
+        target_node.kind in _SNIPPET_HEAD_KINDS
+        and format_spec is None
+        and not (call_spec is not None and target_node.kind == call_spec.kind)
+        and not snippet_has_keep_marker(snippet, original_func, language)
+    ):
+        if language == "python":
+            top_nodes = _python_snippet_top_level_nodes(snippet)
+            multi_definition_snippet = len(top_nodes) > 1 and any(
+                n.type in (
+                    "function_definition", "class_definition",
+                    "decorated_definition",
+                )
+                for n in top_nodes
+            )
+        else:
+            top_defs = [
+                n for n in get_ast_map_from_source(
+                    snippet, f"snippet{path.suffix}", language,
+                ) or []
+                if n.parent is None and n.kind in _SNIPPET_HEAD_KINDS
+            ]
+            multi_definition_snippet = (
+                len(top_defs) >= 2 and len({n.name for n in top_defs}) >= 2
+            )
+
     # Try deterministic text-match first
-    edited = deterministic_edit(original_func, snippet)
+    edited = (
+        None if multi_definition_snippet
+        else deterministic_edit(original_func, snippet)
+    )
     if edited is not None:
         # Issue #1 (hole 1): the CLI text-match path used to return the
         # editor's output with only a parse check. A parse cannot see
@@ -902,12 +951,8 @@ def _try_deterministic_replace(path, original_code, original_lines, snippet, rep
     # actual target symbol was destroyed. For python, tighten the check with
     # an AST-based single-definition test; other languages keep the
     # line-regex floor only (no AST refinement is defined for them).
-    _DEFINITION_KINDS = {
-        "function", "method", "class", "interface", "struct", "enum",
-        "trait", "protocol", "module", "object", "impl",
-    }
     # Issue #1 part A: B3 format symbols (markdown section, json key, css
-    # rule, toml table, ...) are NOT code definitions, so _DEFINITION_KINDS
+    # rule, toml table, ...) are NOT code definitions, so the definition kinds
     # never matched them and a heading-omitting markdown --replace snippet
     # spliced over the whole section span — deleting the heading and every
     # body line the snippet did not restate, reported as success. Their
@@ -919,15 +964,12 @@ def _try_deterministic_replace(path, original_code, original_lines, snippet, rep
     # call's first line is the line that NAMES the block (``it("...", () => {``),
     # so a body-only --replace snippet would delete it. The spec table, not
     # the kind string, decides: one declarative lookup per language.
-    from .inference.ast_utils import _CALL_SYMBOL_SPECS, _FORMAT_SYMBOL_SPECS
-    format_spec = _FORMAT_SYMBOL_SPECS.get(language or "")
-    call_spec = _CALL_SYMBOL_SPECS.get(language or "")
     if format_spec is not None:
         definition_line_required = format_spec.definition_line_required
     elif call_spec is not None and target_node.kind == call_spec.kind:
         definition_line_required = call_spec.definition_line_required
     else:
-        definition_line_required = target_node.kind in _DEFINITION_KINDS
+        definition_line_required = target_node.kind in _SNIPPET_HEAD_KINDS
     has_def = _snippet_has_any_definition(
         snippet, ext=path.suffix, first_original_line=original_lines[func_start]
     )
@@ -952,9 +994,18 @@ def _try_deterministic_replace(path, original_code, original_lines, snippet, rep
                 if name_node is not None:
                     first_def_name = name_node.text.decode("utf-8")
                     break
-            # One statement of the wrong kind keeps the original message: the
-            # statement count only explains a snippet holding several.
-            if len(snippet_nodes) != 1 and first_def_name is not None:
+            # One statement of the wrong kind (a class snippet for a function
+            # target): the statement count does not apply, so name the
+            # statement's own node type against the target's kind.
+            if len(snippet_nodes) == 1:
+                raise ValueError(
+                    f"snippet for '{replace_sym}' (kind: {target_node.kind}) is "
+                    f"not a replacement for it: its one top-level statement is a "
+                    f"{snippet_nodes[0].type}, not a {target_node.kind} "
+                    f"definition. Pass the full replacement including the "
+                    f"definition line, or use --after to insert."
+                )
+            if len(snippet_nodes) > 1 and first_def_name is not None:
                 raise ValueError(
                     f"snippet for '{replace_sym}' (kind: {target_node.kind}) holds "
                     f"{len(snippet_nodes)} top-level statements, but one --replace "
