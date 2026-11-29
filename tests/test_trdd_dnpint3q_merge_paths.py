@@ -144,3 +144,39 @@ def test_c_extra_top_level_definition_keeps_the_batch_message():
             original, snippet, "m.py", _no_model, language="python",
             replace="old_name",
         )
+
+
+def test_a_body_append_after_the_last_line_keeps_the_unrestated_first_line(tmp_path):
+    """Appending a statement inside the body after its last line loses no original line."""
+    original = (
+        'def run(data):\n    prepare(data)\n    process(data)\n    log("done")\n\n\n'
+        "def other():\n    return 1\n"
+    )
+    f = tmp_path / "m.py"
+    f.write_text(original)
+    snippet = '    process(data)\n    log("done")\n    cleanup()'
+    proc = _run_edit(tmp_path, f, snippet, "--replace", "run")
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert f.read_text() == (
+        'def run(data):\n    prepare(data)\n    process(data)\n    log("done")\n'
+        "    cleanup()\n\n\ndef other():\n    return 1\n"
+    )
+
+
+def test_c_definition_placed_before_the_target_is_an_extra_not_a_rename():
+    """`def helper` followed by `def old_name` for replace='old_name' is refused as an extra."""
+    original = "def old_name():\n    return 1\n"
+    snippet = "def helper():\n    return 0\n\n\ndef old_name():\n    return 2\n"
+    with pytest.raises(ValueError, match="additional symbol"):
+        chunked_merge(
+            original, snippet, "m.py", _no_model, language="python",
+            replace="old_name",
+        )
+
+
+def test_b_unterminated_whitespace_tail_does_not_indent_the_next_line(tmp_path):
+    """A final whitespace-only snippet line without a terminator leaves no stray spaces."""
+    out = _after(tmp_path, "def mid():\n    return 3\n  ")
+    assert "    return 3\n\n\ndef b():" in out
+    assert "  def b():" not in out
+    assert not any(ln.strip() == "" and ln for ln in out.split("\n"))
