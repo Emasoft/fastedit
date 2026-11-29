@@ -15,12 +15,12 @@ from __future__ import annotations
 import shlex
 from typing import NamedTuple
 
-from .mcp.backup import _MAX_BACKUPS_PER_FILE, BackupStore
+from .backup_limits import MAX_BACKUP_AGE_SECS, MAX_BACKUPS_PER_FILE
 
-# Issue 49: the undo-history limits quoted in the help come from the store's own
-# constants, so the text cannot drift from the behavior.
-_KEPT_BACKUPS = _MAX_BACKUPS_PER_FILE
-_KEPT_HOURS = BackupStore._MAX_AGE_SECS // 3600
+# Issue 49: the undo-history limits quoted in the help come from backup_limits (the
+# module the store enforces them from), so the text cannot drift from the behavior.
+_KEPT_BACKUPS = MAX_BACKUPS_PER_FILE
+_KEPT_HOURS = MAX_BACKUP_AGE_SECS // 3600
 
 
 class Example(NamedTuple):
@@ -97,7 +97,7 @@ COMMANDS: tuple[Command, ...] = (
                     "edit's change. --base all diffs against the OLDEST surviving backup —",
                     "every change still in the undo history; use it to detect losses across",
                     f"multiple edits. The history is the newest {_KEPT_BACKUPS} backups of a file for {_KEPT_HOURS} hours;",
-                    "a note on stderr counts the older edits dropped from it.",
+                    "a note on stderr counts the older edits dropped from it by the cap or by expiry.",
                 ),
             ),
         ),
@@ -573,7 +573,8 @@ _BEST_PRACTICES = Section(
         "  diff' afterwards. Default base is the last edit's change; after SEVERAL",
         "  edits run 'fastedit diff --base all' — it diffs against the oldest surviving",
         "  backup so a loss from an earlier edit stays visible (loss detection); edits",
-        "  older than the backup window are not shown (a note on stderr counts them).",
+        "  older than the backup window are not shown (a note on stderr counts the",
+        "  ones dropped by the cap or by expiry).",
         "  Run 'fastedit undo' right after any edit you are unsure about — backups are",
         f"  {_KEPT_BACKUPS}-deep/{_KEPT_HOURS}h.",
         "  Treat --force as a deliberate decision: it skips the delete caller check, not",
@@ -605,7 +606,7 @@ _TROUBLESHOOTING = Section(
         "  the last edit); after SEVERAL edits use 'fastedit diff --base all' — every",
         "  change still in the undo history, for loss detection across edits. The",
         f"  history is the newest {_KEPT_BACKUPS} backups of a file for {_KEPT_HOURS} hours; a note on",
-        "  stderr counts the older edits dropped from it.",
+        "  stderr counts the older edits dropped from it by the cap or by expiry.",
         "  \"Model not found locally\" — run 'fastedit pull --model mlx-8bit' (Apple",
         "  Silicon) or 'fastedit pull --model bf16' (Linux/GPU).",
         "  Anything else: run 'fastedit doctor'.",
