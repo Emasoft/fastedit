@@ -1542,3 +1542,39 @@ class TestPipedRun:
         )
         assert result.returncode == 0, result.stderr
         assert "local clone: none detected" in result.stdout
+
+
+class TestCheckoutInstallWarning:
+    """Issue 44: an install from a checkout makes the user-wide fastedit run that live tree."""
+
+    _WARNING = "the user-wide 'fastedit' becomes an editable install of THIS working tree"
+
+    def test_checkout_dry_run_warns_on_stderr_only(self) -> None:
+        """Checkout mode, dry-run: one warning on stderr naming the tree, none on stdout."""
+        result = run("--dry-run", "--no-model")
+        assert result.returncode == 0, result.stderr
+        assert self._WARNING in result.stderr
+        assert str(REPO_ROOT) in result.stderr
+        assert "uncommitted edits included" in result.stderr
+        assert "uv run fastedit" in result.stderr
+        assert self._WARNING not in result.stdout
+
+    def test_standalone_copy_does_not_warn(self, tmp_path: Path) -> None:
+        """A standalone copy installs the managed clone, so it prints no warning."""
+        home = tmp_path / "warn-home"
+        home.mkdir()
+        script_copy = tmp_path / "standalone" / "install-dev.sh"
+        script_copy.parent.mkdir()
+        shutil.copyfile(SCRIPT, script_copy)
+        script_copy.chmod(0o755)
+        env = {**_stub_toolchain(tmp_path), "HOME": str(home)}
+        result = run("--dry-run", "--no-model", env_extra=env, script=script_copy)
+        assert result.returncode == 0, result.stderr
+        assert self._WARNING not in result.stdout + result.stderr
+
+    def test_revert_and_check_do_not_warn(self) -> None:
+        """--revert and --check run from the checkout but install nothing from it: no warning."""
+        for flags in (("--revert", "--dry-run"), ("--check",)):
+            result = run(*flags)
+            assert result.returncode == 0, result.stderr
+            assert self._WARNING not in result.stdout + result.stderr
