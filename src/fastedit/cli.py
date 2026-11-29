@@ -795,32 +795,17 @@ def _try_deterministic_replace(path, original_code, original_lines, snippet, rep
     from .inference.ast_utils import _CALL_SYMBOL_SPECS, _FORMAT_SYMBOL_SPECS
     format_spec = _FORMAT_SYMBOL_SPECS.get(language or "")
     call_spec = _CALL_SYMBOL_SPECS.get(language or "")
-    multi_definition_snippet = False
-    if (
-        target_node.kind in _SNIPPET_HEAD_KINDS
-        and format_spec is None
-        and not (call_spec is not None and target_node.kind == call_spec.kind)
-        and not snippet_has_keep_marker(snippet, original_func, language)
-    ):
-        if language == "python":
-            top_nodes = _python_snippet_top_level_nodes(snippet)
-            multi_definition_snippet = len(top_nodes) > 1 and any(
-                n.type in (
-                    "function_definition", "class_definition",
-                    "decorated_definition",
-                )
-                for n in top_nodes
-            )
-        else:
-            top_defs = [
-                n for n in get_ast_map_from_source(
-                    snippet, f"snippet{path.suffix}", language,
-                ) or []
-                if n.parent is None and n.kind in _SNIPPET_HEAD_KINDS
-            ]
-            multi_definition_snippet = (
-                len(top_defs) >= 2 and len({n.name for n in top_defs}) >= 2
-            )
+    # Issue #47 remainder: the shape gate is shared with chunked_merge (the
+    # MCP path) so both surfaces read a snippet alike. It counts top-level
+    # UNITS, not only definitions (a TypeScript function plus a trailing
+    # `const` is several units), and applies only when the snippet starts at
+    # the target definition's own level: a body snippet sits deeper, and its
+    # nested def plus statements is an in-body edit for the text-match.
+    from .inference.chunked_merge import _multi_unit_replace_snippet
+    multi_definition_snippet = _multi_unit_replace_snippet(
+        snippet, target_node, original_func, original_lines[func_start],
+        language, str(path),
+    ) is not None
 
     # Try deterministic text-match first
     edited = (
@@ -1006,13 +991,24 @@ def _try_deterministic_replace(path, original_code, original_lines, snippet, rep
                     f"definition line, or use --after to insert."
                 )
             if len(snippet_nodes) > 1 and first_def_name is not None:
+                # Request E (issue #47 follow-up): "--after <name>" is the
+                # wrong place for an import; when the extra statements hold
+                # one, name --after-imports too (the import node types come
+                # from the declarative per-language table).
+                from .data_gen.ast_analyzer import _IMPORT_NODE_TYPES
+                import_types = _IMPORT_NODE_TYPES.get(language, set())
+                imports_hint = (
+                    " (imports go in with --after-imports)"
+                    if any(n.type in import_types for n in snippet_nodes)
+                    else ""
+                )
                 raise ValueError(
                     f"snippet for '{replace_sym}' (kind: {target_node.kind}) holds "
                     f"{len(snippet_nodes)} top-level statements, but one --replace "
                     f"takes exactly one definition. Keep the replacement of "
                     f"'{replace_sym}' (its first definition, '{first_def_name}') in "
                     f"this edit and insert the other statements with "
-                    f"--after {first_def_name} in a second edit."
+                    f"--after {first_def_name}{imports_hint} in a second edit."
                 )
         raise ValueError(
             f"snippet for '{replace_sym}' (kind: {target_node.kind}) has no definition "
