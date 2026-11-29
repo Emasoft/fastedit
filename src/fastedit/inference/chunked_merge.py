@@ -502,6 +502,11 @@ def _deterministic_result_is_faithful(
     return reason is None
 
 
+def _leading_ws(line: str) -> int:
+    """Length of the raw leading whitespace of ``line``."""
+    return len(line) - len(line.lstrip())
+
+
 def _deterministic_result_unfaithful_reason(
     original_func: str,
     edited: str,
@@ -547,9 +552,11 @@ def _deterministic_result_unfaithful_reason(
         ci += 1
 
     tokens: list[tuple[str, int | None, str | None]] = []
+    token_raw: list[str] = []  # the snippet's raw line behind each token
     for kind, _si, orig_idx, line in classified:
         if kind == "blank":
             continue
+        token_raw.append(line)
         if kind == "marker":
             tokens.append(("marker", None, None))
         elif kind == "context" and orig_idx in content_idx:
@@ -573,23 +580,45 @@ def _deterministic_result_unfaithful_reason(
     if not any(t[0] == "marker" for t in tokens):
         orig, _orig_raw = _raw_content_lines(original_func)
         # Issue #47: a snippet whose last context anchor binds the target's
-        # LAST content line and that declares new content AFTER it continues
-        # past the target — it is a whole replacement (the restated function
-        # plus what follows). The anchored merge kept every original line the
-        # snippet did not restate (a changed docstring survived beside its
-        # edit) and ratified it with 0 tokens because no rule covered a
-        # snippet with more than one new line. Such a snippet must anchor
-        # EVERY original content line; otherwise refuse and name the first
-        # one left out. Prepending (new lines before the first anchor) is
-        # not covered on purpose.
+        # LAST content line and that declares new content AFTER it, OUTSIDE
+        # the target, continues past the target — it is a whole replacement
+        # (the restated function plus what follows). The anchored merge kept
+        # every original line the snippet did not restate (a changed
+        # docstring survived beside its edit) and ratified it with 0 tokens
+        # because no rule covered a snippet with more than one new line.
+        # Such a snippet must anchor EVERY original content line; otherwise
+        # refuse and name the first one left out. Prepending (new lines
+        # before the first anchor) is not covered on purpose.
+        # WHY "outside" is judged by indentation: a legitimate PARTIAL edit
+        # appends a statement INSIDE the body after the target's last line
+        # (`process / log / cleanup()` for a function ending in `log`). The
+        # first version of this rule fired on any new line after the last
+        # anchor, refused that edit, and a later body-only path then wrote
+        # the function without its unrestated first line (data loss). A new
+        # line belongs to the target only if it is indented deeper than the
+        # target's own first line; offsets are taken in the snippet's own
+        # coordinates (the snippet may be written at another indentation).
         last_context_pos = max(
             (p for p, t in enumerate(tokens) if t[0] == "context"), default=None,
         )
+        continues_past_target = False
         if (
             last_context_pos is not None
             and tokens[last_context_pos][1] == len(orig) - 1
-            and any(t[0] == "new" for t in tokens[last_context_pos + 1:])
         ):
+            orig_content_raw = [
+                ln for ln in raw_lines if ln.strip() and not _is_marker_line(ln)
+            ]
+            offset = _leading_ws(token_raw[last_context_pos]) - _leading_ws(
+                orig_content_raw[tokens[last_context_pos][1]]
+            )
+            def_indent = _leading_ws(orig_content_raw[0]) + offset
+            continues_past_target = any(
+                t[0] == "new" and _leading_ws(token_raw[p]) <= def_indent
+                for p, t in enumerate(tokens)
+                if p > last_context_pos
+            )
+        if continues_past_target:
             anchored = {t[1] for t in tokens if t[0] == "context"}
             for i, line in enumerate(orig):
                 if i not in anchored:
@@ -3313,24 +3342,31 @@ _SNIPPET_HEAD_KINDS = frozenset({
 
 def _snippet_head_definition(
     snippet: str, file_path: str, language: str | None,
-) -> tuple[str | None, set[str]]:
-    """Name of the snippet's first top-level definition and its member names.
+) -> tuple[str | None, set[str], list[str]]:
+    """Name of the snippet's first top-level definition, its members, all top-level names.
 
     TRDD-DNPINT3Q (C): the ``replace=`` guard reads the head definition as
     the target's replacement, whatever it is named. Members are the nodes
     whose ``parent`` is the head (a method of class ``T`` has parent ``T``).
-    Returns ``(None, set())`` when the snippet has no top-level definition.
+    The third item lists every top-level definition name in the snippet (one
+    parse), so the guard can tell a rename from a head that is a DIFFERENT
+    definition placed before the target. Returns ``(None, set(), [])`` when
+    the snippet has no top-level definition.
     """
     nodes = get_ast_map_from_source(
         snippet, f"snippet{os.path.splitext(file_path)[1]}", language,
     ) or []
-    head = next(
-        (n for n in nodes if n.parent is None and n.kind in _SNIPPET_HEAD_KINDS),
-        None,
+    top = [
+        n for n in nodes if n.parent is None and n.kind in _SNIPPET_HEAD_KINDS
+    ]
+    if not top:
+        return None, set(), []
+    head = top[0]
+    return (
+        head.name,
+        {n.name for n in nodes if n.parent == head.name},
+        [n.name for n in top],
     )
-    if head is None:
-        return None, set()
-    return head.name, {n.name for n in nodes if n.parent == head.name}
 
 
 def chunked_merge(
@@ -3571,6 +3607,11 @@ def chunked_merge(
             # lines after, 1) in total. A snippet without edge blank lines
             # produces exactly the old output (one before, the file's own
             # blanks or one after).
+            # A final snippet part that is whitespace-only and has NO line
+            # terminator ("x\n  ") is not a blank line: counted as one, it
+            # was glued onto the next original line as stray indentation.
+            if snippet_parts and not snippet_parts[-1].strip() and not snippet_parts[-1].endswith(("\n", "\r")):
+                snippet_parts = snippet_parts[:-1]
             snippet_has_leading_blank = bool(snippet_parts) and snippet_parts[0].strip() == ""
             separator = (
                 []
@@ -3648,16 +3689,21 @@ def chunked_merge(
     if replace:
         extras = _top_level_extras(snippet, language, replace)
         if extras:
-            # TRDD-DNPINT3Q (C): the snippet's first top-level definition
-            # IS the target's replacement, renamed or not — `_top_level_extras`
-            # only excludes the NAME of the target, so a single renamed
-            # definition was refused as "defines additional symbol(s)
-            # ['new_name']", a message naming the wrong cause. Only what
-            # remains after the head definition is an extra.
-            head_name, head_members = _snippet_head_definition(
+            # TRDD-DNPINT3Q (C): when the target is renamed, the snippet's
+            # first top-level definition IS the target's replacement —
+            # `_top_level_extras` only excludes the NAME of the target, so a
+            # single renamed definition was refused as "defines additional
+            # symbol(s) ['new_name']", a message naming the wrong cause.
+            # The head is excluded ONLY for a true rename (the target's bare
+            # name is not among the snippet's top-level names): `def helper`
+            # FOLLOWED by `def old_name` also has a head not named like the
+            # target, but there the head is an extra, and excluding it let
+            # an added definition through the guard.
+            head_name, head_members, top_names = _snippet_head_definition(
                 snippet, file_path, language,
             )
-            extras = [e for e in extras if e != head_name]
+            if replace.rsplit(".", 1)[-1] not in top_names:
+                extras = [e for e in extras if e != head_name]
             if extras and all(e in head_members for e in extras):
                 # Members nested in the head definition: the model path
                 # merges a whole class and would drop every member the
