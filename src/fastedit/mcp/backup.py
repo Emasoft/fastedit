@@ -13,6 +13,7 @@ import logging
 import os
 import re
 import stat
+import sys
 import tempfile
 import time
 from collections.abc import Iterator
@@ -547,6 +548,27 @@ def _fsync_directory(directory: Path) -> None:
         os.close(dfd)
 
 
+def _resolve_write_target(path: str | Path) -> Path:
+    """The file a write to *path* must change: a symlink's target, never the link.
+
+    Issue 42: a temp file renamed over *path* replaces the directory entry
+    *path* names, so renaming onto a symlink turned the link into a regular
+    file and left its target unedited -- the file was silently forked. Every
+    writer that renames over a user path resolves it here first, so the
+    backup, the temp, the kept mode, the stat guard and the rename all act on
+    the file the link points to. For a path that is not a symlink this is the
+    same file under its canonical spelling.
+
+    When *path* itself is a symlink a note goes to stderr, so the user sees
+    that a file under another name changed. It is a print, not a log call:
+    the CLI configures no logging, so a logger message would never be shown.
+    """
+    target = Path(os.path.realpath(path))
+    if os.path.islink(path):
+        print(f"note: {path} is a symlink; writing its target {target}", file=sys.stderr)
+    return target
+
+
 def _atomic_write(
     path: Path,
     content: str | bytes,
@@ -618,14 +640,9 @@ def _atomic_write(
             destination changed on disk since it was captured. The temp
             file is cleaned up; the destination is untouched.
     """
-    # Issue 42: write THROUGH a symlink, never over it. The temp + rename
-    # below replaces whatever directory entry ``path`` names, so renaming
-    # onto a symlink turned the link into a regular file and left its
-    # target unedited, silently forking the file. Resolving first makes the
-    # backup, the temp, the mode, the stat guard and the rename all act on
-    # the file the link points to; for a path that is not a symlink it is
-    # the same file under its canonical spelling.
-    path = Path(os.path.realpath(path))
+    # Issue 42: write THROUGH a symlink, never over it (see
+    # _resolve_write_target); every step below then acts on the target.
+    path = _resolve_write_target(path)
     if backups is not None and path.exists():
         # B22: raw bytes -- the store never decodes, so the backup is
         # exactly what is on disk, whatever the codec.
