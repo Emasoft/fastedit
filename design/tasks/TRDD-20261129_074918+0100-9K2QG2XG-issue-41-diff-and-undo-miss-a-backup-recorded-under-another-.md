@@ -1,10 +1,10 @@
 ---
 trdd-id: 9K2QG2XG
 title: issue 41 diff and undo miss a backup recorded under another spelling of the path
-column: backburner
+column: dev
 status: tasked
 created: 2026-11-29T07:49:18+0100
-updated: 2026-11-29T07:49:18+0100
+updated: 2026-11-29T07:53:31+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix
@@ -36,3 +36,4 @@ Key every backup by `os.path.realpath(file_path)`, in `_hash`, the one function 
 ## Approval log
 
 - 2026-11-29T07:49:18+0100 — MANDATE issued by main-agent@fastedit (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
+- 2026-11-29T07:53:31+0100 — column → dev by main-agent@fastedit. fix 7261327 and tests in progress
