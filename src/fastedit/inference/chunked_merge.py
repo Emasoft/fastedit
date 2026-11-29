@@ -3748,10 +3748,23 @@ def chunked_merge(
             if snippet_parts and not snippet_parts[-1].strip() and not snippet_parts[-1].endswith(("\n", "\r")):
                 snippet_parts = snippet_parts[:-1]
             snippet_has_leading_blank = bool(snippet_parts) and snippet_parts[0].strip() == ""
+            # Issue #57: a snippet with no leading blank line got ONE blank line
+            # before it even where the file separates its definitions with two
+            # (PEP 8), while the seam after it kept the file's own two. The
+            # leading seam now mirrors the file's own gap after the anchor
+            # (at least one), so both seams match without any per-language
+            # rule. At end of file there is no gap to read: one blank line.
+            file_gap_after = next(
+                (i for i, ln in enumerate(after_lines) if ln.strip()), 0,
+            )
             separator = (
                 []
                 if snippet_has_leading_blank
-                else ([line_ending] if before and before[-1].strip() != "" else [])
+                else (
+                    [line_ending] * max(1, file_gap_after)
+                    if before and before[-1].strip() != ""
+                    else []
+                )
             )
             trailing = []
             # Only blank lines after the anchor (end of file) keep the old
