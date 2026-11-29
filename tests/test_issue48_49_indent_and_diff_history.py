@@ -126,7 +126,7 @@ def test_issue49_diff_base_all_notes_dropped_edits(tmp_path):
     assert result.returncode == 0, result.stderr
     assert "+x6 = 600" in result.stdout
     assert "note:" not in result.stdout
-    assert "1 older edit" in result.stderr
+    assert "1 earlier edit" in result.stderr
     assert "newest 5 backups" in result.stderr
     assert "24 hours" in result.stderr
 
