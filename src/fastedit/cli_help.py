@@ -15,6 +15,13 @@ from __future__ import annotations
 import shlex
 from typing import NamedTuple
 
+from .mcp.backup import _MAX_BACKUPS_PER_FILE, BackupStore
+
+# Issue 49: the undo-history limits quoted in the help come from the store's own
+# constants, so the text cannot drift from the behavior.
+_KEPT_BACKUPS = _MAX_BACKUPS_PER_FILE
+_KEPT_HOURS = BackupStore._MAX_AGE_SECS // 3600
+
 
 class Example(NamedTuple):
     """One example command: ``argv`` is the parse-checked truth, ``explanation``
@@ -87,9 +94,10 @@ COMMANDS: tuple[Command, ...] = (
                     "Read-only; safe to run anytime; never consumes the undo history.",
                     "'No backup recorded' just means no fastedit edit ran on that file yet.",
                     "Default base (--base last) = the NEWEST backup, i.e. exactly the last",
-                    "edit's change. --base all diffs against the OLDEST backup — every",
-                    "change still in the undo history; use it to detect losses across",
-                    "multiple edits.",
+                    "edit's change. --base all diffs against the OLDEST surviving backup —",
+                    "every change still in the undo history; use it to detect losses across",
+                    f"multiple edits. The history is the newest {_KEPT_BACKUPS} backups of a file for {_KEPT_HOURS} hours;",
+                    "a note on stderr counts the older edits dropped from it.",
                 ),
             ),
         ),
@@ -361,7 +369,7 @@ COMMANDS: tuple[Command, ...] = (
                 ("undo", "app.py"),
                 (
                     "Pops the newest backup, restores it byte-for-byte and prints the reverted",
-                    "diff. Repeat to step back further — bounded by the 5-deep/24h backup window.",
+                    f"diff. Repeat to step back further — bounded by the {_KEPT_BACKUPS}-deep/{_KEPT_HOURS}h backup window.",
                 ),
             ),
         ),
@@ -563,10 +571,11 @@ _BEST_PRACTICES = Section(
         "  Read before writing: 'fastedit read' shows the exact symbol names and ranges.",
         "  Preview first: --dry-run (rename, rename-all, move-to-file), and 'fastedit",
         "  diff' afterwards. Default base is the last edit's change; after SEVERAL",
-        "  edits run 'fastedit diff --base all' — it diffs against the oldest backup",
-        "  so a loss from an earlier edit stays visible (loss detection).",
+        "  edits run 'fastedit diff --base all' — it diffs against the oldest surviving",
+        "  backup so a loss from an earlier edit stays visible (loss detection); edits",
+        "  older than the backup window are not shown (a note on stderr counts them).",
         "  Run 'fastedit undo' right after any edit you are unsure about — backups are",
-        "  5-deep/24h.",
+        f"  {_KEPT_BACKUPS}-deep/{_KEPT_HOURS}h.",
         "  Treat --force as a deliberate decision: it skips the delete caller check, not",
         "  validation.",
         "  Start with 'fastedit doctor' when anything misbehaves.",
@@ -594,7 +603,9 @@ _TROUBLESHOOTING = Section(
         "  after/--insert-before anchor must equal one line's full stripped content.",
         "  Verify what an edit changed with 'fastedit diff' (base: the newest backup =",
         "  the last edit); after SEVERAL edits use 'fastedit diff --base all' — every",
-        "  change still in the undo history, for loss detection across edits.",
+        "  change still in the undo history, for loss detection across edits. The",
+        f"  history is the newest {_KEPT_BACKUPS} backups of a file for {_KEPT_HOURS} hours; a note on",
+        "  stderr counts the older edits dropped from it.",
         "  \"Model not found locally\" — run 'fastedit pull --model mlx-8bit' (Apple",
         "  Silicon) or 'fastedit pull --model bf16' (Linux/GPU).",
         "  Anything else: run 'fastedit doctor'.",
