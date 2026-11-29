@@ -138,11 +138,10 @@ def test_cli_undo_never_restores_another_folder_file(tmp_path, backup_dir):
 
 
 def test_cli_diff_and_undo_through_a_symlinked_file(tmp_path, backup_dir):
-    """diff and undo of a symlinked file find the backup its edit recorded.
+    """An edit through a symlink writes the target; diff and undo agree.
 
-    The edit replaces the link with a regular file, so a key that followed
-    the link would name the target before the edit and the link path after
-    it; the key resolves the folder only.
+    Edits write THROUGH a link (issue 42), so the link and its target are
+    one file with one backup history, reachable under either name.
     """
     real = tmp_path / "real.md"
     real.write_text("one\ntwo\n", encoding="utf-8")
@@ -150,10 +149,14 @@ def test_cli_diff_and_undo_through_a_symlinked_file(tmp_path, backup_dir):
     link.symlink_to(real)
     edit = _run_cli(["edit", "link.md", "--lines", "2:2", "--snippet", "two changed"], cwd=tmp_path)
     assert edit.returncode == 0, edit.stderr
-    diff = _run_cli(["diff", "link.md"], cwd=tmp_path)
-    assert diff.returncode == 0, diff.stderr
-    assert "No backup recorded" not in diff.stdout
-    assert "+two changed" in diff.stdout
+    assert link.is_symlink()
+    assert real.read_text(encoding="utf-8") == "one\ntwo changed\n"
+    for name in ("link.md", "real.md"):
+        diff = _run_cli(["diff", name], cwd=tmp_path)
+        assert diff.returncode == 0, diff.stderr
+        assert "No backup recorded" not in diff.stdout
+        assert "+two changed" in diff.stdout
     undo = _run_cli(["undo", "link.md"], cwd=tmp_path)
     assert undo.returncode == 0, undo.stdout + undo.stderr
-    assert link.read_text(encoding="utf-8") == "one\ntwo\n"
+    assert link.is_symlink()
+    assert real.read_text(encoding="utf-8") == "one\ntwo\n"
