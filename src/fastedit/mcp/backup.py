@@ -260,7 +260,9 @@ class BackupStore:
 
         Counts the steps the per-file cap pruned AND the steps that expired
         with the 24 h prune while newer backups survived. 0 when none were,
-        or when the record aged out with the 24 h prune.
+        when every backup expired (a fresh start), or when the record aged out
+        with the 24 h prune: the count is a lower bound once an older record
+        aged out.
         Undo reads it to tell "history exhausted at the cap" from "never
         edited", which an empty backup list alone cannot; diff reads it to
         say its view of the history is incomplete. The record describes
@@ -451,6 +453,8 @@ class BackupStore:
         issue 49): one record, one count of every step lost from the history.
         The record is advisory (see pruned_steps): a failed write is logged and
         never raised, so the save or the store start that triggered it succeeds.
+        The read-modify-write is unlocked: two stores opening at once can lose
+        an increment; acceptable because the record is advisory.
         """
         record = self._dir / f"{file_hash}.pruned"
         try:
@@ -463,13 +467,16 @@ class BackupStore:
 
     def _prune_old(self) -> None:
         """Delete backups and pruned-steps records older than _MAX_AGE_SECS,
-        and each affected file's meta once its last backup is gone.
+        and each affected file's meta and pruned record once its last backup
+        is gone.
 
         Issue 49: every backup that expires while newer ones of the same file
         survive is an undo step lost for good, so the count is added to the
         file's ``<hash>.pruned`` record, exactly as ``_prune_per_file`` does
         for the cap. Without it a diff against the oldest SURVIVING backup
         silently omitted the expired edits while the help promised a note.
+        When NO backup of a file survives, its whole history expired: a fresh
+        start, so the record goes with the meta and nothing is recorded.
         """
         now = time.time()
         pruned = 0
@@ -506,9 +513,11 @@ class BackupStore:
                 # history, so record them.
                 self._add_pruned(h, expired)
             else:
-                # Nothing survives: the file has no history left to be
-                # incomplete (a file never edited looks the same), so no record.
+                # Nothing survives: the whole history expired, which is a fresh
+                # start (a file edited yesterday and once today must not report
+                # yesterday's lost edits). The meta AND the pruned record go.
                 (self._dir / f"{h}.meta").unlink(missing_ok=True)
+                (self._dir / f"{h}.pruned").unlink(missing_ok=True)
         if pruned:
             logger.info("Pruned %d stale backup(s) older than 24h", pruned)
 
@@ -516,25 +525,30 @@ class BackupStore:
 def undo_history_exhausted_message(file_path: str, pruned: int) -> str:
     """The error an undo prints when *file_path* has no backup left (issue 33).
 
-    It names the per-file cap when steps were pruned, so a caller undoing in
-    a loop learns the file was NOT restored to its original. A file that was
-    never edited, or whose record aged out, keeps the plain message.
+    It names both limits when steps were pruned (the per-file cap and the
+    24-hour expiry both feed the count), so a caller undoing in a loop learns
+    the file was NOT restored to its original. A file that was never edited,
+    or whose record aged out, keeps the plain message.
     """
     if pruned:
+        hours = MAX_BACKUP_AGE_SECS // 3600
         return (
             f"Error: undo history for {file_path} is exhausted. fastedit keeps "
-            f"only the last {_MAX_BACKUPS_PER_FILE} edits per file; {pruned} "
-            f"earlier edit(s) were pruned and can no longer be reverted."
+            f"the newest {MAX_BACKUPS_PER_FILE} backups of a file, for {hours} "
+            f"hours; {pruned} earlier edit(s) are no longer in the undo history "
+            f"and can no longer be reverted."
         )
     return f"Error: no undo history for {file_path}. Nothing to revert."
 
 
 def last_undo_step_warning(file_path: str, pruned: int) -> str:
     """The note after an undo that consumed the last surviving backup (issue 33)."""
+    hours = MAX_BACKUP_AGE_SECS // 3600
     return (
         f"Warning: that was the last available undo step for {file_path}; "
-        f"{pruned} earlier edit(s) were pruned by the "
-        f"{_MAX_BACKUPS_PER_FILE}-step limit and cannot be reverted."
+        f"{pruned} earlier edit(s) are no longer in the undo history (fastedit "
+        f"keeps the newest {MAX_BACKUPS_PER_FILE} backups of a file, for "
+        f"{hours} hours) and cannot be reverted."
     )
 
 
@@ -560,18 +574,19 @@ def diff_history_notice(backups: BackupStore, file_path: str) -> str | None:
 def diff_without_history_message(backups: BackupStore, file_path: str) -> str | None:
     """The answer of a diff when *file_path* has no backup left but edits were dropped (issue 49).
 
-    Without it the diff said "No prior edit recorded" for a file whose every
-    backup had aged out or been dropped by the cap. None when no steps were
-    dropped, so the caller keeps its plain "no prior edit" answer.
+    Without it the diff said "No prior edit recorded" for a file whose backups
+    had aged out, been dropped by the cap, or been consumed by undos. The text
+    does not claim why none is left. None when no steps were dropped, so the
+    caller keeps its plain "no prior edit" answer.
     """
     pruned = backups.pruned_steps(file_path)
     if not pruned:
         return None
     hours = MAX_BACKUP_AGE_SECS // 3600
     return (
-        f"No backup left for {file_path}: {pruned} earlier edit(s) are no longer "
-        f"in the undo history (fastedit keeps the newest {MAX_BACKUPS_PER_FILE} "
-        f"backups of a file, for {hours} hours), so there is nothing to diff against."
+        f"No backup left for {file_path} to diff against; {pruned} earlier "
+        f"edit(s) of it are no longer in the undo history (fastedit keeps the "
+        f"newest {MAX_BACKUPS_PER_FILE} backups of a file, for {hours} hours)."
     )
 
 
