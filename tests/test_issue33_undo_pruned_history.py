@@ -53,10 +53,10 @@ def test_issue_reproducer_names_the_limit(tmp_path: Path):
     r = run_cli("undo", str(f), cwd=tmp_path, backup_dir=bk)
     assert r.returncode == 0, r.stderr
     assert "last available undo step" in r.stderr
-    assert "2 earlier edit(s) were pruned" in r.stderr
+    assert "2 earlier edit(s) are no longer in the undo history" in r.stderr
     r = run_cli("undo", str(f), cwd=tmp_path, backup_dir=bk)
     assert r.returncode == 1
-    assert "is exhausted" in r.stderr and "last 5 edits" in r.stderr
+    assert "is exhausted" in r.stderr and "newest 5 backups" in r.stderr
     assert "no undo history" not in r.stderr
     assert f.read_text(encoding="utf-8") == "l1\nn1\nl2\nn2\nl3\nl4\nl5\nl6\nl7\n"
 
