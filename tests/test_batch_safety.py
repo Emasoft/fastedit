@@ -122,6 +122,7 @@ def _batch_result(
     parse_valid: bool,
     chunks_used: int = 2,
     chunks_rejected: int = 0,
+    rejection_categories: tuple[str, ...] = (),
 ) -> ChunkedMergeResult:
     """A batch-merge result as the tools' write gate receives it."""
     return ChunkedMergeResult(
@@ -132,6 +133,7 @@ def _batch_result(
         model_tokens=12,
         latency_ms=40.0,
         chunks_rejected=chunks_rejected,
+        rejection_categories=rejection_categories,
     )
 
 
@@ -335,6 +337,37 @@ class TestFastMultiEditGates:
         assert f"{target_b}: 2 edit(s), ok" in message, message
         assert target_a.read_text() == PY_ORIGINAL
         assert target_b.read_text() == PY_MERGED
+
+    def test_faithfulness_rejection_names_snippet_not_model(
+        self, tmp_path, monkeypatch,
+    ):
+        """Issue 53: a faithfulness-class rejection in a batch names the cause of the dropped line, not a hallucinating model."""
+        _install_fake_mcp(monkeypatch)
+        _stub_batch(
+            monkeypatch,
+            _batch_result(
+                PY_BROKEN, parse_valid=True, chunks_used=2, chunks_rejected=2,
+                rejection_categories=("faithfulness",),
+            ),
+            _batch_result(PY_MERGED, parse_valid=True),
+        )
+        target_a = tmp_path / "a.py"
+        target_a.write_text(PY_ORIGINAL)
+        target_b = tmp_path / "b.py"
+        target_b.write_text(PY_ORIGINAL)
+
+        message = _call(tools_edit.fast_multi_edit(
+            file_edits=_two_file_edits(target_a, target_b),
+        ))
+
+        assert (
+            f"{target_a}: 2 edit(s), rejected — every merge attempt dropped or "
+            f"changed an original line the snippet does not restate" in message
+        ), message
+        assert "File unchanged." in message, message
+        assert "Restate that line in the snippet" in message, message
+        assert "hallucinated" not in message, message
+        assert target_a.read_text() == PY_ORIGINAL
 
     def test_parse_invalid_target_not_written_other_targets_still_write(
         self, tmp_path, monkeypatch,
