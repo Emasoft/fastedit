@@ -217,11 +217,14 @@ def totally_different_function(x):
 
 def test_direct_swap_rejects_wrong_symbol_name(tmp_path):
     """replace='render_template' but snippet defines 'totally_different_function':
-    existing extras-check must raise ValueError before direct-swap even runs."""
+    the direct swap must not run (the 0-token swap needs the target's own name)."""
     file_path = tmp_path / "templates.py"
     file_path.write_text(PY_ORIGINAL)
 
-    with pytest.raises(ValueError) as exc_info:
+    # Decision #51 (TRDD-DNPINT3Q): the snippet's first definition is the
+    # target's renamed replacement, not an extra, so no ValueError; it is
+    # never 0-token swapped and reaches the validated model path instead.
+    with pytest.raises(AssertionError, match="merge_fn should NOT be called"):
         chunked_merge(
             original_code=PY_ORIGINAL,
             snippet=PY_WRONG_NAME_SNIPPET,
@@ -230,11 +233,6 @@ def test_direct_swap_rejects_wrong_symbol_name(tmp_path):
             language="python",
             replace="render_template",
         )
-
-    msg = str(exc_info.value)
-    assert "totally_different_function" in msg, (
-        f"error should mention the extra symbol: {msg}"
-    )
 
 
 # ---------------------------------------------------------------------------
