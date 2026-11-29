@@ -50,22 +50,36 @@ def _rejection_refusal(result, metrics: str) -> str:
     the 1.7B model" is factually wrong on a 10-line file — the size advice
     only applies when size/truncation-class categories appear (or when no
     category history exists, the conservative fallback).
+
+    Issue 53: "model hallucinated" names the wrong cause for a faithfulness
+    rejection: every merge attempt dropped (or changed) an original line the
+    snippet does not restate, so the snippet, not the model, is what to fix.
+    The result object carries only the rejection CATEGORIES (not the dropped
+    line), so the text cannot name the line.
     """
     categories = set(getattr(result, "rejection_categories", ()) or ())
     if categories and categories <= _FAITHFULNESS_CLASS:
+        lead = (
+            f"Error: edit rejected — every merge attempt dropped or changed an "
+            f"original line the snippet does not restate "
+            f"({result.chunks_rejected} chunk(s) rejected). "
+        )
         advice = (
-            "The model could not produce a faithful merge of this section. "
-            "Use the deterministic primitives for precise changes: "
+            "Restate that line in the snippet, or put a keep marker where it "
+            "belongs. Use the deterministic primitives for precise changes: "
             "--insert-after/--insert-before/--lines FROM:TO --delete/"
             "--replace-literal."
         )
     else:
+        lead = (
+            f"Error: edit rejected — model hallucinated on "
+            f"{result.chunks_rejected} chunk(s). "
+        )
         advice = (
             f"The function may be too large ({result.chunks_used} chunk(s)) "
             f"for the 1.7B model. Try a smaller edit or split the function."
         )
     return (
-        f"Error: edit rejected — model hallucinated on {result.chunks_rejected} chunk(s). "
-        f"File unchanged. {advice} {metrics}"
+        f"{lead}File unchanged. {advice} {metrics}"
         f" — `fastedit diff` will show no changes."
     )
