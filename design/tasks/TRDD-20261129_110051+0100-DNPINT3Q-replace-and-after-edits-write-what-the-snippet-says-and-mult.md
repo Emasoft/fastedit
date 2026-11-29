@@ -4,7 +4,7 @@ title: replace and after edits write what the snippet says and multi-edit refuse
 column: dev
 status: tasked
 created: 2026-11-29T11:00:51+0100
-updated: 2026-11-29T11:00:51+0100
+updated: 2026-11-29T13:47:04+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix
@@ -15,13 +15,14 @@ mandated-by: none
 approved: true
 approval-judge: main-agent@fastedit
 approval-datetime: 2026-11-29T11:00:51+0100
+implementation-commits: [310eb3c, e937996, 2eb990e, c14034a, 8fbd185, 2768d7a, 62e7a3f, 81e60ae, e4f9fb3, 4608a4e, 9463ce5, 02c7ca2]
 ---
 
 # replace and after edits write what the snippet says and multi-edit refuses a repeated target
 
 ## ⏵ STATE — READ THIS FIRST ON RESUME (authoritative; supersedes the body) — 2026-11-29
 
-NEXT ACTION: implement A-F below with workers, one commit per file, then run the single test files.
+NEXT ACTION: worker round W8 (A: cli.py cmd_diff and fast_diff notes, indent notes, tab mismatch, one multi-unit refusal for every language on the CLI; B: backup.py undo wording, chunked_merge gate logging and tests), then the docs worker, the full suite, push and deploy. Change A below was REPLACED: its battery rule (310eb3c) rerouted body-only snippets into a 0-token deletion and was removed in 62e7a3f; the issue 47 shape is now an AST gate, _multi_unit_replace_snippet in chunked_merge.py, shared by the CLI and the MCP path (4608a4e, 9463ce5). Issues 52 and 53 (found while fixing this card) are fixed in 4608a4e; tests 02c7ca2.
 
 ## Why
 
