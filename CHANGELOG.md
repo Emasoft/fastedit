@@ -2,6 +2,29 @@
 
 All notable changes to FastEdit are documented in this file. Format: [Keep a Changelog](https://keepachangelog.com/).
 
+## 0.7.0 — 2026-11-29
+
+Minor version: inputs that older versions accepted (and sometimes mangled) are now refused or routed to the model, each with a message that names the way out.
+
+### Changed
+- **`--replace` takes one definition (#46, #47, TRDD-DNPINT3Q):** a marker-free snippet holding several top-level units at the definition's own level no longer goes through the text-match. Python refuses it with the statement count (`holds 2 top-level statements`) and `--after <name>`, plus `--after-imports` when an extra unit is an import. Other languages write exactly the snippet on the CLI; the MCP path sends it to the model. Overloads (one name, several signatures) count as one definition.
+- **A single renamed definition is no longer refused as an "additional symbol" (#51):** a snippet for a function target that holds one differently named definition is a rename and applies. A class snippet with members gets a refusal that names `T.member`, `fastedit delete`, or a keep marker.
+- **`--after` takes the snippet's own blank lines (#45):** leading and trailing blank lines of the snippet replace fastedit's one-line separator instead of stacking on it; a snippet with no edge blank lines keeps one blank line before and the file's own after.
+- **Literal commands indent by one rule (#48):** for `--insert-after`, `--insert-before`, `--replace-literal` and `--lines` with a snippet, a first line that is already indented is written verbatim. A column-0 first line takes the anchor's indentation: on the first line only when a later line already sits at or below the anchor's indentation (read as already placed), otherwise on every line (the whole snippet is shifted as a block). The notes on stderr name the anchor and both readings. A tab/space mismatch between the anchor's indentation and the snippet's later lines is refused with the file unchanged.
+- **The installer warns on a checkout install (#44):** `scripts/install-dev.sh` run from a checkout prints on stderr that the user-wide `fastedit` will then run that live tree, so every agent on the machine sees its uncommitted edits.
+
+### Fixed
+- **A body-only `--replace` snippet that restates an original line is a partial edit (#52):** it never takes the 0-token full-body swap (that swap deleted `retries = 3`, which the snippet did not restate). It goes to the model path; the warning names the escape: include the definition line to replace the whole body.
+- **Markdown, TOML and YAML direct swaps check coverage per gap between restated lines (#53):** a snippet that restates the first entry and omits a later one no longer loses it silently. A faithfulness rejection no longer says "model hallucinated": it says every merge attempt failed the content-faithfulness check (a line dropped, invented, re-indented or reordered, or a marker leaked) and to restate the kept lines or add a keep marker, on `fast_edit`, the CLI and the MCP batch tool. By design, not a defect: a marker-free snippet that restates the heading and every paragraph but one, with that one changed, rewrites that paragraph; to insert text, restate the paragraph or use a keep marker.
+- **`multi-edit` refuses two entries that name one file (#50):** a symlink, a hard link, a case variant or the same spelling twice is refused with `entries N and M name the same file`, before anything is written.
+- **Undo history limits are counted and named (#49):** expired backups count with the 5-backup cap; `diff --base all` notes how many earlier edits left the history (also under "No changes detected"); a diff with no backup left says the history aged out; undo messages name both limits (the newest 5 backups of a file, for 24 hours); a file whose backups all expired starts fresh, and undoing every backup keeps the cap record.
+
+### Known issues
+- **A new doc block above a replaced definition keeps the old one too (#55):** a `--replace` snippet that carries a NEW doc block (JSDoc, Elixir `@doc`) above the definition leaves the old doc block in place beside it. Also present in 0.6.x.
+
+### Notes
+- **#54 (no code change):** the stale worktree entries seen in that report were the main checkout's; `.scratch/` is gitignored pytest output and safe to delete.
+
 ## 0.6.2 — 2026-11-29
 
 ### Fixed
