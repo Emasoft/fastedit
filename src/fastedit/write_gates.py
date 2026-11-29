@@ -34,18 +34,26 @@ def _all_chunks_rejected(result) -> bool:
 
 
 def _rejection_cause_and_advice(result) -> tuple[str, str]:
-    """Issue 53: the cause and advice of an all-chunks-rejected merge, shared by the single-edit refusal and the MCP batch line so both name the same cause."""
+    """The cause and advice of an all-chunks-rejected merge (issue 53).
+
+    Shared by the single-edit refusal and the MCP batch line, so both name the
+    same cause. The faithfulness class covers dropped, invented, re-indented
+    and reordered lines and leaked markers (``_rejection_category``), so the
+    cause lists them instead of claiming one; the specific reason of each
+    attempt is logged as it is rejected.
+    """
     categories = set(getattr(result, "rejection_categories", ()) or ())
     if categories and categories <= _FAITHFULNESS_CLASS:
         cause = (
-            f"every merge attempt dropped or changed an original line the "
-            f"snippet does not restate ({result.chunks_rejected} chunk(s) rejected)"
+            f"every merge attempt failed the content-faithfulness check: a line "
+            f"was dropped, invented, re-indented or reordered, or a marker leaked "
+            f"({result.chunks_rejected} chunk(s) rejected)"
         )
         advice = (
-            "Restate that line in the snippet, or put a keep marker where it "
-            "belongs. Use the deterministic primitives for precise changes: "
-            "--insert-after/--insert-before/--lines FROM:TO --delete/"
-            "--replace-literal."
+            "Restate every original line the snippet keeps, or put a keep marker "
+            "where unchanged lines belong. Use the deterministic primitives for "
+            "precise changes: --insert-after/--insert-before/--lines FROM:TO "
+            "--delete/--replace-literal."
         )
     else:
         cause = f"model hallucinated on {result.chunks_rejected} chunk(s)"
