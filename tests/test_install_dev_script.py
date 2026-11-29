@@ -23,6 +23,7 @@ import shlex
 import shutil
 import stat
 import subprocess
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -135,15 +136,79 @@ def _checkout_spec(extras: str) -> str:
     return str(REPO_ROOT)
 
 
-def _run_with_pty_stdin(feed: bytes, *args: str) -> subprocess.CompletedProcess[str]:
+def _real_tool_receipt() -> Path:
+    """Where this machine's own `uv tool` receipt for fastedits lives (it may not exist, as on CI)."""
+    uv = shutil.which("uv")
+    assert uv, "uv is required: the installer under test runs `uv tool install`"
+    tool_dir = subprocess.run(
+        [uv, "tool", "dir"], capture_output=True, text=True, check=True, timeout=30,
+    ).stdout.strip()
+    return Path(tool_dir) / "fastedits" / "uv-receipt.toml"
+
+
+def _isolated_install_env(root: Path) -> tuple[dict[str, str], Path]:
+    """An environment where a REAL installer run cannot touch this machine's fastedit.
+
+    Why (#43, 2026-11-29): the pty tests below ran the real installer against
+    the real uv tool folder, so every full-suite run re-installed the user's
+    `fastedit` as an editable install of this working tree, and other agents'
+    fastedit then ran this checkout's uncommitted code. Here HOME and the uv
+    tool and tool-bin folders live under *root*. The uv cache and uv's
+    managed Pythons stay the real ones, so the install reuses downloaded
+    wheels and fetches no Python; XDG_CONFIG_HOME stays the real one, so a
+    user uv.toml (index, certificates) still applies. PATH is the isolated
+    tool bin, a folder holding only links to the real uv and bash, and
+    /usr/bin:/bin: Homebrew's pipx and pip3 sit beside uv and stay off it,
+    and the link to bash keeps the shell the installer ran under before. The
+    sweep still calls /usr/bin/pip3 (macOS's own), which reports fastedits as
+    not installed. Returns the env and the isolated uv tool folder.
+    """
+    uv = shutil.which("uv")
+    bash = shutil.which("bash")
+    assert uv and bash, "uv and bash are required to run the installer"
+    cache_dir = subprocess.run(
+        [uv, "cache", "dir"], capture_output=True, text=True, check=True, timeout=30,
+    ).stdout.strip()
+    python_dir = subprocess.run(
+        [uv, "python", "dir"], capture_output=True, text=True, check=True, timeout=30,
+    ).stdout.strip()
+    home = root / "home"
+    home.mkdir()
+    links = root / "uv-and-bash"
+    links.mkdir()
+    (links / "uv").symlink_to(uv)
+    (links / "bash").symlink_to(bash)
+    tool_dir = root / "uv-tools"
+    tool_bin_dir = root / "uv-tool-bin"
+    config_home = os.environ.get("XDG_CONFIG_HOME") or str(Path.home() / ".config")
+    env = {
+        key: value
+        for key, value in os.environ.items()
+        if not key.startswith(("UV_", "XDG_")) and key != "VIRTUAL_ENV"
+    }
+    env.update(
+        HOME=str(home),
+        PATH=f"{tool_bin_dir}:{links}:/usr/bin:/bin",
+        UV_TOOL_DIR=str(tool_dir),
+        UV_TOOL_BIN_DIR=str(tool_bin_dir),
+        UV_CACHE_DIR=cache_dir,
+        UV_PYTHON_INSTALL_DIR=python_dir,
+        XDG_CONFIG_HOME=config_home,
+    )
+    return env, tool_dir
+
+
+def _run_with_pty_stdin(feed: bytes, env: dict[str, str], *args: str) -> subprocess.CompletedProcess[str]:
     """Run the installer with a pty as stdin, write `feed` as the answers.
 
-    These are REAL full-installer runs (no --dry-run) with a hard 30s
-    subprocess budget, so they opt out of every axis whose subject is not the
-    prompt: --no-skill skips two live npx calls (~7s+ each) and --no-model
-    skips `fastedit pull` plus `fastedit doctor`. Neither lever touches the
-    grammar prompt under test; the skill axis is covered hermetically by
-    TestAgentSkillInstall instead.
+    These are REAL full-installer runs (no --dry-run), so they run in *env*,
+    the isolated environment of :func:`_isolated_install_env`: HOME and the uv
+    tool folders are temporary, and this machine's own fastedit is never
+    reinstalled (#43). They also opt out of every axis whose subject is not
+    the prompt: --no-skill skips two live npx calls (~7s+ each) and
+    --no-model skips `fastedit pull` plus `fastedit doctor`. Neither lever
+    touches the grammar prompt under test; the skill axis is covered
+    hermetically by TestAgentSkillInstall instead.
 
     Extra args go through to the script. On a TTY the script asks the
     all-grammars [Y/n] question, so `feed` must carry one line to answer
@@ -160,6 +225,7 @@ def _run_with_pty_stdin(feed: bytes, *args: str) -> subprocess.CompletedProcess[
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
+            env=env,
         )
     except BaseException:
         os.close(master)
@@ -698,49 +764,84 @@ class TestAllGrammarsFlag:
 
     def test_all_grammars_rejects_an_invalid_value(self) -> None:
         """--all-grammars only accepts yes|no (y/n aliases included)."""
-        result = run("--all-grammars", "maybe")
+        # --dry-run first: a parser regression must never turn this into a
+        # real install (#43).
+        result = run("--dry-run", "--all-grammars", "maybe")
         assert result.returncode != 0
         assert "yes" in result.stderr and "no" in result.stderr
 
     def test_all_grammars_rejects_a_missing_value(self) -> None:
         """A valueless --all-grammars is an argument error, not a silently ignored flag."""
-        result = run("--all-grammars")
+        # --dry-run first (so it is not read as the missing value): a parser
+        # regression must never turn this into a real install (#43).
+        result = run("--dry-run", "--all-grammars")
         assert result.returncode != 0
+
+
+@pytest.fixture(scope="class")
+def isolated_install(tmp_path_factory) -> Iterator[tuple[dict[str, str], Path]]:
+    """One isolated env and uv tool folder per test class (#43).
+
+    Teardown removes them and fails if this machine's own fastedit install was
+    created or changed while the class ran. A module-level function, because
+    pytest deprecates class-scoped fixtures written as instance methods.
+    """
+    receipt = _real_tool_receipt()
+    before = receipt.stat().st_mtime_ns if receipt.exists() else None
+    root = tmp_path_factory.mktemp("isolated-installer")
+    env, tool_dir = _isolated_install_env(root)
+    yield env, tool_dir
+    # The installed venv is about 850 MB: remove it instead of leaving it
+    # in the temp folders pytest keeps (test data stays under 4 GB).
+    shutil.rmtree(root)
+    after = receipt.stat().st_mtime_ns if receipt.exists() else None
+    assert after == before, (
+        f"the installer tests created or changed this machine's own fastedit install: {receipt} (#43)"
+    )
 
 
 class TestAllGrammarsPrompt:
     """The interactive [Y/n] prompt — needs a real TTY, so driven through a pty.
 
     There is no source menu, so the grammars question is the ONLY thing a TTY
-    is ever asked: each feed answers exactly that one question.
+    is ever asked: each feed answers exactly that one question. Every run
+    installs for real, into one isolated HOME and uv tool folder shared by
+    the class (#43); the class fails at teardown if this machine's own
+    fastedit install was created or changed while it ran.
     """
 
-    def test_enter_defaults_to_yes(self) -> None:
+    def test_enter_defaults_to_yes(self, isolated_install) -> None:
         """A bare Enter at the grammars prompt means yes: the grammar pack joins the install."""
-        r = _run_with_pty_stdin(b"\n")  # grammars -> Enter (yes)
+        env, tool_dir = isolated_install
+        r = _run_with_pty_stdin(b"\n", env)  # grammars -> Enter (yes)
         assert r.returncode == 0, r.stderr
         assert "Install all grammars?" in r.stderr
         assert spec_argv(r.stdout, "uv tool install ") == _checkout_spec(
             _with_all_grammars(_platform_extras())
         )
+        assert (tool_dir / "fastedits").is_dir()
 
-    def test_no_answers_no(self) -> None:
+    def test_no_answers_no(self, isolated_install) -> None:
         """Answering n skips the pack."""
-        r = _run_with_pty_stdin(b"n\n")  # grammars -> n
+        env, tool_dir = isolated_install
+        r = _run_with_pty_stdin(b"n\n", env)  # grammars -> n
         assert r.returncode == 0, r.stderr
         assert "Install all grammars?" in r.stderr
         assert spec_argv(r.stdout, "uv tool install ") == _checkout_spec(_platform_extras())
+        assert (tool_dir / "fastedits").is_dir()
 
-    def test_explicit_flag_suppresses_the_prompt(self) -> None:
+    def test_explicit_flag_suppresses_the_prompt(self, isolated_install) -> None:
         """--all-grammars yes must never ask, even on a TTY."""
+        env, tool_dir = isolated_install
         # The grammars question is pre-answered by the flag, so the script
         # reads nothing from stdin at all.
-        r = _run_with_pty_stdin(b"", "--all-grammars", "yes")
+        r = _run_with_pty_stdin(b"", env, "--all-grammars", "yes")
         assert r.returncode == 0, r.stderr
         assert "Install all grammars?" not in r.stdout + r.stderr
         assert spec_argv(r.stdout, "uv tool install ") == _checkout_spec(
             _with_all_grammars(_platform_extras())
         )
+        assert (tool_dir / "fastedits").is_dir()
 
 
 class TestModelCachePreflight:
@@ -879,7 +980,9 @@ class TestDevInstall:
 
     def test_dev_revert_combination_is_rejected(self) -> None:
         """--dev --revert contradicts itself: editable working tree vs upstream PyPI."""
-        result = run("--dev", "--revert")
+        # --dry-run first: if the parser ever stopped rejecting this pair, the
+        # run must still not revert this machine's install (#43).
+        result = run("--dry-run", "--dev", "--revert")
         assert result.returncode != 0
 
 
