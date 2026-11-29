@@ -1,0 +1,82 @@
+"""Issue 41: backups are keyed by the resolved path, not the typed string.
+
+`fastedit diff a.md`, run from the folder of a file edited as
+`fastedit edit /abs/a.md`, reported "No backup recorded" because the backup
+key was the path string as typed.
+"""
+
+from __future__ import annotations
+
+import subprocess
+import sys
+from pathlib import Path
+
+from fastedit.mcp.backup import BackupStore
+
+
+def _run_cli(args: list[str], cwd: Path) -> subprocess.CompletedProcess:
+    """Invoke the fastedit CLI via `python -m fastedit`."""
+    return subprocess.run(
+        [sys.executable, "-m", "fastedit", *args],
+        cwd=str(cwd),
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=120,
+    )
+
+
+def test_relative_lookup_finds_backup_stored_by_absolute_path(tmp_path, monkeypatch):
+    """A backup stored under the absolute path is found by the relative path."""
+    target = tmp_path / "a.md"
+    target.write_text("one\n", encoding="utf-8")
+    store = BackupStore()
+    store[str(target)] = b"one\n"
+    monkeypatch.chdir(tmp_path)
+    assert "a.md" in store
+    assert store.peek("a.md") == b"one\n"
+
+
+def test_same_relative_name_in_two_folders_has_two_histories(tmp_path, monkeypatch):
+    """Two files typed as the same relative name never share a backup history."""
+    first = tmp_path / "first"
+    second = tmp_path / "second"
+    for folder in (first, second):
+        folder.mkdir()
+        (folder / "a.md").write_text("x\n", encoding="utf-8")
+    store = BackupStore()
+    monkeypatch.chdir(first)
+    store["a.md"] = b"first\n"
+    monkeypatch.chdir(second)
+    assert "a.md" not in store
+    store["a.md"] = b"second\n"
+    assert store.peek(str(first / "a.md")) == b"first\n"
+    assert store.peek(str(second / "a.md")) == b"second\n"
+
+
+def test_symlinked_folder_and_real_path_share_one_history(tmp_path):
+    """A path through a symlinked folder and its real path are one key."""
+    real = tmp_path / "real"
+    real.mkdir()
+    (real / "a.md").write_text("x\n", encoding="utf-8")
+    link = tmp_path / "link"
+    link.symlink_to(real, target_is_directory=True)
+    store = BackupStore()
+    store[str(link / "a.md")] = b"x\n"
+    assert str(real / "a.md") in store
+    assert store.peek(str(real / "a.md")) == b"x\n"
+
+
+def test_cli_diff_by_relative_path_after_edit_by_absolute_path(tmp_path):
+    """The issue 41 reproducer: edit by absolute path, diff by relative path."""
+    target = tmp_path / "a.md"
+    target.write_text("# Title\n\nline two\nline three\n", encoding="utf-8")
+    edit = _run_cli(
+        ["edit", str(target), "--lines", "4:4", "--snippet", "line three changed"],
+        cwd=tmp_path,
+    )
+    assert edit.returncode == 0, edit.stderr
+    diff = _run_cli(["diff", "a.md"], cwd=tmp_path)
+    assert diff.returncode == 0, diff.stderr
+    assert "No backup recorded" not in diff.stdout
+    assert "+line three changed" in diff.stdout
