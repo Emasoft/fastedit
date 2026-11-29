@@ -572,6 +572,33 @@ def _deterministic_result_unfaithful_reason(
     # closed and falls to the model, whose merge the battery then judges.
     if not any(t[0] == "marker" for t in tokens):
         orig, _orig_raw = _raw_content_lines(original_func)
+        # Issue #47: a snippet whose last context anchor binds the target's
+        # LAST content line and that declares new content AFTER it continues
+        # past the target — it is a whole replacement (the restated function
+        # plus what follows). The anchored merge kept every original line the
+        # snippet did not restate (a changed docstring survived beside its
+        # edit) and ratified it with 0 tokens because no rule covered a
+        # snippet with more than one new line. Such a snippet must anchor
+        # EVERY original content line; otherwise refuse and name the first
+        # one left out. Prepending (new lines before the first anchor) is
+        # not covered on purpose.
+        last_context_pos = max(
+            (p for p, t in enumerate(tokens) if t[0] == "context"), default=None,
+        )
+        if (
+            last_context_pos is not None
+            and tokens[last_context_pos][1] == len(orig) - 1
+            and any(t[0] == "new" for t in tokens[last_context_pos + 1:])
+        ):
+            anchored = {t[1] for t in tokens if t[0] == "context"}
+            for i, line in enumerate(orig):
+                if i not in anchored:
+                    return (
+                        "whole-replacement snippet leaves an original line "
+                        f"out: the snippet continues past the target's last "
+                        f"line, so it replaces the whole target, but "
+                        f"{line!r} is not restated"
+                    )
         removals = _complete_restatement_removals(orig, tokens)
         replaced: list[str] = []  # originals the snippet declares replaced
         if removals:
@@ -3276,6 +3303,36 @@ def _extract_signature_via_ast(
     return sig.rstrip() + "\n"
 
 
+# Node kinds that are DEFINITIONS (an ``imports`` node is not): the first
+# top-level node of one of these kinds is the snippet's head definition.
+_SNIPPET_HEAD_KINDS = frozenset({
+    "function", "method", "class", "interface", "struct", "enum", "trait",
+    "protocol", "module", "object", "impl",
+})
+
+
+def _snippet_head_definition(
+    snippet: str, file_path: str, language: str | None,
+) -> tuple[str | None, set[str]]:
+    """Name of the snippet's first top-level definition and its member names.
+
+    TRDD-DNPINT3Q (C): the ``replace=`` guard reads the head definition as
+    the target's replacement, whatever it is named. Members are the nodes
+    whose ``parent`` is the head (a method of class ``T`` has parent ``T``).
+    Returns ``(None, set())`` when the snippet has no top-level definition.
+    """
+    nodes = get_ast_map_from_source(
+        snippet, f"snippet{os.path.splitext(file_path)[1]}", language,
+    ) or []
+    head = next(
+        (n for n in nodes if n.parent is None and n.kind in _SNIPPET_HEAD_KINDS),
+        None,
+    )
+    if head is None:
+        return None, set()
+    return head.name, {n.name for n in nodes if n.parent == head.name}
+
+
 def chunked_merge(
     original_code: str,
     snippet: str,
@@ -3500,10 +3557,47 @@ def chunked_merge(
                             l2 for j, l2 in enumerate(after_lines) if j != i
                         ]
                         break
-        separator = [] if at_definition_line else (
-            [line_ending] if before and before[-1].strip() != "" else []
-        )
-        trailing = [line_ending] if after_lines and after_lines[0].strip() != "" else []
+        if at_definition_line:
+            separator = []
+            trailing = [line_ending] if after_lines and after_lines[0].strip() != "" else []
+        else:
+            # Issue #45: the snippet's own edge blank lines used to ADD to
+            # fastedit's one-line separator, so `--after a` with a snippet
+            # starting with two blank lines left THREE (a PEP 8 snippet
+            # written with its own two blank lines got one too many). The
+            # snippet's blanks now REPLACE the separator: leading seam is
+            # max(snippet blanks, 1) blank lines; trailing seam, when
+            # content follows, is max(snippet blanks, the file's own blank
+            # lines after, 1) in total. A snippet without edge blank lines
+            # produces exactly the old output (one before, the file's own
+            # blanks or one after).
+            snippet_has_leading_blank = bool(snippet_parts) and snippet_parts[0].strip() == ""
+            separator = (
+                []
+                if snippet_has_leading_blank
+                else ([line_ending] if before and before[-1].strip() != "" else [])
+            )
+            trailing = []
+            # Only blank lines after the anchor (end of file) keep the old
+            # stacking: nothing follows, so there is no seam to size.
+            if any(ln.strip() for ln in after_lines):
+                snippet_tail = 0
+                for part in reversed(snippet_parts):
+                    if part.strip():
+                        break
+                    snippet_tail += 1
+                file_blanks = 0
+                for ln in after_lines:
+                    if ln.strip():
+                        break
+                    file_blanks += 1
+                if snippet_tail == 0 and file_blanks == 0:
+                    trailing = [line_ending]
+                elif file_blanks >= snippet_tail:
+                    if snippet_tail:
+                        snippet_parts = snippet_parts[:-snippet_tail]
+                else:
+                    after_lines = after_lines[file_blanks:]
 
         result_lines = before + separator + snippet_parts + trailing + after_lines
         merged = "".join(result_lines)
@@ -3553,6 +3647,33 @@ def chunked_merge(
     # entries: {replace: 'X', ...} and {after: 'X', snippet: 'def Y...'}.
     if replace:
         extras = _top_level_extras(snippet, language, replace)
+        if extras:
+            # TRDD-DNPINT3Q (C): the snippet's first top-level definition
+            # IS the target's replacement, renamed or not — `_top_level_extras`
+            # only excludes the NAME of the target, so a single renamed
+            # definition was refused as "defines additional symbol(s)
+            # ['new_name']", a message naming the wrong cause. Only what
+            # remains after the head definition is an extra.
+            head_name, head_members = _snippet_head_definition(
+                snippet, file_path, language,
+            )
+            extras = [e for e in extras if e != head_name]
+            if extras and all(e in head_members for e in extras):
+                # Members nested in the head definition: the model path
+                # merges a whole class and would drop every member the
+                # snippet leaves out, so the guard stays — but its message
+                # must name the tools that DO work for member edits instead
+                # of the batch advice, which cannot express them.
+                raise ValueError(
+                    f"replace='{replace}' snippet defines member(s) {extras} "
+                    f"of '{head_name}'. A whole-definition replace on the "
+                    f"model path would silently drop members the snippet "
+                    f"leaves out. Replace one member with "
+                    f"replace='{head_name}.{extras[0]}', remove one with "
+                    f"`fastedit delete <file> {head_name}.{extras[0]}`, or "
+                    f"keep the members you do not restate with a keep-marker "
+                    f"comment in the snippet."
+                )
         if extras:
             raise ValueError(
                 f"replace='{replace}' snippet defines additional symbol(s) "
