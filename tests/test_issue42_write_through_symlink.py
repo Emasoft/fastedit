@@ -90,3 +90,36 @@ def test_stream_commit_through_a_link_edits_the_target(tmp_path, backup_dir):
     )
     assert link.is_symlink()
     assert real.read_bytes() == original[:11] + b"inserted\n" + original[11:]
+
+
+def test_write_through_a_link_prints_a_note(tmp_path, backup_dir):
+    """A CLI write through a link says on stderr that the link's target is written."""
+    real, _link = _linked_pair(tmp_path, "one\ntwo\n")
+    result = _run_cli(["edit", "link.md", "--lines", "2:2", "--snippet", "two changed"], cwd=tmp_path)
+    assert result.returncode == 0, result.stderr
+    assert "is a symlink; writing its target" in result.stderr
+    assert str(real.resolve()) in result.stderr
+
+
+def test_create_through_a_dangling_link_into_a_missing_folder_is_refused(tmp_path, backup_dir):
+    """`create` on a link whose target folder is missing exits 1 with the usual message."""
+    link = tmp_path / "link.md"
+    link.symlink_to(tmp_path / "missing" / "target.md")
+    result = _run_cli(["create", "link.md", "--content", "hello"], cwd=tmp_path)
+    assert result.returncode == 1
+    assert "parent directory not found" in result.stderr
+    assert "Traceback" not in result.stderr
+    assert str((tmp_path / "missing").resolve()) in result.stderr
+    assert not (tmp_path / "missing").exists()
+    assert link.is_symlink()
+
+
+def test_create_through_a_dangling_link_with_parents_creates_the_target(tmp_path, backup_dir):
+    """`create --parents` on a dangling link makes the target's folder and file, and keeps the link."""
+    link = tmp_path / "link.md"
+    target = tmp_path / "missing" / "target.md"
+    link.symlink_to(target)
+    result = _run_cli(["create", "link.md", "--parents", "--content", "hello"], cwd=tmp_path)
+    assert result.returncode == 0, result.stderr
+    assert link.is_symlink()
+    assert target.read_text(encoding="utf-8") == "hello\n"
