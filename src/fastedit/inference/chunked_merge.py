@@ -757,7 +757,7 @@ def _snippet_splice_covers_deleted_lines(
     # deletion. Without this the TOML/YAML form of the issue #53 shape
     # (`[a]` + the last key + a new key) still dropped the first key.
     anchors = set(bound)
-    gaps_with_new: set[int] = set()
+    gaps_with_new: dict[int, int] = {}
     last_anchor = -1
     for kind, _snip_idx, orig_idx, raw in classified:
         if kind == "context" and orig_idx in content_idx:
@@ -775,8 +775,19 @@ def _snippet_splice_covers_deleted_lines(
                 anchors.add(restated)
                 last_anchor = restated
             else:
-                gaps_with_new.add(last_anchor)
+                gaps_with_new[last_anchor] = gaps_with_new.get(last_anchor, 0) + 1
     anchor_positions = sorted(anchors)
+    # The TRAILING gap (after the last restated anchor) is OPEN: no restated
+    # line after it proves the snippet reached the end of the span, so a
+    # snippet that stops early (heading + one reworded bullet of three) looks
+    # exactly like a gap-level "merge". Gap-level credit is sound only for a
+    # gap BRACKETED by restated anchors on both sides (issue #53's two
+    # paragraphs merged into one between `## A` and `End.`). The open trailing
+    # gap keeps the count rule: its deleted lines need as many declared new
+    # lines, or the swap falls through to the validated model path (no
+    # 0-token silent loss of the unrestated tail).
+    trailing_gap = anchor_positions[-1] if anchor_positions else -1
+    deleted_per_gap: dict[int, int] = {}
     for ri in content_idx:
         if ri in anchors:
             continue
@@ -784,7 +795,8 @@ def _snippet_splice_covers_deleted_lines(
         gap = anchor_positions[k - 1] if k else -1
         if gap not in gaps_with_new:
             return False
-    return True
+        deleted_per_gap[gap] = deleted_per_gap.get(gap, 0) + 1
+    return deleted_per_gap.get(trailing_gap, 0) <= gaps_with_new.get(trailing_gap, 0)
 
 
 def _strip_leading_doc_duplicate(
@@ -3990,9 +4002,14 @@ def chunked_merge(
             # partial edit of the target, so the text-match (which would
             # bind its anchors to the target and merge old and new) is
             # skipped; the shape gate is shared with the CLI so both
-            # surfaces read the snippet the same way.
+            # surfaces read the snippet the same way. The gate reads the
+            # CALLER's snippet: an auto-prepended signature is our own line,
+            # and counting it as a unit beside a column-0 body (`return x`)
+            # turned every flat body-only snippet into a "two-unit
+            # replacement" and sent it to the model.
             multi_unit = _multi_unit_replace_snippet(
-                snippet, target_node, original_func,
+                "".join(split_lines_keepends(snippet)[prepend_signature_lines:]),
+                target_node, original_func,
                 original_lines[func_start] if func_start < len(original_lines) else "",
                 language, file_path,
             )
