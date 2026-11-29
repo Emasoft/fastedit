@@ -323,3 +323,29 @@ def test_elixir_attribute_plus_def_is_still_gated():
     original = 'defmodule M do\n  @doc "old"\n  def hello do\n    :world\n  end\nend\n'
     snippet = '  @doc "new"\n  def hello do\n    :moon\n  end\n'
     assert _gate(original, snippet, "elixir", "hello", ".ex") == 2
+
+
+def test_open_trailing_gap_keeps_the_count_rule():
+    """A heading plus one reworded bullet of three leaves two deletions in the open trailing gap: refused."""
+    original = "## A\n\n- one\n- two\n- three\n"
+    assert not _snippet_splice_covers_deleted_lines(original, "## A\n\n- one, reworded\n")
+    # As many new lines as trailing deletions still passes (a full rewrite).
+    assert _snippet_splice_covers_deleted_lines(original, "## A\n\n- uno\n- due\n- tre\n")
+
+
+def test_trait_rejection_names_the_text_trait_check():
+    """A text-trait-only rejection names that check and its counts, not the line rules."""
+    from types import SimpleNamespace
+
+    from fastedit.write_gates import _rejection_cause_and_advice
+
+    trait = SimpleNamespace(rejection_categories=("trait",), chunks_rejected=2, chunks_used=2)
+    cause, _advice = _rejection_cause_and_advice(trait)
+    assert cause.startswith("every merge attempt failed the text-trait check: a count of lines")
+    assert "dropped, invented" not in cause
+    both = SimpleNamespace(
+        rejection_categories=("faithfulness", "trait"), chunks_rejected=3, chunks_used=3,
+    )
+    cause, _advice = _rejection_cause_and_advice(both)
+    assert "content-faithfulness or text-trait check" in cause
+    assert "(3 chunk(s) rejected)" in cause
