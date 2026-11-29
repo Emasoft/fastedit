@@ -1,10 +1,10 @@
 ---
 trdd-id: YENRK7O0
 title: issue 42 writes through a symlink replace the link with a regular file
-column: backburner
+column: dev
 status: tasked
 created: 2026-11-29T08:01:20+0100
-updated: 2026-11-29T08:01:20+0100
+updated: 2026-11-29T08:03:12+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix
@@ -36,3 +36,4 @@ Resolve the destination with `os.path.realpath` before the backup, the temp, the
 ## Approval log
 
 - 2026-11-29T08:01:20+0100 — MANDATE issued by main-agent@fastedit (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
+- 2026-11-29T08:03:12+0100 — column → dev by main-agent@fastedit. fixes b80501d and 746ca3a and tests committed
