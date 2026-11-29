@@ -361,11 +361,11 @@ class TestFastMultiEditGates:
         ))
 
         assert (
-            f"{target_a}: 2 edit(s), rejected — every merge attempt dropped or "
-            f"changed an original line the snippet does not restate" in message
+            f"{target_a}: 2 edit(s), rejected — every merge attempt failed the "
+            f"content-faithfulness check" in message
         ), message
         assert "File unchanged." in message, message
-        assert "Restate that line in the snippet" in message, message
+        assert "Restate every original line the snippet keeps" in message, message
         assert "hallucinated" not in message, message
         assert target_a.read_text() == PY_ORIGINAL
 
