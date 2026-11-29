@@ -3004,6 +3004,8 @@ def cmd_create(args):
     --parents is set, and refuses content the fastedit.filetype text/binary
     detector sniffs as binary (never by extension).
     """
+    import os
+
     from .filetype import is_text_file
     from .mcp.backup import BackupStore, _atomic_write
 
@@ -3019,11 +3021,16 @@ def cmd_create(args):
     if path.exists() and not args.force:
         print(f"Error: file already exists: {args.file} (use --force to overwrite)", file=sys.stderr)
         sys.exit(2)
-    if not path.parent.exists():
+    # Issue 42: a write lands in a symlink's target, never on the link, so
+    # the folder that has to exist is the TARGET's folder. Checking the
+    # link's own folder let a dangling link into a missing folder through to
+    # a mkstemp traceback. For a path that is not a symlink nothing changes.
+    parent = Path(os.path.realpath(path)).parent if path.is_symlink() else path.parent
+    if not parent.exists():
         if not args.parents:
-            print(f"Error: parent directory not found: {path.parent} (use --parents to create it)", file=sys.stderr)
+            print(f"Error: parent directory not found: {parent} (use --parents to create it)", file=sys.stderr)
             sys.exit(1)
-        path.parent.mkdir(parents=True, exist_ok=True)
+        parent.mkdir(parents=True, exist_ok=True)
 
     if args.content is not None:
         # Issue #10: '-' reads PIPED stdin (issue #9 semantics: once,
