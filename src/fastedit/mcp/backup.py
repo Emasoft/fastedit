@@ -205,17 +205,28 @@ class BackupStore:
         self._prune_old()
 
     def _hash(self, file_path: str) -> str:
-        """Stable hash prefix from the original file path.
+        """Stable hash prefix from the RESOLVED file path.
+
+        Issue 41: the key is the absolute, symlink-resolved path, never the
+        string a caller typed. Keyed by the raw string, ``fastedit edit
+        /abs/a.md`` and ``fastedit diff a.md`` run from that folder named two
+        different histories, so diff and undo reported "No backup recorded"
+        for a file that had just been edited, and two different files typed
+        as the same relative name shared one history. ``os.path.realpath``
+        also makes a path through a symlinked folder and its real path one
+        key, since they name the same file. Every store, lookup, peek, pop,
+        meta and prune path derives its key here, so resolving once covers
+        them all.
 
         ``surrogateescape`` mirrors ``file_lock.lock_file_for``: a POSIX
         filename that is not valid UTF-8 arrives as a str carrying
         surrogates, and the old strict ``encode()`` raised
         UnicodeEncodeError mid-write (the backup could never be stored).
-        Identical to the strict encoding for every valid-UTF-8 path, so
-        existing backup hashes are unchanged.
+        It is identical to the strict encoding for every valid-UTF-8 path.
         """
+        resolved = os.path.realpath(file_path)
         return hashlib.sha256(
-            file_path.encode("utf-8", "surrogateescape"),
+            resolved.encode("utf-8", "surrogateescape"),
         ).hexdigest()[:16]
 
     def _key_paths(self, file_path: str) -> list[Path]:
