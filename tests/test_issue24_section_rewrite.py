@@ -361,9 +361,9 @@ class TestIssue24DefectCRefusalAdviceBranch:
         message = _rejection_refusal(result, self._metrics(result))
         assert "edit rejected" in message and "File unchanged" in message
         # The defect-C advice: NOT the size claim on a 10-line file, and (issue 53)
-        # not "model hallucinated": the snippet left an original line out.
-        assert "dropped or changed an original line the snippet does not restate" in message
-        assert "Restate that line in the snippet, or put a keep marker" in message
+        # not "model hallucinated": the faithfulness check failed, so the snippet is what to fix.
+        assert "failed the content-faithfulness check" in message
+        assert "Restate every original line the snippet keeps, or put a keep marker" in message
         assert "--insert-after/--insert-before/--lines FROM:TO --delete/" \
                "--replace-literal" in message
         assert "may be too large" not in message
