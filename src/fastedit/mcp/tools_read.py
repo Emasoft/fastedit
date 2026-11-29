@@ -9,6 +9,7 @@ from pathlib import Path
 
 from ..io_utils import UnsupportedEncodingError, read_source
 from ..split_join import split_lines_keepends
+from .backup import _MAX_BACKUPS_PER_FILE, BackupStore, diff_history_notice
 from .server import mcp
 
 
@@ -186,17 +187,23 @@ def _compact_search(text: str) -> str:
         "cheaper than re-reading the whole file to verify an edit. "
         "base='last' (default) diffs against the NEWEST pre-edit snapshot, "
         "i.e. exactly the last edit's change; base='all' diffs against the "
-        "OLDEST backup — every change still in the undo history, for loss "
-        "detection across multiple edits."
+        "OLDEST surviving backup — every change still in the undo history, "
+        "for loss detection across multiple edits. The undo history keeps "
+        f"only the newest {_MAX_BACKUPS_PER_FILE} backups of a file for "
+        f"{BackupStore._MAX_AGE_SECS // 3600} hours; older edits are not "
+        "shown, and a note after the diff counts the dropped ones."
     ),
 )
 def fast_diff(file_path: str, base: str = "last") -> str:
     """Show the diff between a pre-edit snapshot and the current file.
 
     base='last' (default) = the NEWEST backup (the last edit's change);
-    base='all' = the OLDEST backup (every change still in the undo
-    history) — the CLI's `fastedit diff --base` semantics, so both
-    surfaces agree (issue #15).
+    base='all' = the OLDEST surviving backup (every change still in the
+    undo history) — the CLI's `fastedit diff --base` semantics, so both
+    surfaces agree (issue #15). The history is bounded: the store keeps the
+    newest ``_MAX_BACKUPS_PER_FILE`` backups of a file for
+    ``BackupStore._MAX_AGE_SECS`` (24 hours). When the cap dropped older
+    edits, a note naming how many follows the diff (issue 49).
     """
     if base not in ("last", "all"):
         return f"Error: base must be 'last' or 'all', got: {base!r}"
@@ -248,4 +255,13 @@ def fast_diff(file_path: str, base: str = "last") -> str:
         fromfile=f"a/{path.name}",
         tofile=f"b/{path.name}",
     )
-    return "".join(diff) or f"No changes detected in {file_path}."
+    text = "".join(diff)
+    if not text:
+        return f"No changes detected in {file_path}."
+    # Issue 49: base='all' silently showed only the edits still in the
+    # history; the note after the diff says how many the cap dropped.
+    if base == "all":
+        notice = diff_history_notice(backups, file_path)
+        if notice:
+            text = text.rstrip("\n") + "\n" + notice
+    return text
