@@ -37,17 +37,38 @@ def _rejection_cause_and_advice(result) -> tuple[str, str]:
     """The cause and advice of an all-chunks-rejected merge (issue 53).
 
     Shared by the single-edit refusal and the MCP batch line, so both name the
-    same cause. The faithfulness class covers dropped, invented, re-indented
-    and reordered lines and leaked markers (``_rejection_category``), so the
-    cause lists them instead of claiming one; the specific reason of each
-    attempt is logged as it is rejected.
+    same cause. The faithfulness class has two checks (``_rejection_category``):
+    the content-faithfulness check (dropped, invented, re-indented and
+    reordered lines, leaked markers) and the D1 text-trait check of a
+    structureless file (line, word, character and byte counts). The cause names
+    the check(s) that rejected the attempts and lists what each covers instead
+    of claiming one violation; the specific reason of each attempt is logged as
+    it is rejected.
     """
     categories = set(getattr(result, "rejection_categories", ()) or ())
     if categories and categories <= _FAITHFULNESS_CLASS:
+        checks: list[str] = []
+        covers: list[str] = []
+        if "faithfulness" in categories:
+            checks.append("content-faithfulness")
+            covers.append(
+                "a line was dropped, invented, re-indented or reordered, or a "
+                "marker leaked"
+            )
+        if "trait" in categories:
+            # The D1 gate compares counts, not lines: a text file has no
+            # grammar, so the merge is checked by its line, blank-line, word,
+            # character and byte counts against what the snippet allows.
+            checks.append("text-trait")
+            covers.append(
+                "a count of lines, blank lines, words, characters or bytes "
+                "left the range the snippet allows"
+            )
+        check_names = " or ".join(checks)
+        covered = "; or ".join(covers)
         cause = (
-            f"every merge attempt failed the content-faithfulness check: a line "
-            f"was dropped, invented, re-indented or reordered, or a marker leaked "
-            f"({result.chunks_rejected} chunk(s) rejected)"
+            f"every merge attempt failed the {check_names} check: "
+            f"{covered} ({result.chunks_rejected} chunk(s) rejected)"
         )
         advice = (
             "Restate every original line the snippet keeps, or put a keep marker "
