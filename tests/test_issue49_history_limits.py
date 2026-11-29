@@ -72,8 +72,9 @@ def test_expiry_adds_to_the_count_the_cap_already_recorded(tmp_path, backup_dir)
     assert BackupStore().pruned_steps(str(target)) == 3
 
 
-def test_a_file_whose_backups_all_expired_gets_no_record(tmp_path, backup_dir):
-    """Nothing survives, so there is no history to be incomplete: no .pruned record, no .meta."""
+def test_a_file_whose_backups_all_expired_starts_fresh(tmp_path, backup_dir):
+    """Nothing survives: the whole history expired, a fresh start. No .pruned record is
+    written, and one left by the cap goes with the .meta and the .bak files."""
     target = tmp_path / "a.txt"
     store = BackupStore()
     store[str(target)] = b"old"
@@ -83,6 +84,31 @@ def test_a_file_whose_backups_all_expired_gets_no_record(tmp_path, backup_dir):
     assert list(backup_dir.glob("*.pruned")) == []
     assert list(backup_dir.glob("*.meta")) == []
     assert list(backup_dir.glob("*.bak")) == []
+
+
+def test_a_cap_record_goes_when_every_backup_then_expires(tmp_path, backup_dir):
+    """Edits dropped by the cap are recorded; when every surviving backup later expires too,
+    the file starts fresh and the record is deleted."""
+    target = tmp_path / "a.txt"
+    store = BackupStore()
+    for i in range(backup_limits.MAX_BACKUPS_PER_FILE + 1):
+        store[str(target)] = f"v{i}".encode()
+    assert store.pruned_steps(str(target)) == 1
+    for backup in _baks(store, target):
+        _age(backup)
+    assert BackupStore().pruned_steps(str(target)) == 0
+    assert list(backup_dir.glob("*.pruned")) == []
+
+
+def test_undoing_every_backup_keeps_the_cap_record(tmp_path, backup_dir):
+    """Nothing expired: popping the last backup leaves the cap record (issue 33)."""
+    target = tmp_path / "a.txt"
+    store = BackupStore()
+    for i in range(backup_limits.MAX_BACKUPS_PER_FILE + 1):
+        store[str(target)] = f"v{i}".encode()
+    for _ in range(backup_limits.MAX_BACKUPS_PER_FILE):
+        store.pop(str(target))
+    assert BackupStore().pruned_steps(str(target)) == 1
 
 
 def test_diff_history_notice_text(tmp_path, backup_dir):
@@ -110,9 +136,9 @@ def test_diff_without_history_message_text(tmp_path, backup_dir):
         store.pop(str(target))
     assert str(target) not in store
     assert diff_without_history_message(store, str(target)) == (
-        f"No backup left for {target}: 1 earlier edit(s) are no longer in the undo "
-        "history (fastedit keeps the newest 5 backups of a file, for 24 hours), so "
-        "there is nothing to diff against."
+        f"No backup left for {target} to diff against; 1 earlier edit(s) of it are "
+        "no longer in the undo history (fastedit keeps the newest 5 backups of a "
+        "file, for 24 hours)."
     )
 
 
