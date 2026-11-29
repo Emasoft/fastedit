@@ -7,9 +7,10 @@ import json
 import subprocess
 from pathlib import Path
 
+from ..backup_limits import MAX_BACKUP_AGE_SECS, MAX_BACKUPS_PER_FILE
 from ..io_utils import UnsupportedEncodingError, read_source
 from ..split_join import split_lines_keepends
-from .backup import _MAX_BACKUPS_PER_FILE, BackupStore, diff_history_notice
+from .backup import diff_history_notice, diff_without_history_message
 from .server import mcp
 
 
@@ -189,9 +190,9 @@ def _compact_search(text: str) -> str:
         "i.e. exactly the last edit's change; base='all' diffs against the "
         "OLDEST surviving backup — every change still in the undo history, "
         "for loss detection across multiple edits. The undo history keeps "
-        f"only the newest {_MAX_BACKUPS_PER_FILE} backups of a file for "
-        f"{BackupStore._MAX_AGE_SECS // 3600} hours; older edits are not "
-        "shown, and a note after the diff counts the dropped ones."
+        f"only the newest {MAX_BACKUPS_PER_FILE} backups of a file for "
+        f"{MAX_BACKUP_AGE_SECS // 3600} hours; older edits are not "
+        "shown, and a note after the diff counts the ones dropped by the cap or by expiry."
     ),
 )
 def fast_diff(file_path: str, base: str = "last") -> str:
@@ -201,8 +202,8 @@ def fast_diff(file_path: str, base: str = "last") -> str:
     base='all' = the OLDEST surviving backup (every change still in the
     undo history) — the CLI's `fastedit diff --base` semantics, so both
     surfaces agree (issue #15). The history is bounded: the store keeps the
-    newest ``_MAX_BACKUPS_PER_FILE`` backups of a file for
-    ``BackupStore._MAX_AGE_SECS`` (24 hours). When the cap dropped older
+    newest ``MAX_BACKUPS_PER_FILE`` backups of a file for
+    ``MAX_BACKUP_AGE_SECS`` (24 hours). When the cap or the expiry dropped older
     edits, a note naming how many follows the diff (issue 49).
     """
     if base not in ("last", "all"):
@@ -234,6 +235,11 @@ def fast_diff(file_path: str, base: str = "last") -> str:
         except KeyError:
             original_bytes = None
     if original_bytes is None:
+        # Issue 49: a file whose every backup aged out or was dropped by the cap is
+        # not a file never edited; say what happened instead of "No prior edit".
+        exhausted = diff_without_history_message(backups, file_path)
+        if exhausted:
+            return exhausted
         return f"No prior edit recorded for {file_path}. Call fast_edit first."
 
     # Display decode mirrors _decode_for_display: the snapshot/backup bytes
