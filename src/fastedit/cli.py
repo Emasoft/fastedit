@@ -628,18 +628,27 @@ def _snippet_has_any_definition(snippet, ext="", first_original_line=None):
         return bool(_try_tldr_snippet_parse(snippet, ext))
     return False
 
-def _snippet_is_single_matching_definition(snippet, target_node):
-    """Python-only refinement: exactly one non-comment top-level node, of a
-    type matching target_node.kind (a decorated def/class always counts,
-    since the decorator wraps a real definition of either kind).
+def _python_snippet_top_level_nodes(snippet):
+    """Non-comment top-level nodes of a Python snippet (dedented first).
+
+    One parse for both the single-definition check and the refusal message
+    that counts statements, so the two can never disagree about what the
+    snippet holds.
     """
     import textwrap
 
     from .data_gen.ast_analyzer import parse_code
 
-    dedented = textwrap.dedent(snippet)
-    tree = parse_code(dedented, "python")
-    nodes = [c for c in tree.root_node.children if c.type != "comment"]
+    tree = parse_code(textwrap.dedent(snippet), "python")
+    return [c for c in tree.root_node.children if c.type != "comment"]
+
+
+def _snippet_is_single_matching_definition(snippet, target_node):
+    """Python-only refinement: exactly one non-comment top-level node, of a
+    type matching target_node.kind (a decorated def/class always counts,
+    since the decorator wraps a real definition of either kind).
+    """
+    nodes = _python_snippet_top_level_nodes(snippet)
     if len(nodes) != 1:
         return False
     node = nodes[0]
@@ -922,9 +931,38 @@ def _try_deterministic_replace(path, original_code, original_lines, snippet, rep
     has_def = _snippet_has_any_definition(
         snippet, ext=path.suffix, first_original_line=original_lines[func_start]
     )
+    # Issue #46: keep the regex answer apart from the Python refinement. When
+    # the snippet DOES carry definition lines but is not exactly one top-level
+    # definition (e.g. a rename plus a second `def` meant as a new neighbour),
+    # "has no definition line of its own" names the wrong cause and sends the
+    # caller hunting for a missing signature. The refusal must say what is
+    # wrong: one --replace takes one definition.
+    regex_found_def = has_def
     if has_def and language == "python":
         has_def = _snippet_is_single_matching_definition(snippet, target_node)
     if definition_line_required and not has_def:
+        if regex_found_def and language == "python":
+            snippet_nodes = _python_snippet_top_level_nodes(snippet)
+            first_def_name = None
+            for snippet_node in snippet_nodes:
+                def_node = snippet_node
+                if def_node.type == "decorated_definition":
+                    def_node = def_node.child_by_field_name("definition")
+                name_node = def_node.child_by_field_name("name") if def_node else None
+                if name_node is not None:
+                    first_def_name = name_node.text.decode("utf-8")
+                    break
+            # One statement of the wrong kind keeps the original message: the
+            # statement count only explains a snippet holding several.
+            if len(snippet_nodes) != 1 and first_def_name is not None:
+                raise ValueError(
+                    f"snippet for '{replace_sym}' (kind: {target_node.kind}) holds "
+                    f"{len(snippet_nodes)} top-level statements, but one --replace "
+                    f"takes exactly one definition. Keep the replacement of "
+                    f"'{replace_sym}' (its first definition, '{first_def_name}') in "
+                    f"this edit and insert the other statements with "
+                    f"--after {first_def_name} in a second edit."
+                )
         raise ValueError(
             f"snippet for '{replace_sym}' (kind: {target_node.kind}) has no definition "
             f"line of its own, so splicing it over the symbol would delete its "
@@ -2421,6 +2459,30 @@ def _cmd_multi_edit_model_window(args, file_edits_list):
             problems.append(
                 f"entry {index}: 'edits' must be a list of objects each with 'snippet'"
             )
+    # Two entries naming ONE file (the same spelling twice, a symlink or hard
+    # link to it, a case variant on a case-insensitive volume) used to pass
+    # PHASE 1: PHASE 3 wrote the first entry, then the B37 guard refused the
+    # second because the file had changed since it was read -- a partial write
+    # after the command promised that nothing is written. Identity is
+    # (st_dev, st_ino), not the path string, so every alias is caught here.
+    # Every pair is reported so one run lists everything to fix.
+    seen_files: list[tuple[tuple[int, int], int, Path]] = []
+    for index, entry in enumerate(file_edits_list):
+        if not isinstance(entry, dict) or "file_path" not in entry:
+            continue
+        entry_path = Path(entry["file_path"])
+        if not entry_path.is_file():
+            continue
+        entry_stat = os.stat(entry_path)
+        identity = (entry_stat.st_dev, entry_stat.st_ino)
+        for earlier_identity, earlier_index, earlier_path in seen_files:
+            if earlier_identity == identity:
+                problems.append(
+                    f"entries {earlier_index} and {index} name the same file "
+                    f"{entry_path} (also given as {earlier_path}); put all of "
+                    f"its edits in one entry"
+                )
+        seen_files.append((identity, index, entry_path))
     if problems:
         for problem in problems:
             print(f"Error: {problem}", file=sys.stderr)
