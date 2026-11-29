@@ -25,7 +25,10 @@ def commit_insertion(
     original_mode: int | None = None,
 ) -> Path:
     """Atomically insert bytes after validating and durably backing up source."""
-    target = Path(path)
+    # Issue 42: resolve a symlink first, so the temp + rename below lands in
+    # the link's target and keeps the link, instead of replacing the link
+    # with a regular file (the same reason as in backup._atomic_write).
+    target = Path(os.path.realpath(path))
     before = os.stat(target)
     if (before.st_size, before.st_mtime_ns) != (expected_stat.st_size, expected_stat.st_mtime_ns):
         raise ConcurrentModificationError(f"{target}: file changed on disk; nothing was written")
