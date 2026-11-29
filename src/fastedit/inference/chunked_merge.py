@@ -16,6 +16,7 @@ import math
 import os
 import re
 from collections import Counter
+from typing import NamedTuple
 
 from ..lang_attributes import format_for_path
 from ..split_join import (
@@ -644,12 +645,12 @@ def _snippet_splice_covers_deleted_lines(
     against the span with the editor's own classifier
     (:func:`text_match._classify_edit_lines`), then require that every
     non-blank original content line the swap deletes is covered by a
-    declared new line (``len(deleted) <= len(new)``). A snippet that
-    restates the definition line and one body line while the section has
-    three fails; a snippet restating heading + full body passes. Blank
-    lines and marker lines carry no comparable content and are skipped on
-    both sides (same convention as :func:`_raw_content_lines`), so the
-    count arithmetic is content-only.
+    declared new line in the SAME gap between restated anchors (issue
+    #53; see the tail of this function). A snippet that restates the
+    definition line and one body line while the section has three fails;
+    a snippet restating heading + full body passes. Blank lines and marker
+    lines carry no comparable content and are skipped on both sides (same
+    convention as :func:`_raw_content_lines`), so the gaps are content-only.
 
     This is a NECESSARY condition, not the preserve-by-default validator:
     a swap may legitimately rewrite every body line, so per-line deletion
@@ -737,22 +738,54 @@ def _snippet_splice_covers_deleted_lines(
                 if orig_line.startswith(last_new) and len(last_new) < len(orig_line):
                     return False
 
-    # Issue #16 (defect 2): a deleted original the snippet restates with a
-    # token RENAMED is covered by a declared new line through the SAME
-    # declarative rename pairing the content validator consumes
-    # (:func:`_find_rename_pairs`) — one-to-one, similarity-thresholded,
-    # capped. This is the direct-swap analogue of the battery gate: the
-    # swap deletes one original and adds one renamed replacement, so the
-    # count arithmetic must credit the pair.
-    seg_orig = [raw_lines[ri].strip() for ri in content_idx]
-    deleted_idx = [ci for ri, ci in content_idx.items() if ri not in bound]
-    seg_new = [
-        c[3].strip() for c in classified
-        if c[0] == "new" and (c[3] or "").strip()
-    ]
-    rename_pairs = _find_rename_pairs(seg_orig, deleted_idx, seg_new)
-    covered = len(deleted_idx) - len(rename_pairs)
-    return covered <= len(new_lines)
+    # Issue #53: ORDER-AWARE coverage. The old count arithmetic (deleted
+    # originals <= declared new lines, with the issue #16 rename credit)
+    # ignored WHERE a new line sits, so a Markdown snippet restating the
+    # heading and the LAST paragraph plus one new paragraph AFTER it
+    # "covered" the deleted FIRST paragraph and the swap dropped it (exit 0,
+    # 0 tokens). A deleted original content line now counts as covered only
+    # when at least one declared new line sits in the SAME gap between the
+    # same restated anchors (or the same leading or trailing gap). Gap-level,
+    # not 1:1: merging two paragraphs into one rewritten line, or splitting
+    # one, still passes, and a renamed line (issue #16) is a declared new
+    # line in its own original gap, so the rename pairing is subsumed.
+    import bisect
+
+    # A snippet line the classifier left "new" although it restates an
+    # unbound original line VERBATIM (a structural head such as a TOML
+    # `[a]` or a YAML `a:` is not anchor-eligible) is still a restatement:
+    # it is an anchor for the gap partition, never a new line covering a
+    # deletion. Without this the TOML/YAML form of the issue #53 shape
+    # (`[a]` + the last key + a new key) still dropped the first key.
+    anchors = set(bound)
+    gaps_with_new: set[int] = set()
+    last_anchor = -1
+    for kind, _snip_idx, orig_idx, raw in classified:
+        if kind == "context" and orig_idx in content_idx:
+            last_anchor = orig_idx
+        elif kind == "new" and (raw or "").strip():
+            restated = next(
+                (
+                    ri for ri in content_idx
+                    if ri > last_anchor and ri not in anchors
+                    and raw_lines[ri].strip() == raw.strip()
+                ),
+                None,
+            )
+            if restated is not None:
+                anchors.add(restated)
+                last_anchor = restated
+            else:
+                gaps_with_new.add(last_anchor)
+    anchor_positions = sorted(anchors)
+    for ri in content_idx:
+        if ri in anchors:
+            continue
+        k = bisect.bisect_left(anchor_positions, ri)
+        gap = anchor_positions[k - 1] if k else -1
+        if gap not in gaps_with_new:
+            return False
+    return True
 
 
 def _strip_leading_doc_duplicate(
@@ -3313,6 +3346,133 @@ def _snippet_head_definition(
     )
 
 
+# Issue #47 remainder: root-level node types that ATTACH to the definition
+# that follows them instead of forming a statement of their own (a Rust
+# ``#[derive(...)]`` is a sibling ``attribute_item`` of the ``struct_item``
+# it decorates, where Python wraps its decorators inside the definition).
+# Declarative per language, so the unit count below never needs a branch.
+_ATTACHED_PREFIX_NODE_TYPES: dict[str, frozenset[str]] = {
+    "rust": frozenset({"attribute_item"}),
+}
+
+
+class _MultiUnitSnippet(NamedTuple):
+    """A ``replace=`` snippet holding several top-level units (issue #47)."""
+
+    unit_count: int
+    first_def_name: str
+    has_import: bool
+
+
+def _multi_unit_replace_snippet(
+    snippet: str,
+    target_node,
+    original_func: str,
+    head_line: str,
+    language: str | None,
+    file_path: str,
+) -> _MultiUnitSnippet | None:
+    """The issue #47 shape gate, shared by the CLI and chunked_merge (MCP).
+
+    A marker-free snippet for a CODE definition target whose dedented parse
+    has more than one top-level unit (root children that are not grammar
+    extras such as comments, nor attached prefixes) and at least one
+    parentless definition is NOT a partial edit of the target: the
+    text-match would bind its anchors to the target's lines and merge the
+    old body with the new one (exit 0). Returns the shape, or None when the
+    gate does not apply.
+
+    WHY one helper: the CLI used to count definitions only (a TypeScript
+    function plus a trailing ``const`` slipped through) and the MCP path had
+    no gate at all, so the same snippet meant different things on the two
+    surfaces. WHY the indentation test: a BODY snippet sits deeper than the
+    target's definition line (its nested ``def`` plus statements is a
+    legitimate in-body edit), while a full replacement starts at the
+    definition's own level; only the latter is gated.
+    """
+    import textwrap
+
+    from ..data_gen.ast_analyzer import _IMPORT_NODE_TYPES, parse_code
+    from .text_match import _indent_width, snippet_has_keep_marker
+
+    if not language or target_node.kind not in _SNIPPET_HEAD_KINDS:
+        return None
+    if _FORMAT_SYMBOL_SPECS.get(language) is not None:
+        return None
+    call_spec = _CALL_SYMBOL_SPECS.get(language)
+    if call_spec is not None and target_node.kind == call_spec.kind:
+        return None
+    if snippet_has_keep_marker(snippet, original_func, language):
+        return None
+    first = next((ln for ln in split_lines(snippet) if ln.strip()), None)
+    if first is None or _indent_width(first) > _indent_width(head_line):
+        return None
+    dedented = textwrap.dedent(snippet)
+    try:
+        root = parse_code(dedented, language).root_node
+    except Exception:  # noqa: BLE001 -- no grammar for this language: the gate does not apply
+        return None
+    if root.has_error:
+        # A snippet that does not parse at top level (a class member such as
+        # a TS constructor) has no reliable unit count; the later parse
+        # gates keep their own verdict on it.
+        return None
+    attached = _ATTACHED_PREFIX_NODE_TYPES.get(language, frozenset())
+    # A true top-level sibling of a dedented snippet starts at column 0. A
+    # root child starting deeper is body content the error-tolerant parse
+    # lifted out of the definition because the snippet mixes tabs and
+    # spaces (a tab-indented context line beside 4-space new lines): it is
+    # part of the target, not a second unit.
+    units = [
+        c for c in root.children
+        if not c.is_extra and c.type not in attached and c.start_point[1] == 0
+    ]
+    if len(units) <= 1:
+        return None
+    defs = sorted(
+        (
+            n for n in get_ast_map_from_source(
+                dedented, f"snippet{os.path.splitext(file_path)[1]}", language,
+            ) or []
+            if n.parent is None and n.kind in _SNIPPET_HEAD_KINDS
+        ),
+        key=lambda n: n.line_start,
+    )
+    if not defs:
+        return None
+    import_types = _IMPORT_NODE_TYPES.get(language, set())
+    return _MultiUnitSnippet(
+        unit_count=len(units),
+        first_def_name=defs[0].name,
+        has_import=any(u.type in import_types for u in units),
+    )
+
+
+def _body_snippet_restates_original_line(
+    original_func: str, snippet: str, prepend_signature_lines: int,
+) -> bool:
+    """Issue #52: does a body-only snippet restate an original body line?
+
+    Called only when the definition line was AUTO-PREPENDED (the caller
+    sent a body-only snippet). A body-only snippet that restates NO
+    original body line is a new body (TRDD-8M0MXRJO: signature kept, body
+    replaced). One that restates an original line is anchored to the
+    original, so it is a PARTIAL edit; swapping it in as the whole body
+    deletes every original line it did not restate (issue #52 lost
+    ``retries = 3`` with exit 0). Only lines with a letter or digit count:
+    a closing ``}`` or ``end`` carries no content identity.
+    """
+    def _content(lines: list[str]) -> set[str]:
+        return {
+            ln.strip() for ln in lines
+            if any(ch.isalnum() for ch in ln) and not is_marker_line(ln)
+        }
+
+    orig_body = _content(split_lines(original_func)[prepend_signature_lines:])
+    snip_body = _content(split_lines(snippet)[prepend_signature_lines:])
+    return bool(orig_body & snip_body)
+
+
 def chunked_merge(
     original_code: str,
     snippet: str,
@@ -3806,7 +3966,18 @@ def chunked_merge(
                     replace, func_start + 1, prepend_signature_lines,
                 )
 
-            edited = deterministic_edit(
+            # Issue #47 remainder (MCP parity): a marker-free snippet with
+            # several top-level units at the definition level is not a
+            # partial edit of the target, so the text-match (which would
+            # bind its anchors to the target and merge old and new) is
+            # skipped; the shape gate is shared with the CLI so both
+            # surfaces read the snippet the same way.
+            multi_unit = _multi_unit_replace_snippet(
+                snippet, target_node, original_func,
+                original_lines[func_start] if func_start < len(original_lines) else "",
+                language, file_path,
+            )
+            edited = None if multi_unit is not None else deterministic_edit(
                 original_func, snippet,
                 prepend_signature_lines=prepend_signature_lines,
             )
@@ -3910,7 +4081,35 @@ def chunked_merge(
             #      unspoken) would splice into an unbalanced, parse-invalid
             #      file — the same structural gate the text-match editor
             #      applies to its own output. Decline to the model instead.
-            if not any(_is_marker_line(ln) for ln in split_lines(snippet)):
+            # Issue #52: a body-only snippet (definition line auto-prepended
+            # above) that restates an original body line was ANCHORED to the
+            # original, so it is a PARTIAL edit. When the text-match above
+            # did not produce a faithful merge, the wholesale swap below
+            # would write it as the whole new body and delete every original
+            # line it left out (lost `retries = 3`, exit 0, 0 tokens). The
+            # snippet keeps its partial reading: only the validated model
+            # path may place it. A body-only snippet restating NO original
+            # line is a new body and keeps the TRDD-8M0MXRJO swap.
+            partial_body_snippet = (
+                prepend_signature_lines > 0
+                and _body_snippet_restates_original_line(
+                    original_func, snippet, prepend_signature_lines,
+                )
+            )
+            if partial_body_snippet:
+                _log.warning(
+                    "Direct-swap declined for replace='%s': the body-only "
+                    "snippet restates original lines, so it is a partial "
+                    "edit, not a new body; falling through to the model",
+                    replace,
+                )
+            # Issue #47 remainder: a multi-unit snippet (the target plus a
+            # trailing statement) is not "the complete new symbol" either;
+            # the CLI refuses it with the statement count, and here only the
+            # validated model path may place it.
+            if multi_unit is None and not partial_body_snippet and not any(
+                _is_marker_line(ln) for ln in split_lines(snippet)
+            ):
                 from pathlib import Path as _Path
                 snippet_parse = _try_tldr_snippet_parse(
                     snippet, _Path(file_path).suffix,
