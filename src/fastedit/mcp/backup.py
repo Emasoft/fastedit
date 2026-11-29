@@ -502,6 +502,25 @@ def last_undo_step_warning(file_path: str, pruned: int) -> str:
     )
 
 
+def diff_history_notice(backups: BackupStore, file_path: str) -> str | None:
+    """The note under a ``diff --base all`` that cannot show every edit (issue 49).
+
+    ``--base all`` diffs against the oldest SURVIVING backup, and the store
+    keeps only the newest ``_MAX_BACKUPS_PER_FILE`` backups of a file for
+    ``BackupStore._MAX_AGE_SECS``. Without this note a diff silently omitted
+    the edits the cap had dropped. None when the cap dropped nothing.
+    """
+    pruned = backups.pruned_steps(file_path)
+    if not pruned:
+        return None
+    hours = BackupStore._MAX_AGE_SECS // 3600
+    return (
+        f"note: fastedit keeps the newest {_MAX_BACKUPS_PER_FILE} backups of a "
+        f"file for {hours} hours; {pruned} older edit(s) of {file_path} were "
+        f"dropped from the undo history, so this diff does not show them."
+    )
+
+
 def _refuse_if_changed_on_disk(
     path: Path, expected_stat: os.stat_result | None,
 ) -> None:
