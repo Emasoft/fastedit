@@ -331,7 +331,8 @@ public class Store {
 }
 """
 
-    with pytest.raises(ValueError, match=r"additional symbol"):
+    # Decision #51 (TRDD-DNPINT3Q): methods of the head definition are members, refused with the member tools.
+    with pytest.raises(ValueError, match=r"defines member\(s\)"):
         chunked_merge(
             original_code=JAVA_ORIGINAL,
             snippet=snippet_with_extras,
