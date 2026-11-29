@@ -1482,14 +1482,24 @@ def _inherit_literal_indent(
     anchor_line: str,
     line_ending: str,
 ) -> tuple[list[str], bool]:
-    """Issue #22: indent-inherit a column-0 snippet from an anchor line.
+    """Issues #22 and #48: indent-inherit a snippet from an anchor line.
 
-    Returns ``(lines, reindented)``. When EVERY non-blank snippet line
-    starts at column 0 (the caller did not choose an indentation) and the
-    anchor line is itself indented, the anchor's leading whitespace is
-    inherited uniformly; a snippet that specifies its own indentation
-    stays verbatim, and a column-0 or blank anchor inherits nothing.
-    Inherited blank lines stay blank.
+    Returns ``(lines, reindented)``. Let I be the anchor line's leading
+    whitespace and ``nonblank`` the non-blank snippet lines:
+
+      1. Nothing is inherited (verbatim) when ``nonblank`` is empty, when I
+         is empty, or when the first non-blank snippet line already starts
+         with a space or tab (the caller chose an indentation).
+      2. Otherwise, when later non-blank lines exist and the smallest
+         leading-whitespace length m among them is >= len(I), those lines
+         already sit at or below the anchor's level and are read as
+         absolute: ONLY the first non-blank line gets I.
+      3. Otherwise (no later lines, or m < len(I)) every non-blank line gets
+         I, so a column-0 block or a relative block keeps its structure.
+
+    Blank lines stay blank. A MIXED snippet (a later line starts with
+    whitespace) that rule 2 or 3 changed prints one note to stderr naming
+    what was done and the remedy; an all-column-0 snippet prints none.
     """
     # Issue 32: the indent is the anchor line's leading SPACES/TABS only. The old
     # ``len(line) - len(line.lstrip())`` also counted the line terminator, so a
@@ -1499,20 +1509,48 @@ def _inherit_literal_indent(
     anchor_text = anchor_body.lstrip(" \t")
     anchor_indent = anchor_body[: len(anchor_body) - len(anchor_text)] if anchor_text else ""
     nonblank = [ln for ln in snippet_lines if ln.strip()]
-    if (
-        nonblank
-        and all(not ln.startswith((" ", "\t")) for ln in nonblank)
-        and anchor_indent
-    ):
-        return (
-            [
-                ("" if not ln.strip() else anchor_indent + ln.rstrip("\r\n"))
-                + line_ending
-                for ln in snippet_lines
-            ],
-            True,
+    if not nonblank or not anchor_indent or nonblank[0].startswith((" ", "\t")):
+        return snippet_lines, False
+    # Issue 48: the old all-or-nothing test (inherit only when EVERY line is at
+    # column 0) left the first line of a mixed snippet such as
+    # "const b = a * 2;" / "    const c = b + 1;" at column 0 under an indented
+    # anchor, while the later lines were already absolute. The first line is
+    # the one that must take the anchor's indent; whether the later lines
+    # move with it depends on whether they already sit at or below it.
+    later = nonblank[1:]
+    mixed = any(ln.startswith((" ", "\t")) for ln in later)
+    indent_cols = len(anchor_indent)
+    min_later = min(
+        (len(ln.rstrip("\r\n")) - len(ln.rstrip("\r\n").lstrip(" \t")) for ln in later),
+        default=0,
+    )
+    if later and min_later >= indent_cols:
+        first = next(i for i, ln in enumerate(snippet_lines) if ln.strip())
+        result = list(snippet_lines)
+        result[first] = anchor_indent + snippet_lines[first].rstrip("\r\n") + line_ending
+        print(
+            f"note: the first snippet line was at column 0 under an anchor "
+            f"indented {indent_cols} column(s); it took that indentation and the "
+            f"later lines were kept as given (they already sat at or below it). "
+            f"Indent the first line yourself to keep a snippet verbatim.",
+            file=sys.stderr,
         )
-    return snippet_lines, False
+        return result, True
+    if mixed:
+        print(
+            f"note: the snippet started at column 0 under an anchor indented "
+            f"{indent_cols} column(s); the whole snippet was shifted by "
+            f"{indent_cols} column(s), keeping its relative structure. Indent the "
+            f"first line yourself to keep a snippet verbatim.",
+            file=sys.stderr,
+        )
+    return (
+        [
+            ("" if not ln.strip() else anchor_indent + ln.rstrip("\r\n")) + line_ending
+            for ln in snippet_lines
+        ],
+        True,
+    )
 
 
 def _split_literal_snippet(
@@ -3426,12 +3464,16 @@ def cmd_diff(args):
       * ``--base all`` diffs against the OLDEST surviving backup — every
         change still in the undo history, so losses from earlier edits
         stay visible after later edits land (issue #8's loss-detection
-        view; see BackupStore.oldest for the rationale).
+        view; see BackupStore.oldest for the rationale). The history is
+        bounded: the store keeps the newest ``_MAX_BACKUPS_PER_FILE``
+        backups of a file for ``BackupStore._MAX_AGE_SECS`` (24 hours).
+        When the cap dropped older edits, a note on stderr says how many
+        (issue 49); stdout stays the diff.
     """
     import difflib
 
     from .io_utils import UnsupportedEncodingError, read_source
-    from .mcp.backup import BackupStore
+    from .mcp.backup import BackupStore, diff_history_notice
 
     path = Path(args.file)
     if not path.exists():
@@ -3450,7 +3492,8 @@ def cmd_diff(args):
     # the pre-state of the whole still-undoable change set (issue #8):
     # every change in the undo history is surfaced, so a loss from an
     # EARLIER edit stays visible no matter how many later edits landed.
-    if getattr(args, "base", "last") == "all":
+    base_all = getattr(args, "base", "last") == "all"
+    if base_all:
         backup_bytes = backups.oldest(args.file)
     else:
         backup_bytes = backups.peek(args.file)
@@ -3476,6 +3519,12 @@ def cmd_diff(args):
         tofile=f"b/{path.name}",
     )
     print("".join(diff), end="")
+    # Issue 49: --base all silently showed only the edits still in the
+    # history. The note goes to stderr so stdout stays exactly the diff.
+    if base_all:
+        notice = diff_history_notice(backups, args.file)
+        if notice:
+            print(notice, file=sys.stderr)
 
 
 def cmd_undo(args):
@@ -3805,15 +3854,21 @@ def main():
     # last edit's change, what an agent verifying an edit expects. `all`
     # diffs against the OLDEST surviving backup — every change still in
     # the undo history — which is the issue-#8 loss-detection view.
+    # Issue 49: the history `all` reads is bounded by the store's own limits,
+    # so the help text is built from those constants, never hardcoded.
+    from .mcp.backup import _MAX_BACKUPS_PER_FILE, BackupStore
+
     diff_p.add_argument(
         "--base",
         choices=["last", "all"],
         default="last",
         help="Which pre-edit backup to diff against: 'last' (default) = "
              "the NEWEST backup, i.e. exactly the last edit's change; "
-             "'all' = the OLDEST backup, i.e. every change still in the "
-             "undo history — use this to detect losses across multiple "
-             "edits",
+             "'all' = the OLDEST surviving backup, i.e. every change still in "
+             "the undo history — use this to detect losses across multiple "
+             f"edits. The history keeps only the newest {_MAX_BACKUPS_PER_FILE} "
+             f"backups of a file for {BackupStore._MAX_AGE_SECS // 3600} hours; "
+             "older edits are not shown (a note on stderr counts the dropped ones)",
     )
 
     # --- edit (model) ---
