@@ -1537,16 +1537,26 @@ def _inherit_literal_indent(
       1. Nothing is inherited (verbatim) when ``nonblank`` is empty, when I
          is empty, or when the first non-blank snippet line already starts
          with a space or tab (the caller chose an indentation).
-      2. Otherwise, when later non-blank lines exist and the smallest
+      2. REFUSED (``_print_edit_refusal`` plus exit 1, nothing written) when
+         the later indented non-blank lines use different indentation
+         characters than I (one side holds a tab, the other does not): a
+         column count across tabs and spaces is meaningless, and writing the
+         snippet verbatim would leave its first line at column 0 (issue 48).
+         The message names the anchor text and the remedy (indent the snippet
+         with the file's own characters).
+      3. Otherwise, when later non-blank lines exist and the smallest
          leading-whitespace length m among them is >= len(I), those lines
          already sit at or below the anchor's level and are read as
          absolute: ONLY the first non-blank line gets I.
-      3. Otherwise (no later lines, or m < len(I)) every non-blank line gets
+      4. Otherwise (no later lines, or m < len(I)) every non-blank line gets
          I, so a column-0 block or a relative block keeps its structure.
 
     Blank lines stay blank. A MIXED snippet (a later line starts with
-    whitespace) that rule 2 or 3 changed prints one note to stderr naming
-    what was done and the remedy; an all-column-0 snippet prints none.
+    whitespace) that rule 3 or 4 changed prints one note to stderr naming the
+    anchor line's text, BOTH readings of the snippet (already placed, or
+    relative to its first line) and the remedy for the other one; an
+    all-column-0 snippet prints none. Line endings: the caller
+    (``_split_literal_snippet``) already normalized them to *line_ending*.
     """
     # Issue 32: the indent is the anchor line's leading SPACES/TABS only. The old
     # ``len(line) - len(line.lstrip())`` also counted the line terminator, so a
@@ -1565,30 +1575,49 @@ def _inherit_literal_indent(
     # the one that must take the anchor's indent; whether the later lines
     # move with it depends on whether they already sit at or below it.
     later = nonblank[1:]
-    mixed = any(ln.startswith((" ", "\t")) for ln in later)
+    later_indents = [
+        ln.rstrip("\r\n")[: len(ln.rstrip("\r\n")) - len(ln.rstrip("\r\n").lstrip(" \t"))]
+        for ln in later
+    ]
+    mixed = any(later_indents)
     indent_cols = len(anchor_indent)
-    min_later = min(
-        (len(ln.rstrip("\r\n")) - len(ln.rstrip("\r\n").lstrip(" \t")) for ln in later),
-        default=0,
-    )
+    shown = anchor_text.strip()
+    # A later line indented with other characters than the anchor (a tab on
+    # one side, none on the other) cannot be compared by length: guessing
+    # either reading would write a mis-indented block with exit 0, and writing
+    # the snippet verbatim would leave its first line at column 0 (issue 48).
+    # So the edit is refused before anything is written.
+    anchor_has_tab = "\t" in anchor_indent
+    if any(ind and ("\t" in ind) != anchor_has_tab for ind in later_indents):
+        _print_edit_refusal(
+            f"the anchor line '{shown}' is indented with "
+            f"{'tabs' if anchor_has_tab else 'spaces'} but the snippet's later "
+            f"lines are indented with {'spaces' if anchor_has_tab else 'tabs'}, so "
+            f"the indentation to inherit is ambiguous and nothing was written. "
+            f"Indent the snippet with the file's own indentation characters."
+        )
+        sys.exit(1)
+    min_later = min((len(ind) for ind in later_indents), default=0)
     if later and min_later >= indent_cols:
         first = next(i for i, ln in enumerate(snippet_lines) if ln.strip())
         result = list(snippet_lines)
         result[first] = anchor_indent + snippet_lines[first].rstrip("\r\n") + line_ending
         print(
-            f"note: the first snippet line was at column 0 under an anchor "
-            f"indented {indent_cols} column(s); it took that indentation and the "
-            f"later lines were kept as given (they already sat at or below it). "
-            f"Indent the first line yourself to keep a snippet verbatim.",
+            f"note: the first snippet line was at column 0 under the anchor line "
+            f"'{shown}' (indented {indent_cols} column(s)); it took that "
+            f"indentation and the later lines were read as already placed and "
+            f"kept as given (they already sit at or below it). If they were meant "
+            f"relative to the first line, indent the whole snippet yourself.",
             file=sys.stderr,
         )
         return result, True
     if mixed:
         print(
-            f"note: the snippet started at column 0 under an anchor indented "
-            f"{indent_cols} column(s); the whole snippet was shifted by "
-            f"{indent_cols} column(s), keeping its relative structure. Indent the "
-            f"first line yourself to keep a snippet verbatim.",
+            f"note: the snippet started at column 0 under the anchor line "
+            f"'{shown}' (indented {indent_cols} column(s)); the whole snippet was "
+            f"shifted by {indent_cols} column(s), keeping its relative structure "
+            f"(every line was read as relative to the first). If the later lines "
+            f"were already placed, indent only the first line yourself.",
             file=sys.stderr,
         )
     return (
@@ -3512,15 +3541,21 @@ def cmd_diff(args):
         change still in the undo history, so losses from earlier edits
         stay visible after later edits land (issue #8's loss-detection
         view; see BackupStore.oldest for the rationale). The history is
-        bounded: the store keeps the newest ``_MAX_BACKUPS_PER_FILE``
-        backups of a file for ``BackupStore._MAX_AGE_SECS`` (24 hours).
-        When the cap dropped older edits, a note on stderr says how many
-        (issue 49); stdout stays the diff.
+        bounded: the store keeps the newest ``MAX_BACKUPS_PER_FILE`` backups
+        of a file (fastedit.backup_limits) for ``MAX_BACKUP_AGE_SECS`` (24
+        hours). When older edits were dropped by the cap or by expiry, a note
+        on stderr says how many (issue 49), also under "No changes detected";
+        stdout stays the diff. A file whose every backup is gone prints
+        diff_without_history_message instead of "No backup recorded".
     """
     import difflib
 
     from .io_utils import UnsupportedEncodingError, read_source
-    from .mcp.backup import BackupStore, diff_history_notice
+    from .mcp.backup import (
+        BackupStore,
+        diff_history_notice,
+        diff_without_history_message,
+    )
 
     path = Path(args.file)
     if not path.exists():
@@ -3530,6 +3565,12 @@ def cmd_diff(args):
     backups = BackupStore()
 
     if args.file not in backups:
+        # Issue 49: a file whose backups were all dropped (cap, expiry, undo) is
+        # not a file never edited; say what happened.
+        exhausted = diff_without_history_message(backups, args.file)
+        if exhausted is not None:
+            print(exhausted)
+            return
         print(f"No backup recorded for {args.file}. Run an edit command first.")
         return
 
@@ -3557,6 +3598,12 @@ def cmd_diff(args):
 
     if backup_content == current:
         print(f"No changes detected in {args.file}.")
+        # Issue 49: an empty --base all diff is also "nothing left to compare
+        # against" when the cap or expiry dropped the older edits.
+        if base_all:
+            notice = diff_history_notice(backups, args.file)
+            if notice:
+                print(notice, file=sys.stderr)
         return
 
     diff = difflib.unified_diff(
