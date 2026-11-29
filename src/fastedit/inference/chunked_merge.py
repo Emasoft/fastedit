@@ -16,7 +16,6 @@ import math
 import os
 import re
 from collections import Counter
-from typing import NamedTuple
 
 from ..lang_attributes import format_for_path
 from ..split_join import (
@@ -3356,14 +3355,6 @@ _ATTACHED_PREFIX_NODE_TYPES: dict[str, frozenset[str]] = {
 }
 
 
-class _MultiUnitSnippet(NamedTuple):
-    """A ``replace=`` snippet holding several top-level units (issue #47)."""
-
-    unit_count: int
-    first_def_name: str
-    has_import: bool
-
-
 def _multi_unit_replace_snippet(
     snippet: str,
     target_node,
@@ -3371,7 +3362,7 @@ def _multi_unit_replace_snippet(
     head_line: str,
     language: str | None,
     file_path: str,
-) -> _MultiUnitSnippet | None:
+) -> int | None:
     """The issue #47 shape gate, shared by the CLI and chunked_merge (MCP).
 
     A marker-free snippet for a CODE definition target whose dedented parse
@@ -3379,8 +3370,9 @@ def _multi_unit_replace_snippet(
     extras such as comments, nor attached prefixes) and at least one
     parentless definition is NOT a partial edit of the target: the
     text-match would bind its anchors to the target's lines and merge the
-    old body with the new one (exit 0). Returns the shape, or None when the
-    gate does not apply.
+    old body with the new one (exit 0). Returns the unit count, or None when
+    the gate does not apply (including overloads: units that are all
+    definitions of ONE name are a single replacement).
 
     WHY one helper: the CLI used to count definitions only (a TypeScript
     function plus a trailing ``const`` slipped through) and the MCP path had
@@ -3392,7 +3384,7 @@ def _multi_unit_replace_snippet(
     """
     import textwrap
 
-    from ..data_gen.ast_analyzer import _IMPORT_NODE_TYPES, parse_code
+    from ..data_gen.ast_analyzer import parse_code
     from .text_match import _indent_width, snippet_has_keep_marker
 
     if not language or target_node.kind not in _SNIPPET_HEAD_KINDS:
@@ -3410,7 +3402,13 @@ def _multi_unit_replace_snippet(
     dedented = textwrap.dedent(snippet)
     try:
         root = parse_code(dedented, language).root_node
-    except Exception:  # noqa: BLE001 -- no grammar for this language: the gate does not apply
+    except Exception as exc:  # noqa: BLE001 -- no grammar for this language: the gate does not apply
+        import logging
+
+        logging.getLogger("fastedit.chunked_merge").warning(
+            "shape gate skipped for language %r: the snippet could not be parsed (%s: %s)",
+            language, type(exc).__name__, exc,
+        )
         return None
     if root.has_error:
         # A snippet that does not parse at top level (a class member such as
@@ -3440,12 +3438,33 @@ def _multi_unit_replace_snippet(
     )
     if not defs:
         return None
-    import_types = _IMPORT_NODE_TYPES.get(language, set())
-    return _MultiUnitSnippet(
-        unit_count=len(units),
-        first_def_name=defs[0].name,
-        has_import=any(u.type in import_types for u in units),
-    )
+    # Overloads are ONE replacement: TypeScript overload signatures plus the
+    # implementation, Python @overload stubs plus the implementation. When
+    # every unit is a definition and they all carry the same name, the
+    # snippet is the new text of that one symbol, not several symbols (the
+    # pre-issue-47 CLI gate required two distinct names for the same
+    # reason). A unit is a definition when a parentless definition of the
+    # snippet starts inside it, or when its grammar node has a `name` field
+    # (a TypeScript overload signature is not in the definition map).
+    unit_names: set[str] = set()
+    for unit in units:
+        name = next(
+            (
+                d.name for d in defs
+                if unit.start_point[0] <= d.line_start - 1 <= unit.end_point[0]
+            ),
+            None,
+        )
+        if name is None:
+            name_node = unit.child_by_field_name("name")
+            name = name_node.text.decode("utf-8") if name_node is not None else None
+        if name is None:
+            break
+        unit_names.add(name)
+    else:
+        if len(unit_names) == 1:
+            return None
+    return len(units)
 
 
 def _body_snippet_restates_original_line(
@@ -4100,7 +4119,9 @@ def chunked_merge(
                 _log.warning(
                     "Direct-swap declined for replace='%s': the body-only "
                     "snippet restates original lines, so it is a partial "
-                    "edit, not a new body; falling through to the model",
+                    "edit, not a new body; falling through to the model. To "
+                    "replace the whole body, include the definition line in "
+                    "the snippet",
                     replace,
                 )
             # Issue #47 remainder: a multi-unit snippet (the target plus a
