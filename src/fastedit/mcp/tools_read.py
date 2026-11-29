@@ -252,22 +252,23 @@ def fast_diff(file_path: str, base: str = "last") -> str:
         return f"Error: {e}"
     original = original_bytes.decode(display_encoding or "utf-8", errors="replace")
 
-    if original == current:
-        return f"No changes detected in {file_path}."
-
-    diff = difflib.unified_diff(
-        split_lines_keepends(original),
-        split_lines_keepends(current),
-        fromfile=f"a/{path.name}",
-        tofile=f"b/{path.name}",
-    )
-    text = "".join(diff)
-    if not text:
-        return f"No changes detected in {file_path}."
     # Issue 49: base='all' silently showed only the edits still in the
-    # history; the note after the diff says how many the cap dropped.
-    if base == "all":
-        notice = diff_history_notice(backups, file_path)
-        if notice:
-            text = text.rstrip("\n") + "\n" + notice
+    # history; the note after the diff (or after "No changes detected", which
+    # is just as incomplete) says how many the cap or the expiry dropped.
+    notice = diff_history_notice(backups, file_path) if base == "all" else None
+    text = ""
+    if original != current:
+        text = "".join(
+            difflib.unified_diff(
+                split_lines_keepends(original),
+                split_lines_keepends(current),
+                fromfile=f"a/{path.name}",
+                tofile=f"b/{path.name}",
+            )
+        )
+    if not text:
+        unchanged = f"No changes detected in {file_path}."
+        return f"{unchanged}\n{notice}" if notice else unchanged
+    if notice:
+        text = text.rstrip("\n") + "\n" + notice
     return text
