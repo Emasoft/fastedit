@@ -5,7 +5,7 @@ All notable changes to FastEdit are documented in this file. Format: [Keep a Cha
 ## 0.6.2 — 2026-11-29
 
 ### Fixed
-- **`diff` and `undo` find a backup under any spelling of the path (#41, TRDD-9K2QG2XG):** backups were keyed by the path string as typed, so `fastedit diff a.md` run beside a file edited as `fastedit edit /abs/a.md` printed "No backup recorded", and two different files typed as the same relative name shared one undo history, so `undo` could restore the other file's backup. Backups are now keyed by the resolved path (`os.path.realpath`), the key the edit lock already used. After upgrading, undo history recorded before 0.6.2 under a relative or symlinked spelling is not found; backups expire after 24 hours.
+- **`diff` and `undo` find a backup under any spelling of the path (#41, TRDD-9K2QG2XG):** backups were keyed by the path string as typed, so `fastedit diff a.md` run beside a file edited as `fastedit edit /abs/a.md` printed "No backup recorded", and two different files typed as the same relative name shared one undo history, so `undo` could restore the other file's backup. Backups are now keyed by the resolved folder (`os.path.realpath`) joined with the file name, so absolute and relative spellings and symlinked folders share one history, and a symlinked file keeps a stable key across its first edit. After upgrading, undo history recorded before 0.6.2 under a relative or symlinked-folder spelling is not found; backups expire after 24 hours.
 
 ### Changed
 - **`.gitignore` covers credential, key and log files:** `.env`, `.env.*`, `id_rsa*`, `*.pem`, `*.key`, `node_modules/`, `*.log` and `/.trashcan/`; the public test certificate `tests/golden/pem/original.pem` stays tracked.
