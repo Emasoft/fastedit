@@ -75,12 +75,26 @@ def test_b_two_leading_blank_lines_give_exactly_two(tmp_path):
     assert "    return 1\n\n\n\ndef new():" not in out
 
 
-def test_b_no_edge_blank_lines_gives_one_before_and_files_own_after(tmp_path):
-    """A snippet without edge blanks keeps today's one separator and the file's own two after."""
+def test_b_no_edge_blank_lines_mirrors_the_files_own_gap(tmp_path):
+    """Issue 57: a snippet without edge blanks gets the file's own two blank lines on both sides."""
     out = _after(tmp_path, "def new():\n    return 3\n")
     assert out == (
-        "def a():\n    return 1\n\ndef new():\n    return 3\n\n\ndef b():\n    return 2\n"
+        "def a():\n    return 1\n\n\ndef new():\n    return 3\n\n\ndef b():\n    return 2\n"
     )
+
+
+def test_b_no_edge_blank_lines_in_a_one_blank_file_gives_one(tmp_path):
+    """A file that separates definitions with one blank line keeps one on both sides."""
+    original = "def a():\n    return 1\n\ndef b():\n    return 2\n"
+    out = _after(tmp_path, "def new():\n    return 3\n", original)
+    assert out == "def a():\n    return 1\n\ndef new():\n    return 3\n\ndef b():\n    return 2\n"
+
+
+def test_b_no_edge_blank_lines_at_end_of_file_gives_one(tmp_path):
+    """After the last definition there is no gap to mirror: one blank line, as before."""
+    original = "def a():\n    return 1\n"
+    out = _after(tmp_path, "def new():\n    return 3\n", original)
+    assert out == "def a():\n    return 1\n\ndef new():\n    return 3\n"
 
 
 def test_b_trailing_blank_lines_do_not_stack_with_the_files_own(tmp_path):
