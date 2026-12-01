@@ -70,11 +70,20 @@ def _rejection_cause_and_advice(result) -> tuple[str, str]:
             f"every merge attempt failed the {check_names} check: "
             f"{covered} ({result.chunks_rejected} chunk(s) rejected)"
         )
+        # A text-trait rejection proves the file has no grammar, and in such a
+        # file a keep marker leaked into the merge in testing (0.6.1 and 0.7.0:
+        # the model echoed the normalized marker line and every attempt was
+        # refused), so that advice offers restating and the anchored primitives
+        # only. Code and Markdown files keep the marker advice.
+        keep = (
+            "Restate every original line the snippet keeps."
+            if "trait" in categories
+            else "Restate every original line the snippet keeps, or put a keep "
+            "marker where unchanged lines belong."
+        )
         advice = (
-            "Restate every original line the snippet keeps, or put a keep marker "
-            "where unchanged lines belong. Use the deterministic primitives for "
-            "precise changes: --insert-after/--insert-before/--lines FROM:TO "
-            "--delete/--replace-literal."
+            f"{keep} Use the deterministic primitives for precise changes: "
+            "--insert-after/--insert-before/--lines FROM:TO --delete/--replace-literal."
         )
     else:
         cause = f"model hallucinated on {result.chunks_rejected} chunk(s)"
