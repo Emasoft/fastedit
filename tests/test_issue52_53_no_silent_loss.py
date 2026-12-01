@@ -340,12 +340,17 @@ def test_trait_rejection_names_the_text_trait_check():
     from fastedit.write_gates import _rejection_cause_and_advice
 
     trait = SimpleNamespace(rejection_categories=("trait",), chunks_rejected=2, chunks_used=2)
-    cause, _advice = _rejection_cause_and_advice(trait)
+    cause, advice = _rejection_cause_and_advice(trait)
     assert cause.startswith("every merge attempt failed the text-trait check: a count of lines")
     assert "dropped, invented" not in cause
+    # A keep marker leaked into the merge on a plain-text file: not offered there.
+    assert "keep marker" not in advice
     both = SimpleNamespace(
         rejection_categories=("faithfulness", "trait"), chunks_rejected=3, chunks_used=3,
     )
-    cause, _advice = _rejection_cause_and_advice(both)
+    cause, advice = _rejection_cause_and_advice(both)
     assert "content-faithfulness or text-trait check" in cause
     assert "(3 chunk(s) rejected)" in cause
+    assert "keep marker" not in advice
+    faith = SimpleNamespace(rejection_categories=("faithfulness",), chunks_rejected=1, chunks_used=1)
+    assert "put a keep marker" in _rejection_cause_and_advice(faith)[1]
