@@ -220,10 +220,9 @@ def _read_dash_stdin(
       * '-' means PIPED stdin. A TTY (or no stdin at all) is refused with
         a clean exit 1 -- "requires piped stdin" -- instead of blocking on
         the terminal waiting for Ctrl-D.
-      * The read happens exactly ONCE and is BOUNDED: a producer that
-        neither closes stdin nor sends data within
-        ``FASTEDIT_STDIN_TIMEOUT_S`` (default 60s) aborts with a clean
-        exit 1 instead of hanging.
+      * The read happens exactly ONCE and is BOUNDED: stdin must reach EOF
+        before ``FASTEDIT_STDIN_TIMEOUT_S`` (default 60s), including when a
+        producer sends partial data but never closes stdin.
       * After the read, ``sys.stdin`` is replaced with an exhausted
         stream, so no later consumer in this process can block on stdin
         again ("after reading, never touch stdin again").
@@ -237,8 +236,10 @@ def _read_dash_stdin(
     pass their own so the guidance names their command.
     """
     import io
+    import math
     import os
-    import threading
+
+    from .stdin_io import read_stdin
 
     stdin = sys.stdin
     is_tty = False
@@ -265,36 +266,18 @@ def _read_dash_stdin(
         )
         sys.exit(1)
 
-    if not binary:
-        # Snippets are strict-decode text everywhere else in fastedit (B21):
-        # pin the stdin decode to UTF-8 so a C-locale parent process cannot
-        # turn a valid UTF-8 snippet into a decode error.
-        try:
-            stdin.reconfigure(encoding="utf-8", errors="strict")
-        except (AttributeError, ValueError, OSError):
-            pass
-
     try:
         timeout_s = float(
             os.environ.get(_DASH_STDIN_TIMEOUT_ENV) or _DASH_STDIN_DEFAULT_TIMEOUT_S
         )
     except ValueError:
         timeout_s = _DASH_STDIN_DEFAULT_TIMEOUT_S
+    if not math.isfinite(timeout_s):
+        timeout_s = _DASH_STDIN_DEFAULT_TIMEOUT_S
 
-    stream = stdin.buffer if binary else stdin
-    chunks: list = []
-    failure: list[BaseException] = []
-
-    def _pump() -> None:
-        try:
-            chunks.append(stream.read())
-        except BaseException as e:  # noqa: BLE001 -- surfaced as a clean CLI error below
-            failure.append(e)
-
-    reader = threading.Thread(target=_pump, name="fastedit-stdin-pump", daemon=True)
-    reader.start()
-    reader.join(timeout_s)
-    if reader.is_alive():
+    try:
+        data = read_stdin(stdin, timeout_s, binary=binary)
+    except TimeoutError:
         print(
             f"Error: timed out after {timeout_s:g}s waiting for stdin for "
             f"{flag_label} -. stdin never reached EOF; {usage_hint} "
@@ -302,18 +285,16 @@ def _read_dash_stdin(
             file=sys.stderr,
         )
         sys.exit(1)
-    if failure:
+    except (AttributeError, OSError, ValueError) as exc:
         print(
-            f"Error: could not read stdin for {flag_label} -: {failure[0]}",
+            f"Error: could not read stdin for {flag_label} -: {exc}",
             file=sys.stderr,
         )
         sys.exit(1)
 
-    data = chunks[0] if chunks else (b"" if binary else "")
-
     # The single read is done -- latch the consuming flag and retire stdin so
     # nothing downstream (a merge helper, a prompt, a retry loop, or a SECOND
-    # '-' flag) can ever block on or re-read stdin again (issue #9).
+    # "-" flag) can ever block on or re-read stdin again (issue #9).
     _DASH_STDIN_CONSUMED_BY.append(flag_label)
     sys.stdin = io.BytesIO(b"") if binary else io.StringIO("")
 
