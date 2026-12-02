@@ -5,6 +5,7 @@ function alpha(x: number): number {
     return x + 1;
 }
 
+
 function gamma(z: number): number {
     return z - 1;
 }

@@ -5,6 +5,7 @@ CONSTANT = 42
 def alpha(x):
     return x + 1
 
+
 def gamma(z):
     return z - 1
 

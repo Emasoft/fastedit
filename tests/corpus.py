@@ -399,7 +399,7 @@ class CorpusOp:
 
     # --- recorded inverse data / cross-check values ---
     original_span_text: str | None = None
-    sep_before: bool = False
+    sep_before: int = 0  # line endings before the payload
     sep_after: bool = False
     snippet_line_count: int = 0
     note: str = ""
@@ -1675,6 +1675,14 @@ def _op_tag(seed: int | str) -> str:
     return digits or "00000000"
 
 
+def _leading_separator_count(anchor_line: str, following: list[str]) -> int:
+    # Borrow the next-symbol gap. With no next symbol, keep the single
+    # separator that also terminates an unterminated EOF anchor.
+    if not anchor_line.strip():
+        return 0
+    return max(1, next((i for i, line in enumerate(following) if line.strip()), 0))
+
+
 def _make_splice_op(
     kind: str,
     manifest: CorpusManifest,
@@ -1695,7 +1703,7 @@ def _make_splice_op(
     assert not (following and following[0].strip() != ""), (
         f"{anchor.name}: expected a blank separator after the anchor"
     )
-    sep_before = anchor_last_line.strip() != ""
+    sep_before = _leading_separator_count(anchor_last_line, following)
     sep_after = bool(following) and following[0].strip() != ""
     return CorpusOp(
         kind=kind,
@@ -1950,9 +1958,9 @@ def apply_op_oracle(original_text: str, op: CorpusOp) -> str:
     Semantics per kind (all splice arithmetic on keepends lines):
 
     * ``insert_after_symbol`` / ``append_at_eof`` — splice the payload's
-      EOL-terminated lines after the anchor's last line, wrapped in one
-      blank separator line on each side where the adjacent original line is
-      non-blank (the pipeline's zero-token fast path).
+      EOL-terminated lines after the anchor's last line, borrowing the next-symbol
+      gap for the leading separator, with a one-separator minimum; add a
+      trailing separator only when the next line is non-blank (the pipeline's zero-token fast path).
     * ``replace_symbol_body`` — replace the recorded span's lines with the
       payload's terminated lines (the deterministic direct swap). The
       payload's first line must already carry the target's indent (the
@@ -1981,12 +1989,12 @@ def apply_op_oracle(original_text: str, op: CorpusOp) -> str:
         assert len(snippet_lines) == op.snippet_line_count, (
             f"{op.kind} {op.symbol}: payload line count drifted"
         )
-        sep_before = [op.eol] if raw_anchor.strip() != "" else []
         following = lines[anchor_end:]
+        sep_before = [op.eol] * _leading_separator_count(raw_anchor, following)
         sep_after = [op.eol] if following and following[0].strip() != "" else []
-        assert bool(sep_before) == op.sep_before and bool(sep_after) == op.sep_after, (
-            f"{op.kind} {op.symbol}: separator flags drifted "
-            f"(got before={bool(sep_before)} after={bool(sep_after)}, "
+        assert len(sep_before) == op.sep_before and bool(sep_after) == op.sep_after, (
+            f"{op.kind} {op.symbol}: separator counts drifted "
+            f"(got before={len(sep_before)} after={bool(sep_after)}, "
             f"recorded before={op.sep_before} after={op.sep_after})"
         )
         merged = lines[:anchor_end] + sep_before + snippet_lines + sep_after + following
@@ -2071,7 +2079,7 @@ def inverse_op(op: CorpusOp) -> LineOp:
                 end_line=op.anchor_end_line + op.snippet_line_count,
                 text=op.anchor_last_line,
             )
-        added = int(op.sep_before) + op.snippet_line_count + int(op.sep_after)
+        added = op.sep_before + op.snippet_line_count + int(op.sep_after)
         first_added = op.anchor_end_line + 1
         return LineOp(
             kind="delete",
@@ -2137,7 +2145,7 @@ def op_line_delta(op: CorpusOp) -> int:
         if not op.final_eol and op.anchor_is_last_line:
             # The separator line-ending merged INTO the anchor's last line.
             return op.snippet_line_count
-        return int(op.sep_before) + op.snippet_line_count + int(op.sep_after)
+        return op.sep_before + op.snippet_line_count + int(op.sep_after)
     if op.kind == "replace_symbol_body":
         return len(_terminated(op.new_text, op.eol)) - (op.end_line - op.start_line + 1)
     if op.kind == "delete_symbol":
@@ -2544,7 +2552,9 @@ def op_to_manifest(op: CorpusOp, expected: str | None = None) -> dict:
             "end_line": op.end_line,
             "consumed_end_line": op.consumed_end_line,
             "original_span_text": op.original_span_text,
-            "sep_before": op.sep_before,
+            # Keep the boolean for old fixtures; wider seams need a count.
+            "sep_before": bool(op.sep_before),
+            **({"sep_before_count": op.sep_before} if op.sep_before > 1 else {}),
             "sep_after": op.sep_after,
             "snippet_line_count": op.snippet_line_count,
         },
@@ -2573,7 +2583,7 @@ def op_from_manifest(data: dict) -> CorpusOp:
         end_line=oracle["end_line"],
         consumed_end_line=oracle["consumed_end_line"],
         original_span_text=oracle["original_span_text"],
-        sep_before=oracle["sep_before"],
+        sep_before=int(oracle.get("sep_before_count", oracle["sep_before"])),
         sep_after=oracle["sep_after"],
         snippet_line_count=oracle["snippet_line_count"],
     )
@@ -2613,6 +2623,10 @@ def expected_filename(op: CorpusOp) -> str:
 def case_manifest(case: CorpusCase, case_name: str) -> dict:
     """The ``fastedit-corpus-golden/1`` manifest for one materialized case."""
     manifest = case.source.manifest
+    recipe = case.build_kwargs()
+    # V1 manifests leave the default plain layout implicit.
+    if case.recipe == RECIPE_PLAIN:
+        del recipe["recipe"]
     return {
         "schema": CORPUS_GOLDEN_SCHEMA,
         "case": case_name,
@@ -2634,7 +2648,7 @@ def case_manifest(case: CorpusCase, case_name: str) -> dict:
             "fastedit, never parses code"
         ),
         "regenerate": "uv run python tests/golden/big/_generate.py",
-        "recipe": case.build_kwargs(),
+        "recipe": recipe,
         "ops": [op_to_manifest(op, expected_filename(op)) for op in case.ops],
     }
 
