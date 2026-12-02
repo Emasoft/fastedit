@@ -722,7 +722,19 @@ def _try_deterministic_replace(path, original_code, original_lines, snippet, rep
             file=sys.stderr,
         )
         sys.exit(1)
+    if language:
+        from .inference.chunked_merge import _finish_documented_replace
+        from .inference.doc_prefix import plan_doc_replacement
 
+        doc = plan_doc_replacement(original_code, snippet, target_node.line_start, language)
+        if doc is not None:
+            body_result = _try_deterministic_replace(
+                path, original_code, original_lines, doc.snippet, replace_sym, language, backups,
+                indent_override=indent_override,
+            )
+            if body_result is None:
+                return None  # The shared path receives the original doc-bearing snippet.
+            return _finish_documented_replace(body_result, language, doc.apply)
     func_start = target_node.line_start - 1  # 0-indexed
     func_end = target_node.line_end  # exclusive
     original_func = "".join(original_lines[func_start:func_end])

@@ -3504,6 +3504,32 @@ def _body_snippet_restates_original_line(
     return bool(orig_body & snip_body)
 
 
+def _finish_documented_replace(
+    result: ChunkedMergeResult,
+    language: str,
+    apply_prefix,
+) -> ChunkedMergeResult:
+    """Apply an owned doc prefix only to an accepted definition merge."""
+    from dataclasses import replace as replace_result
+
+    from ..data_gen.ast_analyzer import parse_diagnostics
+
+    if result.chunks_rejected:
+        raise ValueError(
+            "documentation and its definition must be replaced together; "
+            "the definition merge was rejected. Use --lines FROM:TO instead"
+        )
+    merged = apply_prefix(result.merged_code)
+    if merged == result.merged_code:
+        return result
+    # Compare with the accepted body, so only the doc splice is judged here.
+    diags = parse_diagnostics(merged, language)
+    ok, reason = merged_is_acceptable(parse_diagnostics(result.merged_code, language), diags)
+    if not ok:
+        raise ValueError(f"{reason}; use --lines FROM:TO instead")
+    return replace_result(result, merged_code=merged, parse_valid=diags.is_valid)
+
+
 def chunked_merge(
     original_code: str,
     snippet: str,
@@ -3568,6 +3594,23 @@ def chunked_merge(
             f"smaller snippets (one target per call)."
         )
 
+    if language and replace and (not after or preserve_siblings):
+        from .doc_prefix import has_doc_prefix, plan_doc_replacement
+
+        if has_doc_prefix(snippet, language):
+            target = _resolve_symbol(
+                replace, get_ast_map_from_source(original_code, file_path, language) or [],
+            )
+            if target is not None:
+                doc = plan_doc_replacement(original_code, snippet, target.line_start, language)
+                if doc is not None:
+                    result = chunked_merge(
+                        original_code, doc.snippet, file_path, merge_fn,
+                        language=language, padding=padding, after=after, replace=replace,
+                        preserve_siblings=preserve_siblings,
+                        max_validation_retries=max_validation_retries,
+                    )
+                    return _finish_documented_replace(result, language, doc.apply)
     # Normalize short / Unicode marker forms (v0.2.4) → canonical long
     # form. All downstream code (chunk_locator, text_match, model paths,
     # snippet_analysis) continues to see ``# ... existing code ...`` /
