@@ -3797,8 +3797,12 @@ def chunked_merge(
             # leading seam now mirrors the file's own gap after the anchor
             # (at least one), so both seams match without any per-language
             # rule. At end of file there is no gap to read: one blank line.
-            file_gap_after = next(
-                (i for i, ln in enumerate(after_lines) if ln.strip()), 0,
+            # An import group is a synthetic anchor, not a declaration seam.
+            # Preserve its existing separator for CLI and batch import insertion.
+            file_gap_after = (
+                next((i for i, ln in enumerate(after_lines) if ln.strip()), 0)
+                if anchor_node.kind != "imports"
+                else 0
             )
             separator = (
                 []
