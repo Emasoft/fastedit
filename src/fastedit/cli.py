@@ -3536,7 +3536,7 @@ def cmd_diff(args):
 
       * ``--base last`` (the DEFAULT) diffs against the NEWEST backup —
         exactly the last edit's change, what an agent verifying an edit
-        expects to see;
+        expects to see; stderr suggests ``--base all`` for retained edits;
       * ``--base all`` diffs against the OLDEST surviving backup — every
         change still in the undo history, so losses from earlier edits
         stay visible after later edits land (issue #8's loss-detection
@@ -3595,30 +3595,24 @@ def cmd_diff(args):
         current = path.read_text(encoding="utf-8", errors="replace")
         display_encoding = None
     backup_content = _decode_for_display(backup_bytes, display_encoding)
-
     if backup_content == current:
         print(f"No changes detected in {args.file}.")
-        # Issue 49: an empty --base all diff is also "nothing left to compare
-        # against" when the cap or expiry dropped the older edits.
-        if base_all:
-            notice = diff_history_notice(backups, args.file)
-            if notice:
-                print(notice, file=sys.stderr)
-        return
-
-    diff = difflib.unified_diff(
-        split_lines_keepends(backup_content),
-        split_lines_keepends(current),
-        fromfile=f"a/{path.name}",
-        tofile=f"b/{path.name}",
-    )
-    print("".join(diff), end="")
-    # Issue 49: --base all silently showed only the edits still in the
-    # history. The note goes to stderr so stdout stays exactly the diff.
+    else:
+        diff = difflib.unified_diff(
+            split_lines_keepends(backup_content),
+            split_lines_keepends(current),
+            fromfile=f"a/{path.name}",
+            tofile=f"b/{path.name}",
+        )
+        print("".join(diff), end="")
+    # Flush the diff before stderr notices to preserve stdout/stderr ordering.
+    sys.stdout.flush()
     if base_all:
         notice = diff_history_notice(backups, args.file)
         if notice:
             print(notice, file=sys.stderr)
+    else:
+        print("Diff base: newest backup (last edit). Use --base all to see all retained edits.", file=sys.stderr)
 
 
 def cmd_undo(args):
@@ -4299,7 +4293,16 @@ def main():
     elif args.command == "search":
         cmd_search(args)
     elif args.command == "diff":
-        cmd_diff(args)
+        try:
+            cmd_diff(args)
+            sys.stdout.flush()
+        except BrokenPipeError:
+            import os
+
+            # Redirect stdout so shutdown flushes cannot write to a closed pipe.
+            with Path(os.devnull).open("wb") as sink:
+                os.dup2(sink.fileno(), sys.stdout.fileno())
+            return
     elif args.command == "edit":
         cmd_edit(args)
     elif args.command == "batch-edit":
