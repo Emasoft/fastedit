@@ -1,10 +1,10 @@
 ---
 trdd-id: DNPINT3Q
 title: replace and after edits write what the snippet says and multi-edit refuses a repeated target
-column: dev
-status: tasked
+column: complete
+status: archived
 created: 2026-11-29T11:00:51+0100
-updated: 2026-11-29T13:47:04+0100
+updated: 2026-12-02T16:26:52+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix
@@ -15,14 +15,14 @@ mandated-by: none
 approved: true
 approval-judge: main-agent@fastedit
 approval-datetime: 2026-11-29T11:00:51+0100
-implementation-commits: [310eb3c, e937996, 2eb990e, c14034a, 8fbd185, 2768d7a, 62e7a3f, 81e60ae, e4f9fb3, 4608a4e, 9463ce5, 02c7ca2]
+implementation-commits: [310eb3c, e937996, 2eb990e, c14034a, 8fbd185, 2768d7a, 62e7a3f, 81e60ae, e4f9fb3, 4608a4e, 9463ce5, 02c7ca2, 692c771, 7a90474, 5476b17, fd2db96, 0b7e49d, eb754eb, 7cf9688, a761e23, 99a9ecb]
 ---
 
 # replace and after edits write what the snippet says and multi-edit refuses a repeated target
 
-## ⏵ STATE — READ THIS FIRST ON RESUME (authoritative; supersedes the body) — 2026-11-29
+## ⏵ STATE — READ THIS FIRST ON RESUME (authoritative; supersedes the body) — 2026-12-02
 
-NEXT ACTION: worker round W8 (A: cli.py cmd_diff and fast_diff notes, indent notes, tab mismatch, one multi-unit refusal for every language on the CLI; B: backup.py undo wording, chunked_merge gate logging and tests), then the docs worker, the full suite, push and deploy. Change A below was REPLACED: its battery rule (310eb3c) rerouted body-only snippets into a 0-token deletion and was removed in 62e7a3f; the issue 47 shape is now an AST gate, _multi_unit_replace_snippet in chunked_merge.py, shared by the CLI and the MCP path (4608a4e, 9463ce5). Issues 52 and 53 (found while fixing this card) are fixed in 4608a4e; tests 02c7ca2.
+Acceptance verified on 00a89bc: 16 merge-path and 9 CLI tests passed. Python refuses the issue 47 reproducer without writing; the verified TypeScript full replacement writes exactly the snippet. Explicit leading blanks replace the separator; implicit declaration spacing mirrors the next-symbol gap with a one-blank minimum and EOF fallback. The synthetic imports anchor keeps its one-blank default. This supersedes W8 and Changes A and B where they disagree. Release verification, push and host installation are separate and have not passed.
 
 ## Why
 
@@ -44,14 +44,15 @@ F. `CONTRIBUTING.md`: running `scripts/install-dev.sh` inside a checkout install
 
 ## Acceptance
 
-- [ ] A: the 47 reproducer is not written as a merge (exit 1, file unchanged) on the CLI.
-- [ ] B: `--after` a top-level Python function with a snippet starting with two blank lines gives two blank lines, not three; a snippet with no edge blank lines gives the same output as before.
-- [ ] C: `chunked_merge` replace with a single renamed definition is not refused by the guard; the class-member message names the member tools.
-- [ ] D: the 46 reproducer is refused with the new message.
-- [ ] E: multi-edit with a file and a symlink to it exits 1 in PHASE 1 and writes nothing.
-- [ ] F: CONTRIBUTING has the editable-install note.
-- [ ] Single test files pass; CHANGELOG lists each fix.
+- [x] A: the 47 reproducer is not written as a merge (exit 1, file unchanged) on the CLI.
+- [x] B: --after with two explicit leading blank lines gives exactly two. Without explicit leading blanks, declaration insertion mirrors the next-symbol gap, with one blank as the minimum and at EOF. The synthetic imports anchor keeps its one-blank default.
+- [x] C: `chunked_merge` replace with a single renamed definition is not refused by the guard; the class-member message names the member tools.
+- [x] D: the 46 reproducer is refused with the new message.
+- [x] E: multi-edit with a file and a symlink to it exits 1 in PHASE 1 and writes nothing.
+- [x] F: CONTRIBUTING has the editable-install note.
+- [x] Single test files pass; CHANGELOG lists each fix.
 
 ## Approval log
 
 - 2026-11-29T11:00:51+0100 — MANDATE issued by main-agent@fastedit (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
+- 2026-12-02T16:26:52+0100 — COMPLETE by main-agent@fastedit. Standalone agent review: 16 merge-path and 9 CLI regressions passed on 00a89bc. Card acceptance only; the full release gate and deployment remain separate..
