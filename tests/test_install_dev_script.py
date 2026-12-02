@@ -136,32 +136,13 @@ def _checkout_spec(extras: str) -> str:
     return str(REPO_ROOT)
 
 
-def _real_tool_receipt() -> Path:
-    """Where this machine's own `uv tool` receipt for fastedits lives (it may not exist, as on CI)."""
-    uv = shutil.which("uv")
-    assert uv, "uv is required: the installer under test runs `uv tool install`"
-    tool_dir = subprocess.run(
-        [uv, "tool", "dir"], capture_output=True, text=True, check=True, timeout=30,
-    ).stdout.strip()
-    return Path(tool_dir) / "fastedits" / "uv-receipt.toml"
-
-
 def _isolated_install_env(root: Path) -> tuple[dict[str, str], Path]:
-    """An environment where a REAL installer run cannot touch this machine's fastedit.
+    """Run real uv with temporary HOME, tool directories, and a narrow PATH.
 
-    Why (#43, 2026-11-29): the pty tests below ran the real installer against
-    the real uv tool folder, so every full-suite run re-installed the user's
-    `fastedit` as an editable install of this working tree, and other agents'
-    fastedit then ran this checkout's uncommitted code. Here HOME and the uv
-    tool and tool-bin folders live under *root*. The uv cache and uv's
-    managed Pythons stay the real ones, so the install reuses downloaded
-    wheels and fetches no Python; XDG_CONFIG_HOME stays the real one, so a
-    user uv.toml (index, certificates) still applies. PATH is the isolated
-    tool bin, a folder holding only links to the real uv and bash, and
-    /usr/bin:/bin: Homebrew's pipx and pip3 sit beside uv and stay off it,
-    and the link to bash keeps the shell the installer ran under before. The
-    sweep still calls /usr/bin/pip3 (macOS's own), which reports fastedits as
-    not installed. Returns the env and the isolated uv tool folder.
+    Keep the cache, managed Python and uv configuration available. Use real
+    uv and bash but stub the other uninstall backends to protect host packages.
+    The suite separately checks the host uv tool state after these tests (#43).
+    Returns the isolated environment and tool directory.
     """
     uv = shutil.which("uv")
     bash = shutil.which("bash")
@@ -178,6 +159,11 @@ def _isolated_install_env(root: Path) -> tuple[dict[str, str], Path]:
     links.mkdir()
     (links / "uv").symlink_to(uv)
     (links / "bash").symlink_to(bash)
+    # Real uv is under test; system pip and pipx must not remove host packages.
+    for name in ("pip3", "pipx"):
+        shim = links / name
+        shim.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        shim.chmod(0o700)
     tool_dir = root / "uv-tools"
     tool_bin_dir = root / "uv-tool-bin"
     config_home = os.environ.get("XDG_CONFIG_HOME") or str(Path.home() / ".config")
@@ -780,41 +766,27 @@ class TestAllGrammarsFlag:
 
 @pytest.fixture(scope="class")
 def isolated_install(tmp_path_factory) -> Iterator[tuple[dict[str, str], Path]]:
-    """One isolated env and uv tool folder per test class (#43).
-
-    Teardown removes them and fails if this machine's own fastedit install was
-    created or changed while the class ran. A module-level function, because
-    pytest deprecates class-scoped fixtures written as instance methods.
-    """
-    receipt = _real_tool_receipt()
-    before = receipt.stat().st_mtime_ns if receipt.exists() else None
+    """Keep one sandbox per class so real prompt tests exercise reinstall too."""
     root = tmp_path_factory.mktemp("isolated-installer")
-    env, tool_dir = _isolated_install_env(root)
-    yield env, tool_dir
-    # The installed venv is about 850 MB: remove it instead of leaving it
-    # in the temp folders pytest keeps (test data stays under 4 GB).
-    shutil.rmtree(root)
-    after = receipt.stat().st_mtime_ns if receipt.exists() else None
-    assert after == before, (
-        f"the installer tests created or changed this machine's own fastedit install: {receipt} (#43)"
-    )
+    try:
+        yield _isolated_install_env(root)
+    finally:
+        # Do not keep an installed venv in the retained pytest temp folders.
+        shutil.rmtree(root)
 
 
 class TestAllGrammarsPrompt:
-    """The interactive [Y/n] prompt — needs a real TTY, so driven through a pty.
+    """The interactive [Y/n] prompt needs a real TTY, driven through a pty.
 
-    There is no source menu, so the grammars question is the ONLY thing a TTY
-    is ever asked: each feed answers exactly that one question. Every run
-    installs for real, into one isolated HOME and uv tool folder shared by
-    the class (#43); the class fails at teardown if this machine's own
-    fastedit install was created or changed while it ran.
+    Run all three cases with real uv and one isolated HOME and tool directory.
+    Reusing them exercises upgrading without changing the user installation.
     """
 
     def test_enter_defaults_to_yes(self, isolated_install) -> None:
         """A bare Enter at the grammars prompt means yes: the grammar pack joins the install."""
         env, tool_dir = isolated_install
         r = _run_with_pty_stdin(b"\n", env)  # grammars -> Enter (yes)
-        assert r.returncode == 0, r.stderr
+        assert r.returncode == 0, f"stdout:\n{r.stdout}\nstderr:\n{r.stderr}"
         assert "Install all grammars?" in r.stderr
         assert spec_argv(r.stdout, "uv tool install ") == _checkout_spec(
             _with_all_grammars(_platform_extras())
@@ -825,7 +797,7 @@ class TestAllGrammarsPrompt:
         """Answering n skips the pack."""
         env, tool_dir = isolated_install
         r = _run_with_pty_stdin(b"n\n", env)  # grammars -> n
-        assert r.returncode == 0, r.stderr
+        assert r.returncode == 0, f"stdout:\n{r.stdout}\nstderr:\n{r.stderr}"
         assert "Install all grammars?" in r.stderr
         assert spec_argv(r.stdout, "uv tool install ") == _checkout_spec(_platform_extras())
         assert (tool_dir / "fastedits").is_dir()
@@ -836,7 +808,7 @@ class TestAllGrammarsPrompt:
         # The grammars question is pre-answered by the flag, so the script
         # reads nothing from stdin at all.
         r = _run_with_pty_stdin(b"", env, "--all-grammars", "yes")
-        assert r.returncode == 0, r.stderr
+        assert r.returncode == 0, f"stdout:\n{r.stdout}\nstderr:\n{r.stderr}"
         assert "Install all grammars?" not in r.stdout + r.stderr
         assert spec_argv(r.stdout, "uv tool install ") == _checkout_spec(
             _with_all_grammars(_platform_extras())
