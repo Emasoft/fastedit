@@ -21,9 +21,12 @@ import os
 import re
 import shlex
 import shutil
+import signal
 import stat
 import subprocess
+import sys
 from collections.abc import Iterator
+from contextlib import suppress
 from pathlib import Path
 
 import pytest
@@ -139,20 +142,15 @@ def _checkout_spec(extras: str) -> str:
 def _isolated_install_env(root: Path) -> tuple[dict[str, str], Path]:
     """Run real uv with temporary HOME, tool directories, and a narrow PATH.
 
-    Keep the cache, managed Python and uv configuration available. Use real
-    uv and bash but stub the other uninstall backends to protect host packages.
+    Keep all uv downloads under the measured test root. Reuse this interpreter
+    without installing a new Python. Keep the host uv configuration readable,
+    but stub non-uv uninstall backends to protect host packages.
     The suite separately checks the host uv tool state after these tests (#43).
     Returns the isolated environment and tool directory.
     """
     uv = shutil.which("uv")
     bash = shutil.which("bash")
     assert uv and bash, "uv and bash are required to run the installer"
-    cache_dir = subprocess.run(
-        [uv, "cache", "dir"], capture_output=True, text=True, check=True, timeout=30,
-    ).stdout.strip()
-    python_dir = subprocess.run(
-        [uv, "python", "dir"], capture_output=True, text=True, check=True, timeout=30,
-    ).stdout.strip()
     home = root / "home"
     home.mkdir()
     links = root / "uv-and-bash"
@@ -177,8 +175,14 @@ def _isolated_install_env(root: Path) -> tuple[dict[str, str], Path]:
         PATH=f"{tool_bin_dir}:{links}:/usr/bin:/bin",
         UV_TOOL_DIR=str(tool_dir),
         UV_TOOL_BIN_DIR=str(tool_bin_dir),
-        UV_CACHE_DIR=cache_dir,
-        UV_PYTHON_INSTALL_DIR=python_dir,
+        UV_CACHE_DIR=str(root / "uv-cache"),
+        UV_PYTHON_INSTALL_DIR=str(root / "uv-python"),
+        UV_PYTHON=sys.executable,
+        UV_PYTHON_DOWNLOADS="never",
+        TMPDIR=str(root),
+        TMP=str(root),
+        TEMP=str(root),
+        XDG_CACHE_HOME=str(root / "cache"),
         XDG_CONFIG_HOME=config_home,
     )
     return env, tool_dir
@@ -205,33 +209,36 @@ def _run_with_pty_stdin(feed: bytes, env: dict[str, str], *args: str) -> subproc
     pty = pytest.importorskip("pty")
     master, slave = pty.openpty()
     try:
-        proc = subprocess.Popen(
+        with subprocess.Popen(
             [str(SCRIPT), "--no-skill", "--no-model", *args],
             stdin=slave,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
             env=env,
-        )
-    except BaseException:
-        os.close(master)
-        os.close(slave)
-        raise
-    os.close(slave)
-    # The pty line discipline buffers this input until the script's read
-    # consumes it, so there is no write-before-read race to sleep away.
-    os.write(master, feed)
-    try:
-        # Generous budget: the real install steps take ~10s idle, and the full
-        # suite loads the machine — an oversubscribed run must surface as a
-        # test failure, not as a hang.
-        out, err = proc.communicate(timeout=90)
-    except subprocess.TimeoutExpired:
-        proc.kill()
-        raise
+            process_group=0,
+        ) as proc:
+            os.close(slave)
+            slave = None
+            try:
+                # The pty line discipline buffers this input until the script's read
+                # consumes it, so there is no write-before-read race to sleep away.
+                os.write(master, feed)
+                # Generous budget: a fresh cache may require network downloads.
+                # A slow install must surface as a test failure, not as a hang.
+                out, err = proc.communicate(timeout=120)
+            except BaseException:
+                # Stop uv and its build children before the fixture removes their sandbox.
+                if proc.returncode is None:
+                    with suppress(ProcessLookupError):
+                        os.killpg(proc.pid, signal.SIGKILL)
+                    proc.wait()
+                raise
+            return subprocess.CompletedProcess(proc.args, proc.returncode, out, err)
     finally:
+        if slave is not None:
+            os.close(slave)
         os.close(master)
-    return subprocess.CompletedProcess(proc.args, proc.returncode, out, err)
 
 
 def _stub_toolchain(
