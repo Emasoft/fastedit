@@ -157,3 +157,21 @@ def test_elixir_preserves_matching_doc_prefix_without_duplication() -> None:
     assert replacement is not None
     assert replacement.old_prefix == replacement.new_prefix
     assert replacement.snippet == "def greet, do: :new\n"
+
+def test_requires_definition_contiguous_with_incoming_doc() -> None:
+    original = "/** old */\nfunction greet() {}\n"
+    snippets = (
+        "/** new */\n// note\n",
+        "/** new */\n\nfunction greet() {}\n",
+        "/** new */\n// note\nfunction greet() {}\n",
+        "/** new */\nif (true) { function greet() {} }\n",
+        "/** new */\n{ function greet() {} }\n",
+    )
+
+    for snippet in snippets:
+        try:
+            plan_doc_replacement(original, snippet, 2, "typescript")
+        except ValueError as exc:
+            assert "--lines FROM:TO" in str(exc)
+        else:
+            raise AssertionError(f"detached documentation must be refused: {snippet!r}")

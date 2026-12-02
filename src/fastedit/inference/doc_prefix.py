@@ -180,23 +180,66 @@ def plan_doc_replacement(
     if any(_matches(node, snippet_bytes, spec) for node in snippet_named[1:]):
         raise _refuse_ambiguous()
     snippet_lines = split_lines_keepends(snippet)
-    snippet_doc_bounds = _standalone_node(snippet_named[0], snippet_lines, _line_offsets(snippet_lines))
+    snippet_offsets = _line_offsets(snippet_lines)
+    previous_head = snippet_named[0]
+    snippet_doc_bounds = _standalone_node(previous_head, snippet_lines, snippet_offsets)
     if snippet_doc_bounds is None:
         raise _refuse_ambiguous()
-    snippet_doc_start, snippet_doc_end, _ = snippet_doc_bounds
+    snippet_doc_start, snippet_doc_end, snippet_indent = snippet_doc_bounds
+    for head in snippet_named[1:]:
+        gap = snippet_bytes[previous_head.end_byte : head.start_byte]
+        if _LINE_BREAK.fullmatch(gap) is None or head.start_point[1] != len(snippet_indent):
+            raise _refuse_ambiguous()
+        if not _matches_transparent(head, snippet_bytes, spec):
+            break
+        if _standalone_node(head, snippet_lines, snippet_offsets) is None:
+            raise _refuse_ambiguous()
+        previous_head = head
+    else:
+        raise _refuse_ambiguous()
+
     snippet_doc = snippet[snippet_doc_start:snippet_doc_end]
     remaining_snippet = snippet[:snippet_doc_start] + snippet[snippet_doc_end:]
-
     offsets = _line_offsets(original_lines)
     definition_line = original_lines[line_start - 1].rstrip("\r\n")
     definition_indent = definition_line[: len(definition_line) - len(definition_line.lstrip(" \t"))]
     definition_column = len(definition_indent.encode("utf-8"))
     container = _definition_container(original_root, line_start - 1, definition_column)
     if container is None or container.parent is None:
-        return None
+        raise _refuse_ambiguous()
+    original_bytes = normalized_original.encode("utf-8")
+
+    # A method fragment may not parse at top level. Match the actual
+    # owner in context, not a nested definition on the same line.
+    from ..data_gen.ast_analyzer import _is_elixir_function_node
+    from .ast_utils import (
+        _CLASS_LIKE_NODE_TYPES,
+        _CONST_LIKE_NODE_TYPES,
+        _FUNCTION_LIKE_NODE_TYPES,
+    )
+
+    probe_prefix = normalized_original[:offsets[line_start - 1]]
+    probe = probe_prefix + normalized_snippet + "\n" + original_bytes[container.end_byte:].decode("utf-8")
+    owner = _definition_container(
+        parse_code(probe, language).root_node,
+        line_start - 1 + head.start_point[0],
+        head.start_point[1],
+    )
+    if owner is None or owner.end_byte > len(probe_prefix.encode("utf-8")) + len(snippet_bytes):
+        raise _refuse_ambiguous()
+    wrapper_fields = {"export_statement": "declaration"}
+    if (field := wrapper_fields.get(owner.type)) is not None:
+        owner = owner.child_by_field_name(field)
+        if owner is None:
+            raise _refuse_ambiguous()
+    node_types = (_FUNCTION_LIKE_NODE_TYPES, _CLASS_LIKE_NODE_TYPES, _CONST_LIKE_NODE_TYPES)
+    if not any(owner.type in kinds.get(language or "", ()) for kinds in node_types):
+        raise _refuse_ambiguous()
+    predicates = {"call": _is_elixir_function_node}
+    if (predicate := predicates.get(owner.type)) is not None and not predicate(owner, probe.encode("utf-8")):
+        raise _refuse_ambiguous()
     siblings = container.parent.named_children
     sibling_index = siblings.index(container)
-    original_bytes = normalized_original.encode("utf-8")
 
     current = container
     doc_entry: tuple[tree_sitter.Node, tuple[int, int, str]] | None = None
