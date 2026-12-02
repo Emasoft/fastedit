@@ -96,6 +96,7 @@ _EXPECTED_GAMMA_LF = (
     "def alpha():\n"
     "    return 1\n"
     "\n"
+    "\n"
     "def gamma():\n"
     "    return 3\n"
     "\n"
@@ -116,6 +117,7 @@ _CRLF_ORIGINAL = (
 _CRLF_EXPECTED_GAMMA = (
     "def alpha():\r\n"
     "    return 1\r\n"
+    "\r\n"
     "\r\n"
     "def gamma():\r\n"
     "    return 3\r\n"
