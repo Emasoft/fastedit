@@ -36,7 +36,10 @@ dependencies = [
     "tree-sitter-bash>=0.24.0",
     "tree-sitter-toml>=0.7.0",
     "tree-sitter-sql>=0.3.0",
-    "tree-sitter-dockerfile>=0.2.0",
+    # The Linux ARM64 Containerfile wheel uses grammar ABI 15.
+    "tree-sitter>=0.25.2; sys_platform == 'linux' and platform_machine == 'aarch64'",
+    "tree-sitter-containerfile==0.9.2; sys_platform == 'linux' and platform_machine == 'aarch64'",
+    "tree-sitter-dockerfile>=0.2.0; sys_platform != 'linux' or platform_machine != 'aarch64'",
     "openai>=1.50.0",
     "rich>=13.0.0",
     "huggingface-hub>=0.20.0",
@@ -80,7 +83,6 @@ all-grammars = [
     "tree-sitter-bash>=0.24.0",
     "tree-sitter-toml>=0.7.0",
     "tree-sitter-sql>=0.3.0",
-    "tree-sitter-dockerfile>=0.2.0",
     # Verified wheels without extension wiring by default (installed via this
     # extra only; `language="scala"` etc. resolve when present, and
     # detect_language stays honest for default installs — see ast_analyzer).

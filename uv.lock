@@ -2,10 +2,14 @@ version = 1
 revision = 5
 requires-python = ">=3.11"
 resolution-markers = [
-    "python_full_version >= '3.14'",
-    "python_full_version == '3.13.*'",
-    "python_full_version == '3.12.*'",
-    "python_full_version < '3.12'",
+    "python_full_version >= '3.14' and platform_machine == 'aarch64' and sys_platform == 'linux'",
+    "python_full_version >= '3.14' and (platform_machine != 'aarch64' or sys_platform != 'linux')",
+    "python_full_version == '3.13.*' and platform_machine == 'aarch64' and sys_platform == 'linux'",
+    "python_full_version == '3.13.*' and (platform_machine != 'aarch64' or sys_platform != 'linux')",
+    "python_full_version == '3.12.*' and platform_machine == 'aarch64' and sys_platform == 'linux'",
+    "python_full_version == '3.12.*' and (platform_machine != 'aarch64' or sys_platform != 'linux')",
+    "python_full_version < '3.12' and platform_machine == 'aarch64' and sys_platform == 'linux'",
+    "python_full_version < '3.12' and (platform_machine != 'aarch64' or sys_platform != 'linux')",
 ]
 
 [[package]]
@@ -922,9 +926,10 @@ dependencies = [
     { name = "tree-sitter-bash" },
     { name = "tree-sitter-c" },
     { name = "tree-sitter-c-sharp" },
+    { name = "tree-sitter-containerfile", marker = "platform_machine == 'aarch64' and sys_platform == 'linux'" },
     { name = "tree-sitter-cpp" },
     { name = "tree-sitter-css" },
-    { name = "tree-sitter-dockerfile" },
+    { name = "tree-sitter-dockerfile", marker = "platform_machine != 'aarch64' or sys_platform != 'linux'" },
     { name = "tree-sitter-elixir" },
     { name = "tree-sitter-go" },
     { name = "tree-sitter-html" },
@@ -949,7 +954,6 @@ dependencies = [
 all-grammars = [
     { name = "tree-sitter-bash" },
     { name = "tree-sitter-css" },
-    { name = "tree-sitter-dockerfile" },
     { name = "tree-sitter-graphql" },
     { name = "tree-sitter-hcl" },
     { name = "tree-sitter-html" },
@@ -995,15 +999,16 @@ requires-dist = [
     { name = "openai", specifier = ">=1.50.0" },
     { name = "rich", specifier = ">=13.0.0" },
     { name = "tree-sitter", specifier = ">=0.23.0" },
+    { name = "tree-sitter", marker = "platform_machine == 'aarch64' and sys_platform == 'linux'", specifier = ">=0.25.2" },
     { name = "tree-sitter-bash", specifier = ">=0.24.0" },
     { name = "tree-sitter-bash", marker = "extra == 'all-grammars'", specifier = ">=0.24.0" },
     { name = "tree-sitter-c", specifier = ">=0.23.0" },
     { name = "tree-sitter-c-sharp", specifier = ">=0.23.0" },
+    { name = "tree-sitter-containerfile", marker = "platform_machine == 'aarch64' and sys_platform == 'linux'", specifier = "==0.9.2" },
     { name = "tree-sitter-cpp", specifier = ">=0.23.0" },
     { name = "tree-sitter-css", specifier = ">=0.24.0" },
     { name = "tree-sitter-css", marker = "extra == 'all-grammars'", specifier = ">=0.24.0" },
-    { name = "tree-sitter-dockerfile", specifier = ">=0.2.0" },
-    { name = "tree-sitter-dockerfile", marker = "extra == 'all-grammars'", specifier = ">=0.2.0" },
+    { name = "tree-sitter-dockerfile", marker = "platform_machine != 'aarch64' or sys_platform != 'linux'", specifier = ">=0.2.0" },
     { name = "tree-sitter-elixir", specifier = ">=0.3.0" },
     { name = "tree-sitter-go", specifier = ">=0.23.0" },
     { name = "tree-sitter-graphql", marker = "extra == 'all-grammars'", specifier = ">=0.1.0" },
@@ -4185,6 +4190,16 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/de/2a/6c3e12ef0cf09138717fcc02e1de8b76a3928d1bed65c7e3c2bd3172bcef/tree_sitter_c_sharp-0.23.5-cp310-abi3-musllinux_1_2_x86_64.whl", hash = "sha256:8636dc70b5a373c35c1036ed5de98e801f2e4d105ae41e2e20b6804c36e3bf33", size = 357525, upload-time = "2026-04-14T16:11:18.214Z" },
     { url = "https://files.pythonhosted.org/packages/2b/e0/bd287b092d611df95a9149117fd27b5947ce75527113d6898a4b4e2c8858/tree_sitter_c_sharp-0.23.5-cp310-abi3-win_amd64.whl", hash = "sha256:41a28cfa3d9ea50f5629e44550a03188c8fbd5079803dfc03554b6fd594b33fa", size = 338756, upload-time = "2026-04-14T16:11:19.661Z" },
     { url = "https://files.pythonhosted.org/packages/7f/fb/114ff43fdd256d0befed32f77c1dadee9517867181c70794571f718ed05c/tree_sitter_c_sharp-0.23.5-cp310-abi3-win_arm64.whl", hash = "sha256:2de4ebf95ddc2e92cd3105c8a8e0e7ec646bc82f52bfaf2f3acec0fa2401ec09", size = 337260, upload-time = "2026-04-14T16:11:20.849Z" },
+]
+
+[[package]]
+name = "tree-sitter-containerfile"
+version = "0.9.2"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/07/87/b5a407d7d9fa3a989c01db022e43383d10ade8c94a6d86a0a714b797e536/tree_sitter_containerfile-0.9.2.tar.gz", hash = "sha256:c7365153fcb37d9ad09453a165d8e768e998e0e09928158a37aabed0698700b9", size = 58214, upload-time = "2026-07-04T22:29:55.658Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/e1/d1/2682ef208f26f04ca433959c1ee2b856e1f13d61e129d9312e666472a69b/tree_sitter_containerfile-0.9.2-cp310-abi3-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:329778ceb55904b3472072bd4fcf8d9666d69297be5e7fae8beb494bae0eae74", size = 59407, upload-time = "2026-07-04T22:29:48.539Z" },
+    { url = "https://files.pythonhosted.org/packages/9f/84/9524ef81d48d5a2b488d7eeae1dd42f67136408cc52327b3f2868be70dec/tree_sitter_containerfile-0.9.2-cp310-abi3-musllinux_1_2_aarch64.whl", hash = "sha256:6e46a9226826f78abe1fe84c05eac8e808ce38e74d86cbf5db42f6d7e67cacab", size = 58481, upload-time = "2026-07-04T22:29:50.988Z" },
 ]
 
 [[package]]
