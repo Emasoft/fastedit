@@ -134,7 +134,7 @@ LANGUAGE_ALIASES: dict[str, GrammarSpec] = {
     "toml": GrammarSpec(modules=("tree_sitter_toml",), entries=("language",)),
     "sql": GrammarSpec(modules=("tree_sitter_sql",), entries=("language",)),
     "dockerfile": GrammarSpec(
-        modules=("tree_sitter_dockerfile",), entries=("language",),
+        modules=("tree_sitter_dockerfile", "tree_sitter_containerfile"), entries=("language",),  # Linux ARM64 needs the alternate wheel.
     ),
     # --- B2 all-grammars extra: verified wheels that are NOT hard
     # dependencies. `language="<name>"` resolves when the extra (or the bare
