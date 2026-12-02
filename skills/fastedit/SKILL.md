@@ -79,26 +79,22 @@ fastedit edit src/app.py --replace handle_request --snippet '
     logger.info("done")
 '
 ```
-- Full replacement — the snippet IS the new symbol, definition line included
-  (also how you rename via `--replace`); a body-only snippet is refused for
-  definition targets: it would delete the signature. `--snippet @file.py`
-  reads the snippet from a file; `--snippet -` reads PIPED stdin (a terminal
-  is refused; never pass `-` without piping). A snippet that names an existing
-  file is auto-read from it (stderr note) — pass `--snippet-is-literal` to use
-  the text verbatim. Same `@file`/`-`/`--content-is-literal` convention applies
-  to `create --content`, where inline text also gets one final newline.
-- One definition per `--replace` — the snippet is ONE definition (a rename
-  included; overloads of one name count as one). A marker-free snippet with
-  several top-level units at the definition's level is refused in Python with
-  the statement count and `--after <name>` (`--after-imports` for an extra
-  import); other languages write exactly the snippet on the CLI.
-- Partial vs whole body — a body-only `--replace` snippet that restates an
-  original line is a PARTIAL edit (it goes to the model and keeps the lines it
-  does not touch); to replace the whole body, include the definition line.
-  A snippet that restates nothing is a new body and swaps in at 0 tokens.
-- `--after` blank-line seams — the snippet's own leading and trailing blank
-  lines replace fastedit's one-line separator; no edge blank lines keeps one
-  blank line before and the file's own after.
+- Whole replacement — include the complete definition to replace or rename it.
+  A body-only edit must preserve the signature. Restating an original line
+  makes it a partial edit; include the header and full body for a whole swap.
+- `--snippet @file.py` reads a file; `--snippet -` reads piped stdin until EOF
+  (`FASTEDIT_STDIN_TIMEOUT_S`, default 60 seconds). A path that names an
+  existing file is auto-read. Use `--snippet-is-literal` for literal text,
+  including a snippet starting with Elixir `@doc`. `create --content` uses
+  the same `@file`/`-` convention with `--content-is-literal`.
+- Target one definition with `--replace` (overloads of one name count as one).
+  The Python CLI refuses extra top-level statements. Use `--after` for other
+  definitions and `--after-imports` for extra imports.
+- An attached JSDoc or Elixir `@doc` can be replaced with its definition.
+  If ownership is ambiguous, target both explicitly with `--lines FROM:TO`.
+- `--after` blank-line seams — the snippet's own edge blank lines do not stack
+  with the file’s separators. With no leading blank line, the leading seam
+  mirrors the file’s gap after the anchor (at least one); at EOF it uses one.
 - Literal commands (`--insert-after`, `--insert-before`, `--replace-literal`,
   `--lines` with a snippet) indent by one rule: a first line already indented
   is written verbatim; a column-0 first line takes the anchor's indentation on
@@ -191,10 +187,10 @@ across ALL fastedit processes: busy slots queue with a one-line stderr status; p
 | `Model not found locally` | `fastedit pull --model mlx-8bit` (Apple Silicon) or `--model bf16` (Linux/GPU) |
 | anything else | `fastedit doctor` |
 ## Install & update
-Install or update: re-run the installer one-liner (Quickstart). It tracks `main`
-and checks this skill byte for byte. Not on PyPI: `pip`/`uv tool install
-fastedits` installs upstream. `scripts/install-dev.sh --check` reports the
-install state; `--revert` goes back to upstream PyPI.
+Install or update: re-run the installer (Quickstart). It tracks `main` and
+compares the installed skill byte for byte when `npx` is available. Check the
+skill status line; a skipped, missing or stale skill does not fail installation.
+PyPI `fastedits` is upstream; `--check` reports state and `--revert` restores upstream.
 Agent skill: `fastedit init` (ships with the installed CLI; global+yes). From a clone:
 `npx --yes skills add "<repo>/skills/fastedit" -g -a claude-code -y`.
 MCP: `fastedit mcp-install` writes the Claude Code entry (12 `fast_*` tools).
