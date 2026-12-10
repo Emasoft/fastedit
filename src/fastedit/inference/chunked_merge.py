@@ -3539,7 +3539,7 @@ def _refuse_snippet_fan_out(original_code: str, snippet: str, merged_code: str) 
     Lines without a letter or digit (braces, brackets) are not counted.
     """
     before, asked, after = (
-        Counter(line.strip() for line in text.splitlines())
+        Counter(line.strip() for line in split_lines(text))
         for text in (original_code, snippet, merged_code)
     )
     for line, wanted in asked.items():
