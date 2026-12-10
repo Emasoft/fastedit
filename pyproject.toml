@@ -170,6 +170,10 @@ exclude = [
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# Passed tests remove their tmp_path. All temp files share one project root (the marker that
+# tests/conftest.py writes), so leftovers made later `fastedit delete` tests scan about 40,000
+# files and run past their 30 s timeout.
+tmp_path_retention_policy = "failed"
 # Runtime tiers (implementation plan §0): `llm` loads the real trained
 # fastedit model (minutes per session); `stress` runs 100MB-class files
 # (minutes each) and additionally requires FASTEDIT_RUN_STRESS=1.
