@@ -11,6 +11,7 @@ Works across all 16 languages supported by tldr.
 from __future__ import annotations
 
 import difflib
+import functools
 import itertools
 import math
 import os
@@ -3530,6 +3531,41 @@ def _finish_documented_replace(
     return replace_result(result, merged_code=merged, parse_valid=diags.is_valid)
 
 
+def _refuse_snippet_fan_out(original_code: str, snippet: str, merged_code: str) -> None:
+    """Raise when the merge holds a snippet line more often than the edit asked.
+
+    The model path merges chunk by chunk and each chunk passes its own checks, so
+    one snippet line could overwrite a similar line in every chunk (issue 63).
+    Lines without a letter or digit (braces, brackets) are not counted.
+    """
+    before, asked, after = (
+        Counter(line.strip() for line in text.splitlines())
+        for text in (original_code, snippet, merged_code)
+    )
+    for line, wanted in asked.items():
+        added = after[line] - before[line]
+        if added > wanted and any(char.isalnum() for char in line):
+            raise ValueError(
+                f"the merge wrote the snippet line {line!r} {added} times but the snippet "
+                f"has it {wanted} time(s), so unrelated lines were overwritten. Target one "
+                "place with --lines FROM:TO, --replace SYMBOL or --replace-literal"
+            )
+
+
+def _guard_snippet_fan_out(merge):
+    """Apply _refuse_snippet_fan_out to every merge that used the model."""
+
+    @functools.wraps(merge)
+    def guarded(original_code: str, snippet: str, *args, **kwargs):
+        result = merge(original_code, snippet, *args, **kwargs)
+        if result.model_tokens:
+            _refuse_snippet_fan_out(original_code, snippet, result.merged_code)
+        return result
+
+    return guarded
+
+
+@_guard_snippet_fan_out
 def chunked_merge(
     original_code: str,
     snippet: str,

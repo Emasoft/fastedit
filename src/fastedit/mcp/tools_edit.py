@@ -12,6 +12,7 @@ from pydantic import Field
 
 from ..data_gen.ast_analyzer import detect_language
 from ..file_lock import edit_lock_or_refusal
+from ..inference.ast_utils import batch_edit_key_error
 from ..inference.chunked_merge import (
     BatchEdit,
     _validation_retries_metric,
@@ -523,6 +524,8 @@ async def fast_batch_edit(
     for i, entry in enumerate(edits_list):
         if not isinstance(entry, dict) or "snippet" not in entry:
             return f"Error: edit {i} must be an object with a 'snippet' key"
+        if key_error := batch_edit_key_error(entry):
+            return f"Error: edit {i}: {key_error}"
         batch.append(BatchEdit(
             snippet=entry["snippet"],
             after=entry.get("after") or None,
@@ -690,6 +693,12 @@ async def fast_multi_edit(
     total_latency = 0.0
     total_edits = 0
     total_retries = 0
+
+    for fi, file_entry in enumerate(file_edits_list):
+        edits_raw = file_entry.get("edits") if isinstance(file_entry, dict) else None
+        for i, entry in enumerate(edits_raw if isinstance(edits_raw, list) else []):
+            if isinstance(entry, dict) and (key_error := batch_edit_key_error(entry)):
+                return f"Error: file_edits[{fi}].edits[{i}]: {key_error}"
 
     for fi, file_entry in enumerate(file_edits_list):
         if not isinstance(file_entry, dict):

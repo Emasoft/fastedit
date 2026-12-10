@@ -1,10 +1,10 @@
 ---
 trdd-id: D8N2NBRZ
-title: Chunked merge never writes a snippet line onto unrelated lines and batch-edit refuses unknown keys (issue 63)
-column: todo
+title: Refuse snippet-line fan-out in model merges and unknown batch-edit keys (issue 63)
+column: dev
 status: tasked
 created: 2026-12-09T06:05:56+0100
-updated: 2026-12-09T06:05:56+0100
+updated: 2026-12-10T11:23:45+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix
@@ -17,7 +17,7 @@ approval-judge: main-agent@fastedit
 approval-datetime: 2026-12-09T06:05:56+0100
 ---
 
-# Chunked merge never writes a snippet line onto unrelated lines and batch-edit refuses unknown keys (issue 63)
+# Refuse snippet-line fan-out in model merges and unknown batch-edit keys (issue 63)
 
 ## Problem
 GitHub issue 63. Two defects, both reproduced 2026-12-09 on candidate b37e0c8 with the reporter's 362-line .mjs file (copies only, under reports_dev/issue63/).
@@ -26,9 +26,14 @@ GitHub issue 63. Two defects, both reproduced 2026-12-09 on candidate b37e0c8 wi
 
 ## Acceptance
 1. Both batch entry points share one parser that rejects any key outside the BatchEdit fields, naming entry index and key, before anything is read; `lines` gets a pointer to `fastedit edit --lines FROM:TO` (lines support inside batch is out of scope).
-2. After every chunked merge (single and batch), the whole merged file is checked: no stripped non-blank line containing a letter or digit may occur more often than in the original plus all snippets. A violation raises the existing ValueError refusal; exit 1; file unchanged; message names the line and suggests --lines or --replace-literal.
+2. Every merge that used the model (single and batch) is checked for fan-out. For each snippet line holding a letter or digit, the merge may add at most as many copies as the snippet holds. A violation raises ValueError: exit 1, file unchanged, message names the line and suggests --lines or --replace-literal. Not covered (issue 63 stays open for it): one misplaced line, or one extra copy of a line the snippet restates.
 3. Regression tests for both, sized like neighbours, plus the reproduction rerun showing refusal instead of corruption.
 
 ## Approval log
 
 - 2026-12-09T06:05:56+0100 — MANDATE issued by main-agent@fastedit (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
+- 2026-12-10T11:16:24+0100 — column → dev by main-agent@fastedit.
+
+## Decisions
+
+2026-12-10: refuse after the model merge (the guard catches fan-out only, not a single misplaced line). Worker spec (scratch): reports_dev/issue63/spec-D8N2NBRZ.md

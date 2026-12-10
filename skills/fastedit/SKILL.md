@@ -108,7 +108,7 @@ fastedit edit src/app.py --replace handle_request --snippet '
 | `search <query> [path]` | Symbols, references, regex or hybrid matches (`--mode`, `--top-k`) |
 | `diff <file>` | Unified diff vs a pre-edit backup (read-only). `--base last` (default) = the NEWEST backup, i.e. the last edit's change; `--base all` = every change still in the undo history — loss detection across edits |
 | `edit <file>` | One edit: `--after` / `--replace SYMBOL` (auto-reindented to the target's level; `--indent N` overrides) + `--snippet`; hermetic 0-token primitives: `--insert-after`/`--insert-before LITERAL`, `--replace-literal LITERAL` (repeated lines: `#N` suffix or `--occurrence N`), `--lines FROM:TO --delete` (pure deletion) and `--lines FROM:TO --snippet '...'` (line-range replace) |
-| `batch-edit <file>` | Ordered edits to ONE file: `--edits` JSON list (`-` for stdin); batch files capped at 8 MiB |
+| `batch-edit <file>` | Ordered edits to ONE file: `--edits` JSON list (`-` for stdin) of objects with `snippet` and optional `after`, `replace` or `preserve_siblings`; any other key (such as `lines`) is refused; batch files capped at 8 MiB |
 | `multi-edit` | Edits across files, all-or-nothing: `--file-edits` JSON list; refuses two entries that name one file (same path, symlink, hard link, case variant) before writing anything |
 | `append <file>` | Add content at the end; hermetic boundary edit, no model, 0 tokens (plain text streams; structured files capped at 8 MiB) |
 | `prepend <file>` | Add content at the start; hermetic boundary edit, no model, 0 tokens (plain text streams; structured files capped at 8 MiB) |

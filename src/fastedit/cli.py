@@ -2341,16 +2341,24 @@ def _cmd_batch_edit_locked(args):
     ):
         print(
             "Error: --edits must be a JSON list of objects each with 'snippet' "
-            '(plus optional "after"/"replace")',
+            '(plus optional "after"/"replace"/"preserve_siblings")',
             file=sys.stderr,
         )
         sys.exit(1)
+
+    from .inference.ast_utils import batch_edit_key_error
+
+    for index, e in enumerate(edits_list):
+        if key_error := batch_edit_key_error(e):
+            print(f"Error: edit {index}: {key_error}", file=sys.stderr)
+            sys.exit(1)
 
     batch = [
         BatchEdit(
             snippet=e["snippet"],
             after=e.get("after") or None,
             replace=e.get("replace") or None,
+            preserve_siblings=bool(e.get("preserve_siblings", False)),
         )
         for e in edits_list
     ]
@@ -2566,6 +2574,12 @@ def _cmd_multi_edit_model_window(args, file_edits_list):
             problems.append(
                 f"entry {index}: 'edits' must be a list of objects each with 'snippet'"
             )
+        else:
+            from .inference.ast_utils import batch_edit_key_error
+
+            for edit_index, e in enumerate(entry["edits"]):
+                if key_error := batch_edit_key_error(e):
+                    problems.append(f"entry {index} edit {edit_index}: {key_error}")
     # Two entries naming ONE file (the same spelling twice, a symlink or hard
     # link to it, a case variant on a case-insensitive volume) used to pass
     # PHASE 1: PHASE 3 wrote the first entry, then the B37 guard refused the
@@ -2613,6 +2627,7 @@ def _cmd_multi_edit_model_window(args, file_edits_list):
                 snippet=e["snippet"],
                 after=e.get("after") or None,
                 replace=e.get("replace") or None,
+                preserve_siblings=bool(e.get("preserve_siblings", False)),
             )
             for e in entry["edits"]
         ]
