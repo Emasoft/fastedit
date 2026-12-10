@@ -4,7 +4,7 @@ title: Restore Dockerfile parsing on Linux ARM64 installs
 column: backburner
 status: tasked
 created: 2026-12-02T20:48:00+0100
-updated: 2026-12-02T20:48:00+0100
+updated: 2026-12-10T11:23:46+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix
@@ -34,3 +34,7 @@ No provider decision is made in this card.
 ## Approval log
 
 - 2026-12-02T20:48:00+0100 — MANDATE issued by main-agent@fastedit (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
+
+## Pre-push checks
+
+2026-12-10: on the final commit run reports_dev/release/issue62-matrix/run.sh no|yes SHA with MCP_CHECK=1; compare the SWEEP lines (every golden original parsed under the freshly resolved tree-sitter, 0.27.0 on 2026-12-09) with the same sweep on the locked checkout (0.25.2).

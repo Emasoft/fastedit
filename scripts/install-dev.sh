@@ -779,7 +779,7 @@ detect_model() {
 #   anything else     -> mcp         (pure Python, installs anywhere)
 #
 # `mcp` is unconditional: it is the MCP server, part of the advertised surface,
-# and pure Python via fastmcp. The install is non-fatal (see do_install_optional)
+# and pure Python via the mcp SDK. The install is non-fatal (see do_install_optional)
 # precisely because mlx and vllm are compiled wheels that CAN fail to build --
 # a failure falls back to the bare spec rather than leaving no fastedit at all.
 detect_backend_extra() {

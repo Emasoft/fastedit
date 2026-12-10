@@ -1,10 +1,10 @@
 ---
 trdd-id: 7VOHI3Z4
 title: MCP extra declares the mcp SDK it imports so fresh installs do not get mcp 2
-column: todo
+column: dev
 status: tasked
 created: 2026-12-09T06:05:59+0100
-updated: 2026-12-09T06:05:59+0100
+updated: 2026-12-10T11:09:47+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix
@@ -31,3 +31,4 @@ approval-datetime: 2026-12-09T06:05:59+0100
 ## Approval log
 
 - 2026-12-09T06:05:59+0100 — MANDATE issued by main-agent@fastedit (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
+- 2026-12-10T11:09:47+0100 — column → dev by main-agent@fastedit.

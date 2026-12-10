@@ -62,7 +62,8 @@ vllm = [
     "vllm>=0.6.0; sys_platform == 'linux'",
 ]
 mcp = [
-    "fastmcp>=0.4.0",
+    # The server imports mcp.server.fastmcp. mcp 2 removed that module, so stay below 2.
+    "mcp>=1.27.0,<2",
 ]
 # B2: the full verified grammar set plus the aggregate language pack. This
 # extra is what takes fastedit from the ~35 grammars of direct wheels to
