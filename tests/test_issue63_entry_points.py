@@ -51,7 +51,7 @@ def test_cli_multi_edit_writes_nothing(two_files):
         [sys.executable, "-m", "fastedit.cli", "multi-edit", "--file-edits", _file_edits(first, second)],
         capture_output=True,
         text=True,
-        timeout=120,
+        timeout=660,  # multi-edit queues up to 600 s for the model slot before it checks keys
         check=False,
     )
     assert run.returncode == 1
