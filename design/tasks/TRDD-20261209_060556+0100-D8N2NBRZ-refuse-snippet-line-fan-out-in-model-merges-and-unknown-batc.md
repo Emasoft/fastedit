@@ -4,7 +4,7 @@ title: Refuse snippet-line fan-out in model merges and unknown batch-edit keys (
 column: dev
 status: tasked
 created: 2026-12-09T06:05:56+0100
-updated: 2026-12-10T11:23:45+0100
+updated: 2026-12-11T02:20:05+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix
@@ -15,6 +15,7 @@ mandated-by: none
 approved: true
 approval-judge: main-agent@fastedit
 approval-datetime: 2026-12-09T06:05:56+0100
+implementation-commits: [146af94, 07a4483, 171ebd1]
 ---
 
 # Refuse snippet-line fan-out in model merges and unknown batch-edit keys (issue 63)
