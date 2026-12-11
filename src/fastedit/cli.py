@@ -356,6 +356,14 @@ def _resolve_text_arg_with_origin(
         return raw, False
 
     if raw.startswith("@") and len(raw) > 1:
+        # A path has no newline: this is text such as a decorator (issue 67).
+        if "\n" in raw:
+            print(
+                f"Error: {flag_label} starts with @, which names a file, but it has several "
+                f"lines. Add {flag_label}-is-literal to use it as text, or pipe it with {flag_label} -",
+                file=sys.stderr,
+            )
+            sys.exit(1)
         at_path = Path(raw[1:])
         try:
             return _read_text_arg_file(at_path, keep_line_endings), True
