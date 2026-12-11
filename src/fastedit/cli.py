@@ -220,10 +220,9 @@ def _read_dash_stdin(
       * '-' means PIPED stdin. A TTY (or no stdin at all) is refused with
         a clean exit 1 -- "requires piped stdin" -- instead of blocking on
         the terminal waiting for Ctrl-D.
-      * The read happens exactly ONCE and is BOUNDED: a producer that
-        neither closes stdin nor sends data within
-        ``FASTEDIT_STDIN_TIMEOUT_S`` (default 60s) aborts with a clean
-        exit 1 instead of hanging.
+      * The read happens exactly ONCE and is BOUNDED: stdin must reach EOF
+        before ``FASTEDIT_STDIN_TIMEOUT_S`` (default 60s), including when a
+        producer sends partial data but never closes stdin.
       * After the read, ``sys.stdin`` is replaced with an exhausted
         stream, so no later consumer in this process can block on stdin
         again ("after reading, never touch stdin again").
@@ -237,8 +236,10 @@ def _read_dash_stdin(
     pass their own so the guidance names their command.
     """
     import io
+    import math
     import os
-    import threading
+
+    from .stdin_io import read_stdin
 
     stdin = sys.stdin
     is_tty = False
@@ -265,36 +266,18 @@ def _read_dash_stdin(
         )
         sys.exit(1)
 
-    if not binary:
-        # Snippets are strict-decode text everywhere else in fastedit (B21):
-        # pin the stdin decode to UTF-8 so a C-locale parent process cannot
-        # turn a valid UTF-8 snippet into a decode error.
-        try:
-            stdin.reconfigure(encoding="utf-8", errors="strict")
-        except (AttributeError, ValueError, OSError):
-            pass
-
     try:
         timeout_s = float(
             os.environ.get(_DASH_STDIN_TIMEOUT_ENV) or _DASH_STDIN_DEFAULT_TIMEOUT_S
         )
     except ValueError:
         timeout_s = _DASH_STDIN_DEFAULT_TIMEOUT_S
+    if not math.isfinite(timeout_s):
+        timeout_s = _DASH_STDIN_DEFAULT_TIMEOUT_S
 
-    stream = stdin.buffer if binary else stdin
-    chunks: list = []
-    failure: list[BaseException] = []
-
-    def _pump() -> None:
-        try:
-            chunks.append(stream.read())
-        except BaseException as e:  # noqa: BLE001 -- surfaced as a clean CLI error below
-            failure.append(e)
-
-    reader = threading.Thread(target=_pump, name="fastedit-stdin-pump", daemon=True)
-    reader.start()
-    reader.join(timeout_s)
-    if reader.is_alive():
+    try:
+        data = read_stdin(stdin, timeout_s, binary=binary)
+    except TimeoutError:
         print(
             f"Error: timed out after {timeout_s:g}s waiting for stdin for "
             f"{flag_label} -. stdin never reached EOF; {usage_hint} "
@@ -302,18 +285,16 @@ def _read_dash_stdin(
             file=sys.stderr,
         )
         sys.exit(1)
-    if failure:
+    except (AttributeError, OSError, ValueError) as exc:
         print(
-            f"Error: could not read stdin for {flag_label} -: {failure[0]}",
+            f"Error: could not read stdin for {flag_label} -: {exc}",
             file=sys.stderr,
         )
         sys.exit(1)
 
-    data = chunks[0] if chunks else (b"" if binary else "")
-
     # The single read is done -- latch the consuming flag and retire stdin so
     # nothing downstream (a merge helper, a prompt, a retry loop, or a SECOND
-    # '-' flag) can ever block on or re-read stdin again (issue #9).
+    # "-" flag) can ever block on or re-read stdin again (issue #9).
     _DASH_STDIN_CONSUMED_BY.append(flag_label)
     sys.stdin = io.BytesIO(b"") if binary else io.StringIO("")
 
@@ -628,18 +609,27 @@ def _snippet_has_any_definition(snippet, ext="", first_original_line=None):
         return bool(_try_tldr_snippet_parse(snippet, ext))
     return False
 
-def _snippet_is_single_matching_definition(snippet, target_node):
-    """Python-only refinement: exactly one non-comment top-level node, of a
-    type matching target_node.kind (a decorated def/class always counts,
-    since the decorator wraps a real definition of either kind).
+def _python_snippet_top_level_nodes(snippet):
+    """Non-comment top-level nodes of a Python snippet (dedented first).
+
+    One parse for both the single-definition check and the refusal message
+    that counts statements, so the two can never disagree about what the
+    snippet holds.
     """
     import textwrap
 
     from .data_gen.ast_analyzer import parse_code
 
-    dedented = textwrap.dedent(snippet)
-    tree = parse_code(dedented, "python")
-    nodes = [c for c in tree.root_node.children if c.type != "comment"]
+    tree = parse_code(textwrap.dedent(snippet), "python")
+    return [c for c in tree.root_node.children if c.type != "comment"]
+
+
+def _snippet_is_single_matching_definition(snippet, target_node):
+    """Python-only refinement: exactly one non-comment top-level node, of a
+    type matching target_node.kind (a decorated def/class always counts,
+    since the decorator wraps a real definition of either kind).
+    """
+    nodes = _python_snippet_top_level_nodes(snippet)
     if len(nodes) != 1:
         return False
     node = nodes[0]
@@ -657,6 +647,7 @@ def _try_deterministic_replace(path, original_code, original_lines, snippet, rep
     from .data_gen.ast_analyzer import validate_parse
     from .inference.chunked_merge import (
         _MAX_SNIPPET_CHARS,
+        _SNIPPET_HEAD_KINDS,
         ChunkedMergeResult,
         _deterministic_result_unfaithful_reason,
         _normalize_merged_eol,
@@ -731,7 +722,19 @@ def _try_deterministic_replace(path, original_code, original_lines, snippet, rep
             file=sys.stderr,
         )
         sys.exit(1)
+    if language:
+        from .inference.chunked_merge import _finish_documented_replace
+        from .inference.doc_prefix import plan_doc_replacement
 
+        doc = plan_doc_replacement(original_code, snippet, target_node.line_start, language)
+        if doc is not None:
+            body_result = _try_deterministic_replace(
+                path, original_code, original_lines, doc.snippet, replace_sym, language, backups,
+                indent_override=indent_override,
+            )
+            if body_result is None:
+                return None  # The shared path receives the original doc-bearing snippet.
+            return _finish_documented_replace(body_result, language, doc.apply)
     func_start = target_node.line_start - 1  # 0-indexed
     func_end = target_node.line_end  # exclusive
     original_func = "".join(original_lines[func_start:func_end])
@@ -767,8 +770,41 @@ def _try_deterministic_replace(path, original_code, original_lines, snippet, rep
     # original_lines outside [func_start:func_end] are never touched.
     line_ending = detect_line_ending(original_code)
 
+    # Issue #47: a marker-free snippet holding SEVERAL top-level definitions
+    # (the target's new definition plus a second one) is not a partial edit
+    # of the target. The text-match used to bind its anchors to the target's
+    # lines and write a merge that kept the old docstring beside the new one
+    # (exit 0). The decision is made on the snippet's SHAPE by the AST, before
+    # any text-match: a snippet with several definitions skips it and meets
+    # the definition floor and the direct swap below (which refuses Python
+    # multi-statement snippets with the statement-count message). WHY an AST
+    # gate and not a faithfulness-battery rule: every battery refusal reroutes
+    # the edit to the next path, which writes a body-only snippet as the whole
+    # new body and loses unrestated lines with exit 0 (a legitimate in-body
+    # append lost `prepare(data)`), and indentation cannot tell them apart in
+    # formats whose body is not indented (Markdown, TOML, YAML).
+    # Only a CODE definition is gated: a format symbol or a call-expression
+    # symbol (its spec) keeps the text-match, and so does a keep-marker snippet.
+    from .inference.ast_utils import _CALL_SYMBOL_SPECS, _FORMAT_SYMBOL_SPECS
+    format_spec = _FORMAT_SYMBOL_SPECS.get(language or "")
+    call_spec = _CALL_SYMBOL_SPECS.get(language or "")
+    # Issue #47 remainder: the shape gate is shared with chunked_merge (the
+    # MCP path) so both surfaces read a snippet alike. It counts top-level
+    # UNITS, not only definitions (a TypeScript function plus a trailing
+    # `const` is several units), and applies only when the snippet starts at
+    # the target definition's own level: a body snippet sits deeper, and its
+    # nested def plus statements is an in-body edit for the text-match.
+    from .inference.chunked_merge import _multi_unit_replace_snippet
+    multi_definition_snippet = _multi_unit_replace_snippet(
+        snippet, target_node, original_func, original_lines[func_start],
+        language, str(path),
+    ) is not None
+
     # Try deterministic text-match first
-    edited = deterministic_edit(original_func, snippet)
+    edited = (
+        None if multi_definition_snippet
+        else deterministic_edit(original_func, snippet)
+    )
     if edited is not None:
         # Issue #1 (hole 1): the CLI text-match path used to return the
         # editor's output with only a parse check. A parse cannot see
@@ -893,12 +929,8 @@ def _try_deterministic_replace(path, original_code, original_lines, snippet, rep
     # actual target symbol was destroyed. For python, tighten the check with
     # an AST-based single-definition test; other languages keep the
     # line-regex floor only (no AST refinement is defined for them).
-    _DEFINITION_KINDS = {
-        "function", "method", "class", "interface", "struct", "enum",
-        "trait", "protocol", "module", "object", "impl",
-    }
     # Issue #1 part A: B3 format symbols (markdown section, json key, css
-    # rule, toml table, ...) are NOT code definitions, so _DEFINITION_KINDS
+    # rule, toml table, ...) are NOT code definitions, so the definition kinds
     # never matched them and a heading-omitting markdown --replace snippet
     # spliced over the whole section span — deleting the heading and every
     # body line the snippet did not restate, reported as success. Their
@@ -910,21 +942,67 @@ def _try_deterministic_replace(path, original_code, original_lines, snippet, rep
     # call's first line is the line that NAMES the block (``it("...", () => {``),
     # so a body-only --replace snippet would delete it. The spec table, not
     # the kind string, decides: one declarative lookup per language.
-    from .inference.ast_utils import _CALL_SYMBOL_SPECS, _FORMAT_SYMBOL_SPECS
-    format_spec = _FORMAT_SYMBOL_SPECS.get(language or "")
-    call_spec = _CALL_SYMBOL_SPECS.get(language or "")
     if format_spec is not None:
         definition_line_required = format_spec.definition_line_required
     elif call_spec is not None and target_node.kind == call_spec.kind:
         definition_line_required = call_spec.definition_line_required
     else:
-        definition_line_required = target_node.kind in _DEFINITION_KINDS
+        definition_line_required = target_node.kind in _SNIPPET_HEAD_KINDS
     has_def = _snippet_has_any_definition(
         snippet, ext=path.suffix, first_original_line=original_lines[func_start]
     )
+    # Issue #46: keep the regex answer apart from the Python refinement. When
+    # the snippet DOES carry definition lines but is not exactly one top-level
+    # definition (e.g. a rename plus a second `def` meant as a new neighbour),
+    # "has no definition line of its own" names the wrong cause and sends the
+    # caller hunting for a missing signature. The refusal must say what is
+    # wrong: one --replace takes one definition.
+    regex_found_def = has_def
     if has_def and language == "python":
         has_def = _snippet_is_single_matching_definition(snippet, target_node)
     if definition_line_required and not has_def:
+        if regex_found_def and language == "python":
+            snippet_nodes = _python_snippet_top_level_nodes(snippet)
+            first_def_name = None
+            for snippet_node in snippet_nodes:
+                def_node = snippet_node
+                if def_node.type == "decorated_definition":
+                    def_node = def_node.child_by_field_name("definition")
+                name_node = def_node.child_by_field_name("name") if def_node else None
+                if name_node is not None:
+                    first_def_name = name_node.text.decode("utf-8")
+                    break
+            # One statement of the wrong kind (a class snippet for a function
+            # target): the statement count does not apply, so name the
+            # statement's own node type against the target's kind.
+            if len(snippet_nodes) == 1:
+                raise ValueError(
+                    f"snippet for '{replace_sym}' (kind: {target_node.kind}) is "
+                    f"not a replacement for it: its one top-level statement is a "
+                    f"{snippet_nodes[0].type}, not a {target_node.kind} "
+                    f"definition. Pass the full replacement including the "
+                    f"definition line, or use --after to insert."
+                )
+            if len(snippet_nodes) > 1 and first_def_name is not None:
+                # Request E (issue #47 follow-up): "--after <name>" is the
+                # wrong place for an import; when the extra statements hold
+                # one, name --after-imports too (the import node types come
+                # from the declarative per-language table).
+                from .data_gen.ast_analyzer import _IMPORT_NODE_TYPES
+                import_types = _IMPORT_NODE_TYPES.get(language, set())
+                imports_hint = (
+                    " (imports go in with --after-imports)"
+                    if any(n.type in import_types for n in snippet_nodes)
+                    else ""
+                )
+                raise ValueError(
+                    f"snippet for '{replace_sym}' (kind: {target_node.kind}) holds "
+                    f"{len(snippet_nodes)} top-level statements, but one --replace "
+                    f"takes exactly one definition. Keep the replacement of "
+                    f"'{replace_sym}' (its first definition, '{first_def_name}') in "
+                    f"this edit and insert the other statements with "
+                    f"--after {first_def_name}{imports_hint} in a second edit."
+                )
         raise ValueError(
             f"snippet for '{replace_sym}' (kind: {target_node.kind}) has no definition "
             f"line of its own, so splicing it over the symbol would delete its "
@@ -1444,14 +1522,34 @@ def _inherit_literal_indent(
     anchor_line: str,
     line_ending: str,
 ) -> tuple[list[str], bool]:
-    """Issue #22: indent-inherit a column-0 snippet from an anchor line.
+    """Issues #22 and #48: indent-inherit a snippet from an anchor line.
 
-    Returns ``(lines, reindented)``. When EVERY non-blank snippet line
-    starts at column 0 (the caller did not choose an indentation) and the
-    anchor line is itself indented, the anchor's leading whitespace is
-    inherited uniformly; a snippet that specifies its own indentation
-    stays verbatim, and a column-0 or blank anchor inherits nothing.
-    Inherited blank lines stay blank.
+    Returns ``(lines, reindented)``. Let I be the anchor line's leading
+    whitespace and ``nonblank`` the non-blank snippet lines:
+
+      1. Nothing is inherited (verbatim) when ``nonblank`` is empty, when I
+         is empty, or when the first non-blank snippet line already starts
+         with a space or tab (the caller chose an indentation).
+      2. REFUSED (``_print_edit_refusal`` plus exit 1, nothing written) when
+         the later indented non-blank lines use different indentation
+         characters than I (one side holds a tab, the other does not): a
+         column count across tabs and spaces is meaningless, and writing the
+         snippet verbatim would leave its first line at column 0 (issue 48).
+         The message names the anchor text and the remedy (indent the snippet
+         with the file's own characters).
+      3. Otherwise, when later non-blank lines exist and the smallest
+         leading-whitespace length m among them is >= len(I), those lines
+         already sit at or below the anchor's level and are read as
+         absolute: ONLY the first non-blank line gets I.
+      4. Otherwise (no later lines, or m < len(I)) every non-blank line gets
+         I, so a column-0 block or a relative block keeps its structure.
+
+    Blank lines stay blank. A MIXED snippet (a later line starts with
+    whitespace) that rule 3 or 4 changed prints one note to stderr naming the
+    anchor line's text, BOTH readings of the snippet (already placed, or
+    relative to its first line) and the remedy for the other one; an
+    all-column-0 snippet prints none. Line endings: the caller
+    (``_split_literal_snippet``) already normalized them to *line_ending*.
     """
     # Issue 32: the indent is the anchor line's leading SPACES/TABS only. The old
     # ``len(line) - len(line.lstrip())`` also counted the line terminator, so a
@@ -1461,20 +1559,67 @@ def _inherit_literal_indent(
     anchor_text = anchor_body.lstrip(" \t")
     anchor_indent = anchor_body[: len(anchor_body) - len(anchor_text)] if anchor_text else ""
     nonblank = [ln for ln in snippet_lines if ln.strip()]
-    if (
-        nonblank
-        and all(not ln.startswith((" ", "\t")) for ln in nonblank)
-        and anchor_indent
-    ):
-        return (
-            [
-                ("" if not ln.strip() else anchor_indent + ln.rstrip("\r\n"))
-                + line_ending
-                for ln in snippet_lines
-            ],
-            True,
+    if not nonblank or not anchor_indent or nonblank[0].startswith((" ", "\t")):
+        return snippet_lines, False
+    # Issue 48: the old all-or-nothing test (inherit only when EVERY line is at
+    # column 0) left the first line of a mixed snippet such as
+    # "const b = a * 2;" / "    const c = b + 1;" at column 0 under an indented
+    # anchor, while the later lines were already absolute. The first line is
+    # the one that must take the anchor's indent; whether the later lines
+    # move with it depends on whether they already sit at or below it.
+    later = nonblank[1:]
+    later_indents = [
+        ln.rstrip("\r\n")[: len(ln.rstrip("\r\n")) - len(ln.rstrip("\r\n").lstrip(" \t"))]
+        for ln in later
+    ]
+    mixed = any(later_indents)
+    indent_cols = len(anchor_indent)
+    shown = anchor_text.strip()
+    # A later line indented with other characters than the anchor (a tab on
+    # one side, none on the other) cannot be compared by length: guessing
+    # either reading would write a mis-indented block with exit 0, and writing
+    # the snippet verbatim would leave its first line at column 0 (issue 48).
+    # So the edit is refused before anything is written.
+    anchor_has_tab = "\t" in anchor_indent
+    if any(ind and ("\t" in ind) != anchor_has_tab for ind in later_indents):
+        _print_edit_refusal(
+            f"the anchor line '{shown}' is indented with "
+            f"{'tabs' if anchor_has_tab else 'spaces'} but the snippet's later "
+            f"lines are indented with {'spaces' if anchor_has_tab else 'tabs'}, so "
+            f"the indentation to inherit is ambiguous and nothing was written. "
+            f"Indent the snippet with the file's own indentation characters."
         )
-    return snippet_lines, False
+        sys.exit(1)
+    min_later = min((len(ind) for ind in later_indents), default=0)
+    if later and min_later >= indent_cols:
+        first = next(i for i, ln in enumerate(snippet_lines) if ln.strip())
+        result = list(snippet_lines)
+        result[first] = anchor_indent + snippet_lines[first].rstrip("\r\n") + line_ending
+        print(
+            f"note: the first snippet line was at column 0 under the anchor line "
+            f"'{shown}' (indented {indent_cols} column(s)); it took that "
+            f"indentation and the later lines were read as already placed and "
+            f"kept as given (they already sit at or below it). If they were meant "
+            f"relative to the first line, indent the whole snippet yourself.",
+            file=sys.stderr,
+        )
+        return result, True
+    if mixed:
+        print(
+            f"note: the snippet started at column 0 under the anchor line "
+            f"'{shown}' (indented {indent_cols} column(s)); the whole snippet was "
+            f"shifted by {indent_cols} column(s), keeping its relative structure "
+            f"(every line was read as relative to the first). If the later lines "
+            f"were already placed, indent only the first line yourself.",
+            file=sys.stderr,
+        )
+    return (
+        [
+            ("" if not ln.strip() else anchor_indent + ln.rstrip("\r\n")) + line_ending
+            for ln in snippet_lines
+        ],
+        True,
+    )
 
 
 def _split_literal_snippet(
@@ -2196,16 +2341,24 @@ def _cmd_batch_edit_locked(args):
     ):
         print(
             "Error: --edits must be a JSON list of objects each with 'snippet' "
-            '(plus optional "after"/"replace")',
+            '(plus optional "after"/"replace"/"preserve_siblings")',
             file=sys.stderr,
         )
         sys.exit(1)
+
+    from .inference.ast_utils import batch_edit_key_error
+
+    for index, e in enumerate(edits_list):
+        if key_error := batch_edit_key_error(e):
+            print(f"Error: edit {index}: {key_error}", file=sys.stderr)
+            sys.exit(1)
 
     batch = [
         BatchEdit(
             snippet=e["snippet"],
             after=e.get("after") or None,
             replace=e.get("replace") or None,
+            preserve_siblings=bool(e.get("preserve_siblings", False)),
         )
         for e in edits_list
     ]
@@ -2421,6 +2574,36 @@ def _cmd_multi_edit_model_window(args, file_edits_list):
             problems.append(
                 f"entry {index}: 'edits' must be a list of objects each with 'snippet'"
             )
+        else:
+            from .inference.ast_utils import batch_edit_key_error
+
+            for edit_index, e in enumerate(entry["edits"]):
+                if key_error := batch_edit_key_error(e):
+                    problems.append(f"entry {index} edit {edit_index}: {key_error}")
+    # Two entries naming ONE file (the same spelling twice, a symlink or hard
+    # link to it, a case variant on a case-insensitive volume) used to pass
+    # PHASE 1: PHASE 3 wrote the first entry, then the B37 guard refused the
+    # second because the file had changed since it was read -- a partial write
+    # after the command promised that nothing is written. Identity is
+    # (st_dev, st_ino), not the path string, so every alias is caught here.
+    # Every pair is reported so one run lists everything to fix.
+    seen_files: list[tuple[tuple[int, int], int, Path]] = []
+    for index, entry in enumerate(file_edits_list):
+        if not isinstance(entry, dict) or "file_path" not in entry:
+            continue
+        entry_path = Path(entry["file_path"])
+        if not entry_path.is_file():
+            continue
+        entry_stat = os.stat(entry_path)
+        identity = (entry_stat.st_dev, entry_stat.st_ino)
+        for earlier_identity, earlier_index, earlier_path in seen_files:
+            if earlier_identity == identity:
+                problems.append(
+                    f"entries {earlier_index} and {index} name the same file "
+                    f"{entry_path} (also given as {earlier_path}); put all of "
+                    f"its edits in one entry"
+                )
+        seen_files.append((identity, index, entry_path))
     if problems:
         for problem in problems:
             print(f"Error: {problem}", file=sys.stderr)
@@ -2444,6 +2627,7 @@ def _cmd_multi_edit_model_window(args, file_edits_list):
                 snippet=e["snippet"],
                 after=e.get("after") or None,
                 replace=e.get("replace") or None,
+                preserve_siblings=bool(e.get("preserve_siblings", False)),
             )
             for e in entry["edits"]
         ]
@@ -3004,6 +3188,8 @@ def cmd_create(args):
     --parents is set, and refuses content the fastedit.filetype text/binary
     detector sniffs as binary (never by extension).
     """
+    import os
+
     from .filetype import is_text_file
     from .mcp.backup import BackupStore, _atomic_write
 
@@ -3019,11 +3205,16 @@ def cmd_create(args):
     if path.exists() and not args.force:
         print(f"Error: file already exists: {args.file} (use --force to overwrite)", file=sys.stderr)
         sys.exit(2)
-    if not path.parent.exists():
+    # Issue 42: a write lands in a symlink's target, never on the link, so
+    # the folder that has to exist is the TARGET's folder. Checking the
+    # link's own folder let a dangling link into a missing folder through to
+    # a mkstemp traceback. For a path that is not a symlink nothing changes.
+    parent = Path(os.path.realpath(path)).parent if path.is_symlink() else path.parent
+    if not parent.exists():
         if not args.parents:
-            print(f"Error: parent directory not found: {path.parent} (use --parents to create it)", file=sys.stderr)
+            print(f"Error: parent directory not found: {parent} (use --parents to create it)", file=sys.stderr)
             sys.exit(1)
-        path.parent.mkdir(parents=True, exist_ok=True)
+        parent.mkdir(parents=True, exist_ok=True)
 
     if args.content is not None:
         # Issue #10: '-' reads PIPED stdin (issue #9 semantics: once,
@@ -3353,16 +3544,26 @@ def cmd_diff(args):
 
       * ``--base last`` (the DEFAULT) diffs against the NEWEST backup —
         exactly the last edit's change, what an agent verifying an edit
-        expects to see;
+        expects to see; stderr suggests ``--base all`` for retained edits;
       * ``--base all`` diffs against the OLDEST surviving backup — every
         change still in the undo history, so losses from earlier edits
         stay visible after later edits land (issue #8's loss-detection
-        view; see BackupStore.oldest for the rationale).
+        view; see BackupStore.oldest for the rationale). The history is
+        bounded: the store keeps the newest ``MAX_BACKUPS_PER_FILE`` backups
+        of a file (fastedit.backup_limits) for ``MAX_BACKUP_AGE_SECS`` (24
+        hours). When older edits were dropped by the cap or by expiry, a note
+        on stderr says how many (issue 49), also under "No changes detected";
+        stdout stays the diff. A file whose every backup is gone prints
+        diff_without_history_message instead of "No backup recorded".
     """
     import difflib
 
     from .io_utils import UnsupportedEncodingError, read_source
-    from .mcp.backup import BackupStore
+    from .mcp.backup import (
+        BackupStore,
+        diff_history_notice,
+        diff_without_history_message,
+    )
 
     path = Path(args.file)
     if not path.exists():
@@ -3372,6 +3573,12 @@ def cmd_diff(args):
     backups = BackupStore()
 
     if args.file not in backups:
+        # Issue 49: a file whose backups were all dropped (cap, expiry, undo) is
+        # not a file never edited; say what happened.
+        exhausted = diff_without_history_message(backups, args.file)
+        if exhausted is not None:
+            print(exhausted)
+            return
         print(f"No backup recorded for {args.file}. Run an edit command first.")
         return
 
@@ -3381,7 +3588,8 @@ def cmd_diff(args):
     # the pre-state of the whole still-undoable change set (issue #8):
     # every change in the undo history is surfaced, so a loss from an
     # EARLIER edit stays visible no matter how many later edits landed.
-    if getattr(args, "base", "last") == "all":
+    base_all = getattr(args, "base", "last") == "all"
+    if base_all:
         backup_bytes = backups.oldest(args.file)
     else:
         backup_bytes = backups.peek(args.file)
@@ -3395,18 +3603,24 @@ def cmd_diff(args):
         current = path.read_text(encoding="utf-8", errors="replace")
         display_encoding = None
     backup_content = _decode_for_display(backup_bytes, display_encoding)
-
     if backup_content == current:
         print(f"No changes detected in {args.file}.")
-        return
-
-    diff = difflib.unified_diff(
-        split_lines_keepends(backup_content),
-        split_lines_keepends(current),
-        fromfile=f"a/{path.name}",
-        tofile=f"b/{path.name}",
-    )
-    print("".join(diff), end="")
+    else:
+        diff = difflib.unified_diff(
+            split_lines_keepends(backup_content),
+            split_lines_keepends(current),
+            fromfile=f"a/{path.name}",
+            tofile=f"b/{path.name}",
+        )
+        print("".join(diff), end="")
+    # Flush the diff before stderr notices to preserve stdout/stderr ordering.
+    sys.stdout.flush()
+    if base_all:
+        notice = diff_history_notice(backups, args.file)
+        if notice:
+            print(notice, file=sys.stderr)
+    else:
+        print("Diff base: newest backup (last edit). Use --base all to see all retained edits.", file=sys.stderr)
 
 
 def cmd_undo(args):
@@ -3736,15 +3950,21 @@ def main():
     # last edit's change, what an agent verifying an edit expects. `all`
     # diffs against the OLDEST surviving backup — every change still in
     # the undo history — which is the issue-#8 loss-detection view.
+    # Issue 49: the history `all` reads is bounded by the store's own limits,
+    # so the help text is built from those constants, never hardcoded.
+    from .mcp.backup import _MAX_BACKUPS_PER_FILE, BackupStore
+
     diff_p.add_argument(
         "--base",
         choices=["last", "all"],
         default="last",
         help="Which pre-edit backup to diff against: 'last' (default) = "
              "the NEWEST backup, i.e. exactly the last edit's change; "
-             "'all' = the OLDEST backup, i.e. every change still in the "
-             "undo history — use this to detect losses across multiple "
-             "edits",
+             "'all' = the OLDEST surviving backup, i.e. every change still in "
+             "the undo history — use this to detect losses across multiple "
+             f"edits. The history keeps only the newest {_MAX_BACKUPS_PER_FILE} "
+             f"backups of a file for {BackupStore._MAX_AGE_SECS // 3600} hours; "
+             "older edits are not shown (a note on stderr counts the dropped ones)",
     )
 
     # --- edit (model) ---
@@ -4081,7 +4301,16 @@ def main():
     elif args.command == "search":
         cmd_search(args)
     elif args.command == "diff":
-        cmd_diff(args)
+        try:
+            cmd_diff(args)
+            sys.stdout.flush()
+        except BrokenPipeError:
+            import os
+
+            # Redirect stdout so shutdown flushes cannot write to a closed pipe.
+            with Path(os.devnull).open("wb") as sink:
+                os.dup2(sink.fileno(), sys.stdout.fileno())
+            return
     elif args.command == "edit":
         cmd_edit(args)
     elif args.command == "batch-edit":

@@ -5,6 +5,7 @@ function alpha(x) {
     return x + 1;
 }
 
+
 function gamma(z) {
     return z - 1;
 }

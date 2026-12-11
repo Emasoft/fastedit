@@ -44,6 +44,7 @@
         "consumed_end_line": null,
         "original_span_text": null,
         "sep_before": true,
+        "sep_before_count": 2,
         "sep_after": false,
         "snippet_line_count": 7
       },
@@ -51,7 +52,7 @@
       "inverse": {
         "kind": "delete",
         "start_line": 7107,
-        "end_line": 7114,
+        "end_line": 7115,
         "after_line": 0,
         "text": ""
       }

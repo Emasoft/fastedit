@@ -7,8 +7,10 @@ import json
 import subprocess
 from pathlib import Path
 
+from ..backup_limits import MAX_BACKUP_AGE_SECS, MAX_BACKUPS_PER_FILE
 from ..io_utils import UnsupportedEncodingError, read_source
 from ..split_join import split_lines_keepends
+from .backup import diff_history_notice, diff_without_history_message
 from .server import mcp
 
 
@@ -186,17 +188,23 @@ def _compact_search(text: str) -> str:
         "cheaper than re-reading the whole file to verify an edit. "
         "base='last' (default) diffs against the NEWEST pre-edit snapshot, "
         "i.e. exactly the last edit's change; base='all' diffs against the "
-        "OLDEST backup — every change still in the undo history, for loss "
-        "detection across multiple edits."
+        "OLDEST surviving backup — every change still in the undo history, "
+        "for loss detection across multiple edits. The undo history keeps "
+        f"only the newest {MAX_BACKUPS_PER_FILE} backups of a file for "
+        f"{MAX_BACKUP_AGE_SECS // 3600} hours; older edits are not "
+        "shown, and a note after the diff counts the ones dropped by the cap or by expiry."
     ),
 )
 def fast_diff(file_path: str, base: str = "last") -> str:
     """Show the diff between a pre-edit snapshot and the current file.
 
     base='last' (default) = the NEWEST backup (the last edit's change);
-    base='all' = the OLDEST backup (every change still in the undo
-    history) — the CLI's `fastedit diff --base` semantics, so both
-    surfaces agree (issue #15).
+    base='all' = the OLDEST surviving backup (every change still in the
+    undo history) — the CLI's `fastedit diff --base` semantics, so both
+    surfaces agree (issue #15). The history is bounded: the store keeps the
+    newest ``MAX_BACKUPS_PER_FILE`` backups of a file for
+    ``MAX_BACKUP_AGE_SECS`` (24 hours). When the cap or the expiry dropped older
+    edits, a note naming how many follows the diff (issue 49).
     """
     if base not in ("last", "all"):
         return f"Error: base must be 'last' or 'all', got: {base!r}"
@@ -227,6 +235,11 @@ def fast_diff(file_path: str, base: str = "last") -> str:
         except KeyError:
             original_bytes = None
     if original_bytes is None:
+        # Issue 49: a file whose every backup aged out or was dropped by the cap is
+        # not a file never edited; say what happened instead of "No prior edit".
+        exhausted = diff_without_history_message(backups, file_path)
+        if exhausted:
+            return exhausted
         return f"No prior edit recorded for {file_path}. Call fast_edit first."
 
     # Display decode mirrors _decode_for_display: the snapshot/backup bytes
@@ -239,13 +252,23 @@ def fast_diff(file_path: str, base: str = "last") -> str:
         return f"Error: {e}"
     original = original_bytes.decode(display_encoding or "utf-8", errors="replace")
 
-    if original == current:
-        return f"No changes detected in {file_path}."
-
-    diff = difflib.unified_diff(
-        split_lines_keepends(original),
-        split_lines_keepends(current),
-        fromfile=f"a/{path.name}",
-        tofile=f"b/{path.name}",
-    )
-    return "".join(diff) or f"No changes detected in {file_path}."
+    # Issue 49: base='all' silently showed only the edits still in the
+    # history; the note after the diff (or after "No changes detected", which
+    # is just as incomplete) says how many the cap or the expiry dropped.
+    notice = diff_history_notice(backups, file_path) if base == "all" else None
+    text = ""
+    if original != current:
+        text = "".join(
+            difflib.unified_diff(
+                split_lines_keepends(original),
+                split_lines_keepends(current),
+                fromfile=f"a/{path.name}",
+                tofile=f"b/{path.name}",
+            )
+        )
+    if not text:
+        unchanged = f"No changes detected in {file_path}."
+        return f"{unchanged}\n{notice}" if notice else unchanged
+    if notice:
+        text = text.rstrip("\n") + "\n" + notice
+    return text

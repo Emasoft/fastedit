@@ -1,6 +1,6 @@
 [project]
 name = "fastedits"
-version = "0.6.1"
+version = "0.7.0"
 description = "AST-aware code editing — 45% fewer output tokens than unified diffs"
 requires-python = ">=3.11"
 license = {text = "MIT"}
@@ -36,7 +36,10 @@ dependencies = [
     "tree-sitter-bash>=0.24.0",
     "tree-sitter-toml>=0.7.0",
     "tree-sitter-sql>=0.3.0",
-    "tree-sitter-dockerfile>=0.2.0",
+    # The Linux ARM64 Containerfile wheel uses grammar ABI 15.
+    "tree-sitter>=0.25.2; sys_platform == 'linux' and platform_machine == 'aarch64'",
+    "tree-sitter-containerfile==0.9.2; sys_platform == 'linux' and platform_machine == 'aarch64'",
+    "tree-sitter-dockerfile>=0.2.0; sys_platform != 'linux' or platform_machine != 'aarch64'",
     "openai>=1.50.0",
     "rich>=13.0.0",
     "huggingface-hub>=0.20.0",
@@ -59,7 +62,8 @@ vllm = [
     "vllm>=0.6.0; sys_platform == 'linux'",
 ]
 mcp = [
-    "fastmcp>=0.4.0",
+    # The server imports mcp.server.fastmcp. mcp 2 removed that module, so stay below 2.
+    "mcp>=1.27.0,<2",
 ]
 # B2: the full verified grammar set plus the aggregate language pack. This
 # extra is what takes fastedit from the ~35 grammars of direct wheels to
@@ -80,7 +84,6 @@ all-grammars = [
     "tree-sitter-bash>=0.24.0",
     "tree-sitter-toml>=0.7.0",
     "tree-sitter-sql>=0.3.0",
-    "tree-sitter-dockerfile>=0.2.0",
     # Verified wheels without extension wiring by default (installed via this
     # extra only; `language="scala"` etc. resolve when present, and
     # detect_language stays honest for default installs — see ast_analyzer).
@@ -167,6 +170,10 @@ exclude = [
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# Passed tests remove their tmp_path. All temp files share one project root (the marker that
+# tests/conftest.py writes), so leftovers made later `fastedit delete` tests scan about 40,000
+# files and run past their 30 s timeout.
+tmp_path_retention_policy = "failed"
 # Runtime tiers (implementation plan §0): `llm` loads the real trained
 # fastedit model (minutes per session); `stress` runs 100MB-class files
 # (minutes each) and additionally requires FASTEDIT_RUN_STRESS=1.

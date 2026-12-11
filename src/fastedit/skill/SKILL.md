@@ -79,14 +79,28 @@ fastedit edit src/app.py --replace handle_request --snippet '
     logger.info("done")
 '
 ```
-- Full replacement — the snippet IS the new symbol, definition line included
-  (also how you rename via `--replace`); a body-only snippet is refused for
-  definition targets: it would delete the signature. `--snippet @file.py`
-  reads the snippet from a file; `--snippet -` reads PIPED stdin (a terminal
-  is refused; never pass `-` without piping). A snippet that names an existing
-  file is auto-read from it (stderr note) — pass `--snippet-is-literal` to use
-  the text verbatim. Same `@file`/`-`/`--content-is-literal` convention applies
-  to `create --content`, where inline text also gets one final newline.
+- Whole replacement — include the complete definition to replace or rename it.
+  A body-only edit must preserve the signature. Restating an original line
+  makes it a partial edit; include the header and full body for a whole swap.
+- `--snippet @file.py` reads a file; `--snippet -` reads piped stdin until EOF
+  (`FASTEDIT_STDIN_TIMEOUT_S`, default 60 seconds). A path that names an
+  existing file is auto-read. Use `--snippet-is-literal` for literal text,
+  including a snippet starting with Elixir `@doc`. `create --content` uses
+  the same `@file`/`-` convention with `--content-is-literal`.
+- Target one definition with `--replace` (overloads of one name count as one).
+  The Python CLI refuses extra top-level statements. Use `--after` for other
+  definitions and `--after-imports` for extra imports.
+- An attached JSDoc or Elixir `@doc` can be replaced with its definition.
+  If ownership is ambiguous, target both explicitly with `--lines FROM:TO`.
+- `--after` blank-line seams — the snippet's own edge blank lines do not stack
+  with the file’s separators. With no leading blank line, the leading seam
+  mirrors the file’s gap after the anchor (at least one); at EOF it uses one.
+- Literal commands (`--insert-after`, `--insert-before`, `--replace-literal`,
+  `--lines` with a snippet) indent by one rule: a first line already indented
+  is written verbatim; a column-0 first line takes the anchor's indentation on
+  the first line only when later lines already sit at or below the anchor,
+  else on every line (a note names the anchor and both readings). A tab/space
+  mismatch between the anchor and the snippet is refused, file unchanged.
 ## Commands
 | Command | Purpose |
 |---|---|
@@ -94,8 +108,8 @@ fastedit edit src/app.py --replace handle_request --snippet '
 | `search <query> [path]` | Symbols, references, regex or hybrid matches (`--mode`, `--top-k`) |
 | `diff <file>` | Unified diff vs a pre-edit backup (read-only). `--base last` (default) = the NEWEST backup, i.e. the last edit's change; `--base all` = every change still in the undo history — loss detection across edits |
 | `edit <file>` | One edit: `--after` / `--replace SYMBOL` (auto-reindented to the target's level; `--indent N` overrides) + `--snippet`; hermetic 0-token primitives: `--insert-after`/`--insert-before LITERAL`, `--replace-literal LITERAL` (repeated lines: `#N` suffix or `--occurrence N`), `--lines FROM:TO --delete` (pure deletion) and `--lines FROM:TO --snippet '...'` (line-range replace) |
-| `batch-edit <file>` | Ordered edits to ONE file: `--edits` JSON list (`-` for stdin); batch files capped at 8 MiB |
-| `multi-edit` | Edits across files, all-or-nothing: `--file-edits` JSON list |
+| `batch-edit <file>` | Ordered edits to ONE file: `--edits` JSON list (`-` for stdin) of objects with `snippet` and optional `after`, `replace` or `preserve_siblings`; any other key (such as `lines`) is refused; batch files capped at 8 MiB |
+| `multi-edit` | Edits across files, all-or-nothing: `--file-edits` JSON list; refuses two entries that name one file (same path, symlink, hard link, case variant) before writing anything |
 | `append <file>` | Add content at the end; hermetic boundary edit, no model, 0 tokens (plain text streams; structured files capped at 8 MiB) |
 | `prepend <file>` | Add content at the start; hermetic boundary edit, no model, 0 tokens (plain text streams; structured files capped at 8 MiB) |
 | `job plan <json>` | Create a deterministic batch job; inspect before apply/resume |
@@ -113,7 +127,7 @@ fastedit edit src/app.py --replace handle_request --snippet '
 | `doctor` | Self-diagnostics: binaries, extras, model cache, MCP config, tldr |
 | `mcp-install` | Write the MCP entry for Claude Code (`--scope user` or `project`) |
 | `init` | One-shot setup: install the fastedit agent skill for your coding agent |
-Workflow: `fastedit read` before writing, `--dry-run` where offered, then `fastedit diff` / `fastedit undo` to verify or step back. After SEVERAL edits on one file run `fastedit diff --base all` — the default diff base is the NEWEST backup (the last edit's change), so loss detection across the whole undo history needs `--base all` (base: the OLDEST backup).
+Workflow: `fastedit read` before writing, `--dry-run` where offered, then `fastedit diff` / `fastedit undo` to verify or step back. After SEVERAL edits on one file run `fastedit diff --base all` — the default diff base is the NEWEST backup (the last edit's change), so loss detection across the whole undo history needs `--base all` (base: the OLDEST backup). The history holds the newest 5 backups of a file for 24 hours: when the cap or the expiry dropped edits, `diff --base all` ends with a note counting them (also under "No changes detected"), and a diff with no backup left says so.
 ## Validation & retries
 Every merged result is checked before anything is written:
 - **Relative parse check** — the merged file's tree-sitter diagnostics are
@@ -141,8 +155,14 @@ across ALL fastedit processes: busy slots queue with a one-line stderr status; p
 - The model only ever sees a ~35-line chunk around the edit — never the file.
 - Files >150 lines without a usable AST refuse whole-file merges: include a
   snippet line that matches the file (an anchor) so a window can be located.
-- Backups: 5 per file, pruned after 24h, under `~/.fastedit/backups`
-  (`FASTEDIT_BACKUP_DIR`) — undo depth is bounded by both.
+- Backups: the newest 5 per file, pruned after 24h, under `~/.fastedit/backups`
+  (`FASTEDIT_BACKUP_DIR`) — undo depth is bounded by both. Expired backups
+  count against the cap; `undo` and `diff --base all` say how many earlier
+  edits the cap or the expiry dropped, and a file whose backups all expired
+  starts a fresh history.
+- A write through a symlink changes its target and keeps the link (stderr
+  note `<link> is a symlink; writing its target <file>`); a link and its
+  target share one undo history.
 - Unsupported extensions refuse symbol-targeted edits (no grammar = no AST);
   plain-text files need anchors for every edit.
 - Not a formatter or linter (no style normalization, no auto-fixes); not a
@@ -158,13 +178,19 @@ across ALL fastedit processes: busy slots queue with a one-line stderr status; p
 | `contains a keep-marker but the edit cannot be placed deterministically` / `has no definition` | The refusal names the fix (more surrounding unique lines, or the full replacement); or use `--after` to insert |
 | `literal not found: <lit>` | The `--insert-after`/`--insert-before` anchor must equal one line's FULL STRIPPED content; check `fastedit read` for the exact line |
 | `literal matches N lines` | The anchor is ambiguous — include more context in the literal, or target the spot with `--lines FROM:TO --delete` |
+| `holds N top-level statements` | `--replace` takes ONE definition: the snippet carries more than one unit. Use `--after <name>` for the extra unit (`--after-imports` for an import); overloads of one name are one definition |
+| `entries N and M name the same file` | `multi-edit` refuses a repeated file (same path, symlink, hard link, case variant) before writing; put all of its edits in one entry |
+| `indented with spaces but the snippet's later lines are indented with tabs` (or the reverse) | A literal command (`--insert-after`, `--replace-literal`, `--lines`) refuses a tab/space mismatch between the anchor and the snippet; indent the snippet with the file's own characters; the file is unchanged |
+| `every merge attempt failed the content-faithfulness check` | A line was dropped, invented, re-indented or reordered, or a marker leaked (the CLI prints the reason of each attempt on stderr before this line; MCP returns only this text). Restate every original line the snippet keeps, or put a keep marker where unchanged lines belong; or use `--insert-after`/`--insert-before`/`--lines FROM:TO --delete`/`--replace-literal` |
+| `every merge attempt failed the text-trait check` (or `the content-faithfulness or text-trait check` when both fired) | A file with no grammar (plain text): a count of lines, blank lines, words, characters or bytes in the merge left the range the snippet allows. Restate every original line the snippet keeps, or anchor the change with `--insert-after`/`--insert-before`/`--lines FROM:TO --delete`/`--replace-literal` |
+| `No backup left for <file> to diff against` / `earlier edit(s) ... no longer in the undo history` | The history keeps the newest 5 backups of a file, for 24 hours; edits beyond that are gone from `diff` and `undo` (use git) |
 | `Model not found locally` | `fastedit pull --model mlx-8bit` (Apple Silicon) or `--model bf16` (Linux/GPU) |
 | anything else | `fastedit doctor` |
 ## Install & update
-Install or update: re-run the installer one-liner (Quickstart). It tracks `main`
-and checks this skill byte for byte. Not on PyPI: `pip`/`uv tool install
-fastedits` installs upstream. `scripts/install-dev.sh --check` reports the
-install state; `--revert` goes back to upstream PyPI.
+Install or update: re-run the installer (Quickstart). It tracks `main` and
+compares the installed skill byte for byte when `npx` is available. Check the
+skill status line; a skipped, missing or stale skill does not fail installation.
+PyPI `fastedits` is upstream; `--check` reports state and `--revert` restores upstream.
 Agent skill: `fastedit init` (ships with the installed CLI; global+yes). From a clone:
 `npx --yes skills add "<repo>/skills/fastedit" -g -a claude-code -y`.
 MCP: `fastedit mcp-install` writes the Claude Code entry (12 `fast_*` tools).

@@ -360,11 +360,15 @@ class TestIssue24DefectCRefusalAdviceBranch:
         result = self._result(["faithfulness"])
         message = _rejection_refusal(result, self._metrics(result))
         assert "edit rejected" in message and "File unchanged" in message
-        # The defect-C advice: NOT the size claim on a 10-line file.
-        assert "could not produce a faithful merge" in message
+        # The defect-C advice: NOT the size claim on a 10-line file, and (issue 53)
+        # not "model hallucinated": the faithfulness check failed, so the snippet is what to fix.
+        assert "failed the content-faithfulness check" in message
+        assert "Restate every original line the snippet keeps, or put a keep marker" in message
         assert "--insert-after/--insert-before/--lines FROM:TO --delete/" \
                "--replace-literal" in message
         assert "may be too large" not in message
+        assert "model hallucinated" not in message
+        assert "`fastedit diff` will show no changes" in message
 
     def test_size_class_categories_keep_the_size_advice(self):
         result = self._result(["faithfulness", "truncation"])

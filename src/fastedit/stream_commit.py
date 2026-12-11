@@ -12,6 +12,7 @@ from .mcp.backup import (
     ConcurrentModificationError,
     _fsync_directory,
     _refuse_if_changed_on_disk,
+    _resolve_write_target,
 )
 
 
@@ -25,7 +26,10 @@ def commit_insertion(
     original_mode: int | None = None,
 ) -> Path:
     """Atomically insert bytes after validating and durably backing up source."""
-    target = Path(path)
+    # Issue 42: write THROUGH a symlink, never over it (see
+    # backup._resolve_write_target), so the temp + rename below lands in the
+    # link's target and keeps the link.
+    target = _resolve_write_target(path)
     before = os.stat(target)
     if (before.st_size, before.st_mtime_ns) != (expected_stat.st_size, expected_stat.st_mtime_ns):
         raise ConcurrentModificationError(f"{target}: file changed on disk; nothing was written")

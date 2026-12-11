@@ -21,8 +21,12 @@ import os
 import re
 import shlex
 import shutil
+import signal
 import stat
 import subprocess
+import sys
+from collections.abc import Iterator
+from contextlib import suppress
 from pathlib import Path
 
 import pytest
@@ -135,15 +139,66 @@ def _checkout_spec(extras: str) -> str:
     return str(REPO_ROOT)
 
 
-def _run_with_pty_stdin(feed: bytes, *args: str) -> subprocess.CompletedProcess[str]:
+def _isolated_install_env(root: Path) -> tuple[dict[str, str], Path]:
+    """Run real uv with temporary HOME, tool directories, and a narrow PATH.
+
+    Keep all uv downloads under the measured test root. Reuse this interpreter
+    without installing a new Python. Keep the host uv configuration readable,
+    but stub non-uv uninstall backends to protect host packages.
+    The suite separately checks the host uv tool state after these tests (#43).
+    Returns the isolated environment and tool directory.
+    """
+    uv = shutil.which("uv")
+    bash = shutil.which("bash")
+    assert uv and bash, "uv and bash are required to run the installer"
+    home = root / "home"
+    home.mkdir()
+    links = root / "uv-and-bash"
+    links.mkdir()
+    (links / "uv").symlink_to(uv)
+    (links / "bash").symlink_to(bash)
+    # Real uv is under test; system pip and pipx must not remove host packages.
+    for name in ("pip3", "pipx"):
+        shim = links / name
+        shim.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        shim.chmod(0o700)
+    tool_dir = root / "uv-tools"
+    tool_bin_dir = root / "uv-tool-bin"
+    config_home = os.environ.get("XDG_CONFIG_HOME") or str(Path.home() / ".config")
+    env = {
+        key: value
+        for key, value in os.environ.items()
+        if not key.startswith(("UV_", "XDG_")) and key != "VIRTUAL_ENV"
+    }
+    env.update(
+        HOME=str(home),
+        PATH=f"{tool_bin_dir}:{links}:/usr/bin:/bin",
+        UV_TOOL_DIR=str(tool_dir),
+        UV_TOOL_BIN_DIR=str(tool_bin_dir),
+        UV_CACHE_DIR=str(root / "uv-cache"),
+        UV_PYTHON_INSTALL_DIR=str(root / "uv-python"),
+        UV_PYTHON=sys.executable,
+        UV_PYTHON_DOWNLOADS="never",
+        TMPDIR=str(root),
+        TMP=str(root),
+        TEMP=str(root),
+        XDG_CACHE_HOME=str(root / "cache"),
+        XDG_CONFIG_HOME=config_home,
+    )
+    return env, tool_dir
+
+
+def _run_with_pty_stdin(feed: bytes, env: dict[str, str], *args: str) -> subprocess.CompletedProcess[str]:
     """Run the installer with a pty as stdin, write `feed` as the answers.
 
-    These are REAL full-installer runs (no --dry-run) with a hard 30s
-    subprocess budget, so they opt out of every axis whose subject is not the
-    prompt: --no-skill skips two live npx calls (~7s+ each) and --no-model
-    skips `fastedit pull` plus `fastedit doctor`. Neither lever touches the
-    grammar prompt under test; the skill axis is covered hermetically by
-    TestAgentSkillInstall instead.
+    These are REAL full-installer runs (no --dry-run), so they run in *env*,
+    the isolated environment of :func:`_isolated_install_env`: HOME and the uv
+    tool folders are temporary, and this machine's own fastedit is never
+    reinstalled (#43). They also opt out of every axis whose subject is not
+    the prompt: --no-skill skips two live npx calls (~7s+ each) and
+    --no-model skips `fastedit pull` plus `fastedit doctor`. Neither lever
+    touches the grammar prompt under test; the skill axis is covered
+    hermetically by TestAgentSkillInstall instead.
 
     Extra args go through to the script. On a TTY the script asks the
     all-grammars [Y/n] question, so `feed` must carry one line to answer
@@ -154,32 +209,36 @@ def _run_with_pty_stdin(feed: bytes, *args: str) -> subprocess.CompletedProcess[
     pty = pytest.importorskip("pty")
     master, slave = pty.openpty()
     try:
-        proc = subprocess.Popen(
+        with subprocess.Popen(
             [str(SCRIPT), "--no-skill", "--no-model", *args],
             stdin=slave,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
-        )
-    except BaseException:
-        os.close(master)
-        os.close(slave)
-        raise
-    os.close(slave)
-    # The pty line discipline buffers this input until the script's read
-    # consumes it, so there is no write-before-read race to sleep away.
-    os.write(master, feed)
-    try:
-        # Generous budget: the real install steps take ~10s idle, and the full
-        # suite loads the machine — an oversubscribed run must surface as a
-        # test failure, not as a hang.
-        out, err = proc.communicate(timeout=90)
-    except subprocess.TimeoutExpired:
-        proc.kill()
-        raise
+            env=env,
+            process_group=0,
+        ) as proc:
+            os.close(slave)
+            slave = None
+            try:
+                # The pty line discipline buffers this input until the script's read
+                # consumes it, so there is no write-before-read race to sleep away.
+                os.write(master, feed)
+                # Generous budget: a fresh cache may require network downloads.
+                # A slow install must surface as a test failure, not as a hang.
+                out, err = proc.communicate(timeout=120)
+            except BaseException:
+                # Stop uv and its build children before the fixture removes their sandbox.
+                if proc.returncode is None:
+                    with suppress(ProcessLookupError):
+                        os.killpg(proc.pid, signal.SIGKILL)
+                    proc.wait()
+                raise
+            return subprocess.CompletedProcess(proc.args, proc.returncode, out, err)
     finally:
+        if slave is not None:
+            os.close(slave)
         os.close(master)
-    return subprocess.CompletedProcess(proc.args, proc.returncode, out, err)
 
 
 def _stub_toolchain(
@@ -698,49 +757,70 @@ class TestAllGrammarsFlag:
 
     def test_all_grammars_rejects_an_invalid_value(self) -> None:
         """--all-grammars only accepts yes|no (y/n aliases included)."""
-        result = run("--all-grammars", "maybe")
+        # --dry-run first: a parser regression must never turn this into a
+        # real install (#43).
+        result = run("--dry-run", "--all-grammars", "maybe")
         assert result.returncode != 0
         assert "yes" in result.stderr and "no" in result.stderr
 
     def test_all_grammars_rejects_a_missing_value(self) -> None:
         """A valueless --all-grammars is an argument error, not a silently ignored flag."""
-        result = run("--all-grammars")
+        # --dry-run first (so it is not read as the missing value): a parser
+        # regression must never turn this into a real install (#43).
+        result = run("--dry-run", "--all-grammars")
         assert result.returncode != 0
 
 
-class TestAllGrammarsPrompt:
-    """The interactive [Y/n] prompt — needs a real TTY, so driven through a pty.
+@pytest.fixture(scope="class")
+def isolated_install(tmp_path_factory) -> Iterator[tuple[dict[str, str], Path]]:
+    """Keep one sandbox per class so real prompt tests exercise reinstall too."""
+    root = tmp_path_factory.mktemp("isolated-installer")
+    try:
+        yield _isolated_install_env(root)
+    finally:
+        # Do not keep an installed venv in the retained pytest temp folders.
+        shutil.rmtree(root)
 
-    There is no source menu, so the grammars question is the ONLY thing a TTY
-    is ever asked: each feed answers exactly that one question.
+
+class TestAllGrammarsPrompt:
+    """The interactive [Y/n] prompt needs a real TTY, driven through a pty.
+
+    Run all three cases with real uv and one isolated HOME and tool directory.
+    Reusing them exercises upgrading without changing the user installation.
     """
 
-    def test_enter_defaults_to_yes(self) -> None:
+    def test_enter_defaults_to_yes(self, isolated_install) -> None:
         """A bare Enter at the grammars prompt means yes: the grammar pack joins the install."""
-        r = _run_with_pty_stdin(b"\n")  # grammars -> Enter (yes)
-        assert r.returncode == 0, r.stderr
+        env, tool_dir = isolated_install
+        r = _run_with_pty_stdin(b"\n", env)  # grammars -> Enter (yes)
+        assert r.returncode == 0, f"stdout:\n{r.stdout}\nstderr:\n{r.stderr}"
         assert "Install all grammars?" in r.stderr
         assert spec_argv(r.stdout, "uv tool install ") == _checkout_spec(
             _with_all_grammars(_platform_extras())
         )
+        assert (tool_dir / "fastedits").is_dir()
 
-    def test_no_answers_no(self) -> None:
+    def test_no_answers_no(self, isolated_install) -> None:
         """Answering n skips the pack."""
-        r = _run_with_pty_stdin(b"n\n")  # grammars -> n
-        assert r.returncode == 0, r.stderr
+        env, tool_dir = isolated_install
+        r = _run_with_pty_stdin(b"n\n", env)  # grammars -> n
+        assert r.returncode == 0, f"stdout:\n{r.stdout}\nstderr:\n{r.stderr}"
         assert "Install all grammars?" in r.stderr
         assert spec_argv(r.stdout, "uv tool install ") == _checkout_spec(_platform_extras())
+        assert (tool_dir / "fastedits").is_dir()
 
-    def test_explicit_flag_suppresses_the_prompt(self) -> None:
+    def test_explicit_flag_suppresses_the_prompt(self, isolated_install) -> None:
         """--all-grammars yes must never ask, even on a TTY."""
+        env, tool_dir = isolated_install
         # The grammars question is pre-answered by the flag, so the script
         # reads nothing from stdin at all.
-        r = _run_with_pty_stdin(b"", "--all-grammars", "yes")
-        assert r.returncode == 0, r.stderr
+        r = _run_with_pty_stdin(b"", env, "--all-grammars", "yes")
+        assert r.returncode == 0, f"stdout:\n{r.stdout}\nstderr:\n{r.stderr}"
         assert "Install all grammars?" not in r.stdout + r.stderr
         assert spec_argv(r.stdout, "uv tool install ") == _checkout_spec(
             _with_all_grammars(_platform_extras())
         )
+        assert (tool_dir / "fastedits").is_dir()
 
 
 class TestModelCachePreflight:
@@ -879,7 +959,9 @@ class TestDevInstall:
 
     def test_dev_revert_combination_is_rejected(self) -> None:
         """--dev --revert contradicts itself: editable working tree vs upstream PyPI."""
-        result = run("--dev", "--revert")
+        # --dry-run first: if the parser ever stopped rejecting this pair, the
+        # run must still not revert this machine's install (#43).
+        result = run("--dry-run", "--dev", "--revert")
         assert result.returncode != 0
 
 
@@ -1439,3 +1521,39 @@ class TestPipedRun:
         )
         assert result.returncode == 0, result.stderr
         assert "local clone: none detected" in result.stdout
+
+
+class TestCheckoutInstallWarning:
+    """Issue 44: an install from a checkout makes the user-wide fastedit run that live tree."""
+
+    _WARNING = "the user-wide 'fastedit' becomes an editable install of THIS working tree"
+
+    def test_checkout_dry_run_warns_on_stderr_only(self) -> None:
+        """Checkout mode, dry-run: one warning on stderr naming the tree, none on stdout."""
+        result = run("--dry-run", "--no-model")
+        assert result.returncode == 0, result.stderr
+        assert self._WARNING in result.stderr
+        assert str(REPO_ROOT) in result.stderr
+        assert "uncommitted edits included" in result.stderr
+        assert "uv run fastedit" in result.stderr
+        assert self._WARNING not in result.stdout
+
+    def test_standalone_copy_does_not_warn(self, tmp_path: Path) -> None:
+        """A standalone copy installs the managed clone, so it prints no warning."""
+        home = tmp_path / "warn-home"
+        home.mkdir()
+        script_copy = tmp_path / "standalone" / "install-dev.sh"
+        script_copy.parent.mkdir()
+        shutil.copyfile(SCRIPT, script_copy)
+        script_copy.chmod(0o755)
+        env = {**_stub_toolchain(tmp_path), "HOME": str(home)}
+        result = run("--dry-run", "--no-model", env_extra=env, script=script_copy)
+        assert result.returncode == 0, result.stderr
+        assert self._WARNING not in result.stdout + result.stderr
+
+    def test_revert_and_check_do_not_warn(self) -> None:
+        """--revert and --check run from the checkout but install nothing from it: no warning."""
+        for flags in (("--revert", "--dry-run"), ("--check",)):
+            result = run(*flags)
+            assert result.returncode == 0, result.stderr
+            assert self._WARNING not in result.stdout + result.stderr

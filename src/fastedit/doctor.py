@@ -98,7 +98,7 @@ def _check_optional_dep(r: Report, label: str, module: str, extra: str) -> bool:
 def _check_backend_deps(r: Report) -> None:
     has_mlx = _check_optional_dep(r, "mlx backend", "mlx", "mlx")
     has_vllm = _check_optional_dep(r, "vllm backend", "vllm", "vllm")
-    _check_optional_dep(r, "mcp server (fastmcp)", "fastmcp", "mcp")
+    _check_optional_dep(r, "mcp server", "mcp.server.fastmcp", "mcp")
 
     if not (has_mlx or has_vllm):
         r.add(

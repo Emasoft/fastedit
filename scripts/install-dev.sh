@@ -426,6 +426,13 @@ resolve_source_mode() {
   if [[ "$HAVE_LOCAL_TREE" -eq 1 ]]; then
     INSTALL_SOURCE="$REPO_ROOT"
     echo "installing editable from this checkout: ${INSTALL_SOURCE}"
+    # Issue 44: the install source is the live working tree, not a snapshot, so
+    # the user-wide `fastedit` of EVERY agent and session on this machine runs
+    # whatever is in it right now, uncommitted edits included. Said on stderr
+    # in dry-run too (the preview must show what a real run would do).
+    echo "warning: the user-wide 'fastedit' becomes an editable install of THIS working tree (${INSTALL_SOURCE}):" >&2
+    echo "warning: every agent and session on this machine will run it, uncommitted edits included." >&2
+    echo "warning: to develop fastedit, run it from the repo ('uv run fastedit' or the repo .venv) and keep the user-wide tool on the managed clone (the curl one-liner)." >&2
     return 0
   fi
   INSTALL_SOURCE="${CLONE_DIR}"
@@ -772,7 +779,7 @@ detect_model() {
 #   anything else     -> mcp         (pure Python, installs anywhere)
 #
 # `mcp` is unconditional: it is the MCP server, part of the advertised surface,
-# and pure Python via fastmcp. The install is non-fatal (see do_install_optional)
+# and pure Python via the mcp SDK. The install is non-fatal (see do_install_optional)
 # precisely because mlx and vllm are compiled wheels that CAN fail to build --
 # a failure falls back to the bare spec rather than leaving no fastedit at all.
 detect_backend_extra() {

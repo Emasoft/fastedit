@@ -87,7 +87,8 @@ def test_python_methods_fires_guard(tmp_path):
     """Python: class with nested methods must raise ValueError."""
     file_path = tmp_path / "cache.py"
     file_path.write_text(PY_ORIGINAL)
-    with pytest.raises(ValueError, match=r"additional symbol"):
+    # Decision #51 (TRDD-DNPINT3Q): methods of the head definition are members, refused with the member tools.
+    with pytest.raises(ValueError, match=r"defines member\(s\)"):
         chunked_merge(
             original_code=PY_ORIGINAL,
             snippet=PY_METHODS_SNIPPET,
@@ -151,7 +152,8 @@ def test_java_field_only_does_not_fire_guard(tmp_path):
 def test_java_methods_fires_guard(tmp_path):
     file_path = tmp_path / "Cache.java"
     file_path.write_text(JAVA_ORIGINAL)
-    with pytest.raises(ValueError, match=r"additional symbol"):
+    # Decision #51 (TRDD-DNPINT3Q): methods of the head definition are members, refused with the member tools.
+    with pytest.raises(ValueError, match=r"defines member\(s\)"):
         chunked_merge(
             original_code=JAVA_ORIGINAL,
             snippet=JAVA_METHODS_SNIPPET,
@@ -261,7 +263,8 @@ def test_typescript_field_only_does_not_fire_guard(tmp_path):
 def test_typescript_methods_fires_guard(tmp_path):
     file_path = tmp_path / "cache.ts"
     file_path.write_text(TS_ORIGINAL)
-    with pytest.raises(ValueError, match=r"additional symbol"):
+    # Decision #51 (TRDD-DNPINT3Q): methods of the head definition are members, refused with the member tools.
+    with pytest.raises(ValueError, match=r"defines member\(s\)"):
         chunked_merge(
             original_code=TS_ORIGINAL,
             snippet=TS_METHODS_SNIPPET,

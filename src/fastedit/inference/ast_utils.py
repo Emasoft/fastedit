@@ -70,6 +70,22 @@ class BatchEdit:
     class's members without enumerating the rest. No-op without `replace`."""
 
 
+BATCH_EDIT_KEYS = ("snippet", "after", "replace", "preserve_siblings")
+
+
+def batch_edit_key_error(entry: dict) -> str | None:
+    """Name the keys of a batch entry that BatchEdit does not have, or None.
+
+    An unknown key used to be dropped, so {"lines": "3:3"} became an untargeted
+    edit that the model applied to unrelated lines (issue 63).
+    """
+    unknown = sorted(str(key) for key in entry if key not in BATCH_EDIT_KEYS)
+    if not unknown:
+        return None
+    hint = " For a line range use: fastedit edit FILE --lines FROM:TO." if "lines" in unknown else ""
+    return f"unknown key(s): {', '.join(unknown)}. Allowed keys: {', '.join(BATCH_EDIT_KEYS)}.{hint}"
+
+
 @dataclass
 class DeleteResult:
     """Result of a deterministic symbol deletion."""

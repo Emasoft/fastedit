@@ -8,9 +8,13 @@ uv sync --extra mlx --extra mcp --extra all-grammars
 uv run pytest -q
 ```
 
-Extras are platform-marked in `pyproject.toml`, so this same command works everywhere: `mlx` resolves on macOS (Apple Silicon) only, `vllm` on Linux only, `mcp` (fastmcp) anywhere, and `all-grammars` adds the offline tree-sitter grammar pack. `uv sync` also installs the `dev` group (pytest, ruff).
+Extras are platform-marked in `pyproject.toml`, so this same command works everywhere: `mlx` resolves on macOS (Apple Silicon) only, `vllm` on Linux only, `mcp` (the MCP Python SDK) anywhere, and `all-grammars` adds the offline tree-sitter grammar pack. `uv sync` also installs the `dev` group (pytest, ruff).
 
 Concurrent-instance safety lives in `src/fastedit/file_lock.py` — read its module docstring before touching the edit path: the lock file is never unlinked (release is unlock + close only, dodging the unlink race) and acquisition is reentrant per process, so nested acquires can't self-deadlock.
+
+Run the CLI under development as `uv run fastedit ...` or `.venv/bin/fastedit ...` (the repo's own virtual environment). Do not run `scripts/install-dev.sh` from your checkout just to try a change: it installs the user-wide `fastedit` editable from that checkout, so every agent and shell on the machine then runs your live, possibly uncommitted tree (the installer warns about this on stderr, issue 44). If that happened, re-run the installer one-liner from `main`, or `--revert`.
+
+`.scratch/` holds pytest output (temp trees of the suite). It is gitignored and safe to delete.
 
 ## Tests
 

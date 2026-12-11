@@ -12,6 +12,7 @@ from pydantic import Field
 
 from ..data_gen.ast_analyzer import detect_language
 from ..file_lock import edit_lock_or_refusal
+from ..inference.ast_utils import batch_edit_key_error
 from ..inference.chunked_merge import (
     BatchEdit,
     _validation_retries_metric,
@@ -21,7 +22,11 @@ from ..inference.chunked_merge import (
 from ..io_utils import UnsupportedEncodingError, read_source
 from ..lang_attributes import DocxError, build_docx_bytes, read_docx
 from ..update_check import get_update_notice_async
-from ..write_gates import _all_chunks_rejected, _rejection_refusal
+from ..write_gates import (
+    _all_chunks_rejected,
+    _rejection_cause_and_advice,
+    _rejection_refusal,
+)
 from .server import ConcurrentModificationError, _atomic_write, mcp
 
 # Once-per-server-session flag — attaches the update banner to the first
@@ -519,6 +524,8 @@ async def fast_batch_edit(
     for i, entry in enumerate(edits_list):
         if not isinstance(entry, dict) or "snippet" not in entry:
             return f"Error: edit {i} must be an object with a 'snippet' key"
+        if key_error := batch_edit_key_error(entry):
+            return f"Error: edit {i}: {key_error}"
         batch.append(BatchEdit(
             snippet=entry["snippet"],
             after=entry.get("after") or None,
@@ -688,6 +695,12 @@ async def fast_multi_edit(
     total_retries = 0
 
     for fi, file_entry in enumerate(file_edits_list):
+        edits_raw = file_entry.get("edits") if isinstance(file_entry, dict) else None
+        for i, entry in enumerate(edits_raw if isinstance(edits_raw, list) else []):
+            if isinstance(entry, dict) and (key_error := batch_edit_key_error(entry)):
+                return f"Error: file_edits[{fi}].edits[{i}]: {key_error}"
+
+    for fi, file_entry in enumerate(file_edits_list):
         if not isinstance(file_entry, dict):
             return f"Error: file_edits[{fi}] must be an object"
         fp = file_entry.get("file_path")
@@ -775,11 +788,9 @@ async def fast_multi_edit(
             # still process (partial-batch semantics — the pre-existing
             # whole-call aborts for hard errors above are unchanged).
             if _all_chunks_rejected(result):
-                results.append(
-                    f"{fp}: {len(batch)} edit(s), rejected — model hallucinated on "
-                    f"{result.chunks_rejected} chunk(s). File unchanged. "
-                    f"Try a smaller edit or split the function."
-                )
+                # Issue 53: the same cause as a single edit (write_gates), so a faithfulness rejection names the snippet, not the model.
+                cause, advice = _rejection_cause_and_advice(result)
+                results.append(f"{fp}: {len(batch)} edit(s), rejected — {cause}. File unchanged. {advice}")
                 refused_files += 1
             elif language and not result.parse_valid and not force:
                 results.append(

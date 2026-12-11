@@ -13,11 +13,13 @@ import logging
 import os
 import re
 import stat
+import sys
 import tempfile
 import time
 from collections.abc import Iterator
 from pathlib import Path
 
+from ..backup_limits import MAX_BACKUP_AGE_SECS, MAX_BACKUPS_PER_FILE
 from ..io_utils import UnsupportedEncodingError, write_all
 
 logger = logging.getLogger("fastedit.backup")
@@ -26,7 +28,8 @@ logger = logging.getLogger("fastedit.backup")
 # timestamped backup and prunes the oldest beyond this depth, so a second
 # edit never destroys the first backup and a corrupted edit can be undone
 # step by step.
-_MAX_BACKUPS_PER_FILE = 5
+# Issue 49: the value lives in backup_limits, which the help texts import without this module.
+_MAX_BACKUPS_PER_FILE = MAX_BACKUPS_PER_FILE
 
 # Stale-temp cleanup: ``_atomic_write`` and ``BackupStore.__setitem__`` create
 # hidden ".tmp" siblings (mkstemp) and unlink them on every exception path --
@@ -173,15 +176,17 @@ class BackupStore:
     Backups store RAW BYTES (B22): there is no decode or encode anywhere in
     the store, so any file's backup -- latin-1, BOM'd, whatever -- round-trips
     byte-exact. On startup, backups older than 24h are pruned; on every
-    write, only the newest ``_MAX_BACKUPS_PER_FILE`` per file are kept, and
-    the number of steps that cap dropped is counted in ``<sha256-16>.pruned``
-    (issue 33), so undo can say the history ran out at the cap. The record is
+    write, only the newest ``_MAX_BACKUPS_PER_FILE`` per file are kept. The
+    number of steps dropped by the cap (issue 33) AND by the expiry, while
+    newer backups of the file survive (issue 49), is counted in
+    ``<sha256-16>.pruned``, so undo can say the history ran out and diff can
+    say its view is incomplete. The record is
     advisory and must never block an edit or an undo: a record that cannot be
-    read, parsed or written is logged and counted as 0, and the next time the
-    cap drops a backup the record is written again.
+    read, parsed or written is logged and counted as 0, and the next time a
+    backup is dropped the record is written again.
     """
 
-    _MAX_AGE_SECS = 86400  # 24 hours
+    _MAX_AGE_SECS = MAX_BACKUP_AGE_SECS  # 24 hours; the value lives in backup_limits (issue 49)
 
     def __init__(self):
         override = os.environ.get("FASTEDIT_BACKUP_DIR")
@@ -205,17 +210,32 @@ class BackupStore:
         self._prune_old()
 
     def _hash(self, file_path: str) -> str:
-        """Stable hash prefix from the original file path.
+        """Stable hash prefix from the RESOLVED file path.
+
+        Issue 41: the key is ``os.path.realpath`` of the path, never the
+        string a caller typed. Keyed by the raw string, ``fastedit edit
+        /abs/a.md`` and ``fastedit diff a.md`` run from that folder named two
+        different histories, so diff and undo reported "No backup recorded"
+        for a file that had just been edited, and two different files typed
+        as the same relative name shared one history, so ``undo`` restored
+        the other file's bytes. Every store, lookup, peek, pop, meta and
+        prune path derives its key here, so resolving once covers them all.
+
+        The FULL path is resolved, file symlinks included, because edits
+        write THROUGH a symlink to its target (issue 42, ``_atomic_write``):
+        a link and its target are one file, so they share one history. It is
+        the same key ``file_lock.lock_file_for`` uses, so the backup store
+        and the edit lock agree on what "the same file" is.
 
         ``surrogateescape`` mirrors ``file_lock.lock_file_for``: a POSIX
         filename that is not valid UTF-8 arrives as a str carrying
         surrogates, and the old strict ``encode()`` raised
         UnicodeEncodeError mid-write (the backup could never be stored).
-        Identical to the strict encoding for every valid-UTF-8 path, so
-        existing backup hashes are unchanged.
+        It is identical to the strict encoding for every valid-UTF-8 path.
         """
+        resolved = os.path.realpath(os.fspath(file_path))
         return hashlib.sha256(
-            file_path.encode("utf-8", "surrogateescape"),
+            resolved.encode("utf-8", "surrogateescape"),
         ).hexdigest()[:16]
 
     def _key_paths(self, file_path: str) -> list[Path]:
@@ -232,18 +252,26 @@ class BackupStore:
         return self._dir / f"{self._hash(file_path)}.meta"
 
     def _pruned_path(self, file_path: str) -> Path:
-        # Issue 33: the count of undo steps the per-file cap dropped.
+        # Issues 33, 49: the count of undo steps the per-file cap or the expiry dropped.
         return self._dir / f"{self._hash(file_path)}.pruned"
 
     def pruned_steps(self, file_path: str) -> int:
-        """Undo steps of *file_path* that the per-file cap pruned (issue 33).
+        """Undo steps of *file_path* dropped from its history (issues 33, 49).
 
-        0 when none were, or when the record aged out with the 24 h prune.
+        Counts the steps the per-file cap pruned AND the steps that expired
+        with the 24 h prune while newer backups survived. 0 when none were,
+        when every backup expired (a fresh start), or when the record aged out
+        with the 24 h prune: the count is a lower bound once an older record
+        aged out.
         Undo reads it to tell "history exhausted at the cap" from "never
-        edited", which an empty backup list alone cannot. The record describes
+        edited", which an empty backup list alone cannot; diff reads it to
+        say its view of the history is incomplete. The record describes
         the undo history, not the file, so a later edit does not reset it.
         """
-        record = self._pruned_path(file_path)
+        return self._read_pruned_record(self._pruned_path(file_path))
+
+    def _read_pruned_record(self, record: Path) -> int:
+        """The count in the ``<hash>.pruned`` file *record*; 0 when it is absent or damaged."""
         try:
             text = record.read_text(encoding="ascii", errors="replace")
         except FileNotFoundError:
@@ -252,10 +280,10 @@ class BackupStore:
             logger.warning("ignoring an unreadable undo-history record %s (%s)", record, e)
             return 0
         # Issue 33: the record only feeds an undo message, so it is advisory: no
-        # failure to read or write it may block an edit (_prune_per_file reads it
+        # failure to read or write it may block an edit (_add_pruned reads it
         # on every save past the cap) or an undo (both undo paths read it). A
-        # damaged one is logged and read as 0, and the next time the cap drops a
-        # backup the record is written again with a valid count.
+        # damaged one is logged and read as 0, and the next time a backup is
+        # dropped the record is written again with a valid count.
         try:
             count = int(text)
             if count < 0:
@@ -416,38 +444,60 @@ class BackupStore:
                 stale.unlink()
                 dropped += 1
         if dropped:
-            # The record is advisory (see pruned_steps): a failed write is
-            # logged, and the save that triggered this prune still succeeds.
-            try:
-                _atomic_write(
-                    self._pruned_path(file_path),
-                    str(self.pruned_steps(file_path) + dropped).encode("ascii"),
-                )
-            except OSError as e:
-                logger.warning("could not record pruned undo steps for %s (%s)", file_path, e)
+            self._add_pruned(self._hash(file_path), dropped)
+
+    def _add_pruned(self, file_hash: str, dropped: int) -> None:
+        """Add *dropped* lost undo steps to the file's ``<hash>.pruned`` record.
+
+        Shared by the cap (``_prune_per_file``) and the expiry (``_prune_old``,
+        issue 49): one record, one count of every step lost from the history.
+        The record is advisory (see pruned_steps): a failed write is logged and
+        never raised, so the save or the store start that triggered it succeeds.
+        The read-modify-write is unlocked: two stores opening at once can lose
+        an increment; acceptable because the record is advisory.
+        """
+        record = self._dir / f"{file_hash}.pruned"
+        try:
+            _atomic_write(
+                record,
+                str(self._read_pruned_record(record) + dropped).encode("ascii"),
+            )
+        except OSError as e:
+            logger.warning("could not record pruned undo steps in %s (%s)", record, e)
 
     def _prune_old(self) -> None:
         """Delete backups and pruned-steps records older than _MAX_AGE_SECS,
-        and each affected file's meta once its last backup is gone."""
+        and each affected file's meta and pruned record once its last backup
+        is gone.
+
+        Issue 49: every backup that expires while newer ones of the same file
+        survive is an undo step lost for good, so the count is added to the
+        file's ``<hash>.pruned`` record, exactly as ``_prune_per_file`` does
+        for the cap. Without it a diff against the oldest SURVIVING backup
+        silently omitted the expired edits while the help promised a note.
+        When NO backup of a file survives, its whole history expired: a fresh
+        start, so the record goes with the meta and nothing is recorded.
+        """
         now = time.time()
         pruned = 0
-        stale_hashes: set[str] = set()
+        expired_per_hash: dict[str, int] = {}
         for p in self._dir.glob("*.bak"):
             try:
                 if now - p.stat().st_mtime > self._MAX_AGE_SECS:
                     p.unlink()
                     # Backup names are "<hash>-<timestamp>.bak": the hash
-                    # prefix groups a file's backups for meta cleanup.
-                    stale_hashes.add(p.name.split("-")[0])
+                    # prefix groups a file's backups for meta cleanup and for
+                    # the per-file expiry count.
+                    h = p.name.split("-")[0]
+                    expired_per_hash[h] = expired_per_hash.get(h, 0) + 1
                     pruned += 1
             except FileNotFoundError:
                 # A concurrent fastedit run or parallel test already removed
                 # this .bak between our glob() listing and stat()/unlink().
                 continue
-        for h in stale_hashes:
-            if not any(self._dir.glob(f"{h}-*.bak")):
-                (self._dir / f"{h}.meta").unlink(missing_ok=True)
         # Issue 33: a pruned-steps record ages out like the backups it counts.
+        # This runs BEFORE the expiry counts are added below (issue 49): an
+        # expired record must not be revived by adding to its stale count.
         for record in self._dir.glob("*.pruned"):
             try:
                 if now - record.stat().st_mtime > self._MAX_AGE_SECS:
@@ -457,6 +507,17 @@ class BackupStore:
             except OSError as e:
                 # Advisory record (see pruned_steps): opening the store must not fail.
                 logger.warning("could not remove a stale undo-history record %s (%s)", record, e)
+        for h, expired in expired_per_hash.items():
+            if any(self._dir.glob(f"{h}-*.bak")):
+                # Newer backups survive: the expired steps are a hole in the
+                # history, so record them.
+                self._add_pruned(h, expired)
+            else:
+                # Nothing survives: the whole history expired, which is a fresh
+                # start (a file edited yesterday and once today must not report
+                # yesterday's lost edits). The meta AND the pruned record go.
+                (self._dir / f"{h}.meta").unlink(missing_ok=True)
+                (self._dir / f"{h}.pruned").unlink(missing_ok=True)
         if pruned:
             logger.info("Pruned %d stale backup(s) older than 24h", pruned)
 
@@ -464,25 +525,68 @@ class BackupStore:
 def undo_history_exhausted_message(file_path: str, pruned: int) -> str:
     """The error an undo prints when *file_path* has no backup left (issue 33).
 
-    It names the per-file cap when steps were pruned, so a caller undoing in
-    a loop learns the file was NOT restored to its original. A file that was
-    never edited, or whose record aged out, keeps the plain message.
+    It names both limits when steps were pruned (the per-file cap and the
+    24-hour expiry both feed the count), so a caller undoing in a loop learns
+    the file was NOT restored to its original. A file that was never edited,
+    or whose record aged out, keeps the plain message.
     """
     if pruned:
+        hours = MAX_BACKUP_AGE_SECS // 3600
         return (
             f"Error: undo history for {file_path} is exhausted. fastedit keeps "
-            f"only the last {_MAX_BACKUPS_PER_FILE} edits per file; {pruned} "
-            f"earlier edit(s) were pruned and can no longer be reverted."
+            f"the newest {MAX_BACKUPS_PER_FILE} backups of a file, for {hours} "
+            f"hours; {pruned} earlier edit(s) are no longer in the undo history "
+            f"and can no longer be reverted."
         )
     return f"Error: no undo history for {file_path}. Nothing to revert."
 
 
 def last_undo_step_warning(file_path: str, pruned: int) -> str:
     """The note after an undo that consumed the last surviving backup (issue 33)."""
+    hours = MAX_BACKUP_AGE_SECS // 3600
     return (
         f"Warning: that was the last available undo step for {file_path}; "
-        f"{pruned} earlier edit(s) were pruned by the "
-        f"{_MAX_BACKUPS_PER_FILE}-step limit and cannot be reverted."
+        f"{pruned} earlier edit(s) are no longer in the undo history (fastedit "
+        f"keeps the newest {MAX_BACKUPS_PER_FILE} backups of a file, for "
+        f"{hours} hours) and cannot be reverted."
+    )
+
+
+def diff_history_notice(backups: BackupStore, file_path: str) -> str | None:
+    """The note under a ``diff --base all`` that cannot show every edit (issue 49).
+
+    ``--base all`` diffs against the oldest SURVIVING backup, and the store
+    keeps only the newest ``MAX_BACKUPS_PER_FILE`` backups of a file for
+    ``MAX_BACKUP_AGE_SECS``. Without this note a diff silently omitted the
+    edits the cap or the expiry had dropped. None when nothing was dropped.
+    """
+    pruned = backups.pruned_steps(file_path)
+    if not pruned:
+        return None
+    hours = MAX_BACKUP_AGE_SECS // 3600
+    return (
+        f"note: {pruned} earlier edit(s) of {file_path} are no longer in the "
+        f"undo history (fastedit keeps the newest {MAX_BACKUPS_PER_FILE} "
+        f"backups of a file, for {hours} hours), so this diff does not show them."
+    )
+
+
+def diff_without_history_message(backups: BackupStore, file_path: str) -> str | None:
+    """The answer of a diff when *file_path* has no backup left but edits were dropped (issue 49).
+
+    Without it the diff said "No prior edit recorded" for a file whose backups
+    had aged out, been dropped by the cap, or been consumed by undos. The text
+    does not claim why none is left. None when no steps were dropped, so the
+    caller keeps its plain "no prior edit" answer.
+    """
+    pruned = backups.pruned_steps(file_path)
+    if not pruned:
+        return None
+    hours = MAX_BACKUP_AGE_SECS // 3600
+    return (
+        f"No backup left for {file_path} to diff against; {pruned} earlier "
+        f"edit(s) of it are no longer in the undo history (fastedit keeps the "
+        f"newest {MAX_BACKUPS_PER_FILE} backups of a file, for {hours} hours)."
     )
 
 
@@ -530,6 +634,27 @@ def _fsync_directory(directory: Path) -> None:
         pass
     finally:
         os.close(dfd)
+
+
+def _resolve_write_target(path: str | Path) -> Path:
+    """The file a write to *path* must change: a symlink's target, never the link.
+
+    Issue 42: a temp file renamed over *path* replaces the directory entry
+    *path* names, so renaming onto a symlink turned the link into a regular
+    file and left its target unedited -- the file was silently forked. Every
+    writer that renames over a user path resolves it here first, so the
+    backup, the temp, the kept mode, the stat guard and the rename all act on
+    the file the link points to. For a path that is not a symlink this is the
+    same file under its canonical spelling.
+
+    When *path* itself is a symlink a note goes to stderr, so the user sees
+    that a file under another name changed. It is a print, not a log call:
+    the CLI configures no logging, so a logger message would never be shown.
+    """
+    target = Path(os.path.realpath(path))
+    if os.path.islink(path):
+        print(f"note: {path} is a symlink; writing its target {target}", file=sys.stderr)
+    return target
 
 
 def _atomic_write(
@@ -603,6 +728,9 @@ def _atomic_write(
             destination changed on disk since it was captured. The temp
             file is cleaned up; the destination is untouched.
     """
+    # Issue 42: write THROUGH a symlink, never over it (see
+    # _resolve_write_target); every step below then acts on the target.
+    path = _resolve_write_target(path)
     if backups is not None and path.exists():
         # B22: raw bytes -- the store never decodes, so the backup is
         # exactly what is on disk, whatever the codec.

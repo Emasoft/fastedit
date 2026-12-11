@@ -26,8 +26,8 @@ splice semantics of the deterministic paths as plain line arithmetic:
   insert_after(symbol)
       Splice the snippet lines (preservation-marker lines dropped — they
       are merge directives, never content) after the anchor symbol's last
-      line, wrapped in one blank separator line on each side where the
-      adjacent original line is non-blank.
+      line. Borrow the next-symbol gap for the leading separator (at least
+      one blank line); add a trailing separator if the next line is non-blank.
 
   replace_symbol(span)
       Replace the span's lines with the effective snippet: the span's own
@@ -93,7 +93,9 @@ def oracle_insert_after(
     before = lines[:anchor_end_line]
     after = lines[anchor_end_line:]
     kept = _terminated(snippet)
-    separator = ["\n"] if before and before[-1].strip() != "" else []
+    # Default insertions borrow the next-symbol gap from the authored original.
+    gap = next((i for i, line in enumerate(after) if line.strip()), 0)
+    separator = ["\n"] * max(1, gap) if before and before[-1].strip() else []
     trailing = ["\n"] if after and after[0].strip() != "" else []
     return before + separator + kept + trailing + after
 

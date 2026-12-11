@@ -125,7 +125,22 @@ scripts/install-dev.sh --revert       # back to upstream fastedits from PyPI (al
 fastedit init                         # (re)install the agent skill from the installed package
 ```
 
-From the one-liner, pass flags after `bash -s --`, for example `curl -fsSL <same URL> | bash -s -- --check`.
+**Unattended install** (default clone and Claude Code skill paths): download the script completely before running it, and choose the grammar pack explicitly. Omit `--no-model` for a first install that needs the merge model.
+
+```bash
+(
+  set -e
+  tmp=$(mktemp -d)
+  trap 'rm -f "$tmp/install-dev.sh"; rmdir "$tmp"' EXIT
+  curl -fsSL https://raw.githubusercontent.com/Emasoft/fastedit/main/scripts/install-dev.sh -o "$tmp/install-dev.sh"
+  bash "$tmp/install-dev.sh" --all-grammars yes --no-model </dev/null
+  command -v fastedit
+  fastedit --version
+  cmp "$HOME/.fastedit/src/skills/fastedit/SKILL.md" "$HOME/.claude/skills/fastedit/SKILL.md"
+)
+```
+
+This example reuses any existing model cache. The final `cmp` fails if the installed skill is missing or stale, even when the installer itself only warned. Use the same `bash -s --` flag syntax for the streaming one-liner, for example `curl -fsSL <same URL> | bash -s -- --check`.
 
 `--check` reports the current state without touching anything: installed `fastedits` per method, which `fastedit` binary wins on PATH and what `fastedit --version` reports on it, model caches (VALID/STALE), the grammar pack, whether the installed agent skill matches its source, the local clone, and whether `main` exists on the fork remote. It needs no `npx` and works offline (an unreachable remote is a warning, not a failure).
 

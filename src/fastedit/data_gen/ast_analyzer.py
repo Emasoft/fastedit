@@ -134,7 +134,7 @@ LANGUAGE_ALIASES: dict[str, GrammarSpec] = {
     "toml": GrammarSpec(modules=("tree_sitter_toml",), entries=("language",)),
     "sql": GrammarSpec(modules=("tree_sitter_sql",), entries=("language",)),
     "dockerfile": GrammarSpec(
-        modules=("tree_sitter_dockerfile",), entries=("language",),
+        modules=("tree_sitter_dockerfile", "tree_sitter_containerfile"), entries=("language",),  # Linux ARM64 needs the alternate wheel.
     ),
     # --- B2 all-grammars extra: verified wheels that are NOT hard
     # dependencies. `language="<name>"` resolves when the extra (or the bare
@@ -623,15 +623,16 @@ def _grammar_unavailable(
     The message names the language, what was tried, and the pip install
     hint — the caller decides policy, the resolver stays truthful.
     """
-    primary = modules[0].replace("_", "-")  # tree_sitter_zig → tree-sitter-zig
+    packages = (module.replace("_", "-") for module in modules)
+    wheel_hints = " or ".join(f"`pip install {package}`" for package in packages)
     detail = ""
     if failures:
         detail = " Underlying errors: " + "; ".join(failures[-3:])
     return GrammarUnavailableError(
         canonical,
         f"no tree-sitter grammar available for language '{canonical}'. "
-        f"Tried modules: {', '.join(modules)}. Install a grammar wheel "
-        f"(`pip install {primary}`) or an aggregate language pack "
+        f"Tried modules: {', '.join(modules)}. Install a grammar wheel compatible with your platform "
+        f"({wheel_hints}) or an aggregate language pack "
         f"(`pip install tree-sitter-languages`), then retry.{detail}",
     )
 

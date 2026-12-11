@@ -16,6 +16,8 @@ _sync_packaged_skill_copy below).
 from __future__ import annotations
 
 import os
+import shutil
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -137,3 +139,54 @@ def _isolated_hub_dir(tmp_path_factory):
         del os.environ["FASTEDIT_HUB_DIR"]
     else:
         os.environ["FASTEDIT_HUB_DIR"] = previous
+
+
+
+def _uv_tool_snapshot(uv: str, env: dict[str, str]):
+    def tool(*args: str) -> str:
+        return subprocess.run(
+            [uv, "tool", *args, "--offline", "--color", "never"],
+            env=env,
+            cwd=Path(__file__).resolve().parents[1],
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=30,
+        ).stdout
+
+    def entry(file: Path):
+        try:
+            info = file.lstat()
+        except FileNotFoundError:
+            return None
+        return file.resolve(), info.st_ino, info.st_size, info.st_mtime_ns, info.st_mode
+
+    tool_dir = tool("dir").strip()
+    bin_dir = tool("dir", "--bin").strip()
+    if not tool_dir or not bin_dir:
+        raise RuntimeError("uv returned an empty tool directory (#43)")
+    executable = "fastedit.exe" if os.name == "nt" else "fastedit"
+    return (
+        tool("list"),
+        entry(Path(tool_dir) / "fastedits" / "uv-receipt.toml"),
+        entry(Path(bin_dir) / executable),
+    )
+
+
+@pytest.fixture(autouse=True, scope="session")
+def _isolated_uv_tools(tmp_path_factory):
+    # Keep accidental uv tool operations away from the real installation.
+    original_env = os.environ.copy()
+    uv = shutil.which("uv")
+    if uv is not None:
+        uv = os.path.abspath(uv)
+    before = _uv_tool_snapshot(uv, original_env) if uv else None
+    root = tmp_path_factory.mktemp("uv-tools")
+    try:
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setenv("UV_TOOL_DIR", str(root / "tools"))
+            patch.setenv("UV_TOOL_BIN_DIR", str(root / "bin"))
+            yield
+    finally:
+        if uv and _uv_tool_snapshot(uv, original_env) != before:
+            pytest.fail("Tests changed the host uv tool list, FastEdit receipt, or entry point (#43)")
