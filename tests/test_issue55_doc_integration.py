@@ -92,5 +92,19 @@ def test_chunked_merge_replaces_documented_definition_without_model() -> None:
     assert result.chunks_rejected == 0
 
 
+def test_documented_replace_stays_parse_valid_in_an_already_broken_file() -> None:
+    broken = "\nfunction broken( {\n"
+    original = "/** old */\nexport function greet() { return \"old\"; }\n" + broken
+    snippet = "/** new */\nexport function greet() { return \"new\"; }\n"
+
+    result = chunked_merge(
+        original, snippet, "greet.ts", _unexpected_model_call,
+        language="typescript", replace="greet",
+    )
+
+    assert result.merged_code == "/** new */\nexport function greet() { return \"new\"; }\n" + broken
+    assert result.parse_valid
+
+
 def _unexpected_model_call(*_args, **_kwargs):
     raise AssertionError("documentation replacement must not invoke the model")
