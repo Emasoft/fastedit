@@ -505,7 +505,11 @@ sweep_uninstall() {
     pipbin="pip"
   fi
   if [[ -n "$pipbin" ]]; then
-    run_uninstall_step "${pipbin} uninstall" "$pipbin" uninstall -y "$pkg"
+    # Only uninstall what is there: on an externally managed Python, pip
+    # prints a long error even when it has nothing to remove (issue 69).
+    if [[ "$DRY_RUN" -eq 1 ]] || run_bounded 15 "$pipbin" show "$pkg" >/dev/null 2>&1; then
+      run_uninstall_step "${pipbin} uninstall" "$pipbin" uninstall -y "$pkg"
+    fi
   fi
 }
 
@@ -924,6 +928,20 @@ verify_fork_install() {
     echo "error: no 'fastedit' found on PATH after install" >&2
     print_path_hint
     exit 1
+  fi
+
+  # Issue 69: the PATH winner can be another copy (an active virtualenv), so
+  # also run the binary uv just installed.
+  local uv_bin installed installed_help
+  uv_bin=$(uv tool dir --bin 2>/dev/null || true)
+  installed="${uv_bin}/fastedit"
+  if [[ -n "$uv_bin" && -x "$installed" && "$installed" != "$resolved" ]]; then
+    if ! installed_help=$("$installed" --help 2>&1) || ! grep -qw duplicate <<<"$installed_help"; then
+      echo "error: the installed fastedit (${installed}) does not run as the fork — aborting" >&2
+      echo "$installed_help" >&2
+      exit 1
+    fi
+    echo "verified: installed fastedit at ${installed} runs and is the fork"
   fi
 
   local all_matches
