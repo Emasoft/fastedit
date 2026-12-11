@@ -6,7 +6,7 @@
 > curl -fsSL https://raw.githubusercontent.com/Emasoft/fastedit/main/scripts/install-dev.sh | bash
 > ```
 >
-> One line sets up everything: an editable install from a managed clone, the backend extras for your platform, the grammar pack (one question, Enter = yes), the merge model and the agent skill. Afterwards the installer checks that the `fastedit` on PATH is the fork, that the grammar pack loads, and that the installed skill matches its source byte for byte. Re-run the same line to update. Check what landed with `fastedit --version`.
+> One line sets up everything: the fork built from a managed clone, the backend extras for your platform, the grammar pack (one question, Enter = yes), the merge model and the agent skill. Afterwards the installer checks that the `fastedit` it installed and the one on PATH are the fork, that the grammar pack loads, and that the installed skill matches its source byte for byte. Re-run the same line to update. Check what landed with `fastedit --version`.
 
 AST-aware code editing powered by a fine-tuned 1.7B model. Diffs, SEARCH/REPLACE, and apply_patch all force the agent to repeat back old code to say *where* the edit goes. FastEdit uses tree-sitter to find the target by name — the agent writes only the change plus a line or two of context.
 
@@ -98,7 +98,7 @@ With no flags, the installer:
 
 1. Clones the fork into a **managed clone** at `~/.fastedit/src` (override: `FASTEDIT_CLONE_DIR`), or fetches it and resets it to the tip of `main` on later runs.
 2. Uninstalls every other `fastedits` it finds (uv tool, pipx, pip). The fork and upstream share the package name and the console-script names, so a leftover install first on PATH would win.
-3. Installs the fork editable from that clone (`uv tool install --force --editable`) with every extra this platform can install: `mlx,mcp` on Apple Silicon, `vllm,mcp` on Linux with an NVIDIA driver, `mcp` elsewhere.
+3. Builds and installs the fork from that clone (not editable, so a half-updated clone cannot break the installed `fastedit`) with every extra this platform can install: `mlx,mcp` on Apple Silicon, `vllm,mcp` on Linux with an NVIDIA driver, `mcp` elsewhere.
 4. Asks one question: whether to add the offline 173-language grammar pack (Enter = yes; see below).
 5. Downloads the merge model: `mlx-8bit` (1.8 GB) on Apple Silicon, `bf16` on Linux with a GPU.
 6. Installs the agent skill from the same clone with `npx skills`, then checks that the installed `~/.claude/skills/fastedit/SKILL.md` is byte-identical to the clone's `skills/fastedit/SKILL.md`.
@@ -144,7 +144,7 @@ This example reuses any existing model cache. The final `cmp` fails if the insta
 
 `--check` reports the current state without touching anything: installed `fastedits` per method, which `fastedit` binary wins on PATH and what `fastedit --version` reports on it, model caches (VALID/STALE), the grammar pack, whether the installed agent skill matches its source, the local clone, and whether `main` exists on the fork remote. It needs no `npx` and works offline (an unreachable remote is a warning, not a failure).
 
-Run the script from inside a fastedit checkout instead, and that working tree is the install source: no managed clone is created, `--ref` has no effect, and `--revert` never touches your checkout. Such an install tracks the tree, so `git pull` updates it. `--ref` names the branch a managed clone tracks (default `main`). `--dev` is a no-op kept for compatibility: every install is editable.
+Run the script from inside a fastedit checkout instead, and that working tree is the install source: no managed clone is created, `--ref` has no effect, and `--revert` never touches your checkout. Only this install is editable: it tracks the tree, so `git pull` updates it. `--ref` names the branch a managed clone tracks (default `main`). `--dev` is a no-op kept for compatibility.
 
 ### Grammars: the one question the installer asks
 

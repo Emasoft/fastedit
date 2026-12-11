@@ -8,6 +8,7 @@ All notable changes to FastEdit are documented in this file. Format: [Keep a Cha
 - **`delete` refuses when the caller search times out (#65):** it used to treat a timeout as "no callers" and delete. Pass `--force` to delete without the check.
 - **A multi-line snippet starting with `@` gets a useful error (#67):** it names `--snippet-is-literal` and `--snippet -` instead of failing with "File name too long".
 - **The installer checks the binary it installed (#69):** it used to check only whichever `fastedit` came first on `PATH`. It also no longer prints a `pip` error when `pip` has nothing to remove.
+- **The one-line install is no longer editable (#44):** the installed `fastedit` is a built copy, so a half-updated or hand-edited managed clone cannot break it. Running the script from a checkout is still editable.
 
 ## 0.7.0 — 2026-11-29
 

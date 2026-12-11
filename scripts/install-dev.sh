@@ -151,10 +151,10 @@ Usage: install-dev.sh [--dev] [--ref REF] [--extras LIST] [--all-grammars yes|no
                  installable branch exists. Needs no npx; works offline (an
                  unreachable remote is a warning, not a failure).
 
-  --dev          Accepted for compatibility, no longer needed: EVERY install
-                 is now an editable install from a local clone (a checkout
-                 you run the script from, or the installer-managed clone at
-                 ~/.fastedit/src). Cannot be combined with --revert.
+  --dev          Accepted for compatibility, does nothing. A run from a checkout
+                 installs that tree editable; a standalone run builds and
+                 installs from the installer-managed clone at ~/.fastedit/src.
+                 Cannot be combined with --revert.
   --ref REF      Branch the MANAGED CLONE tracks (standalone runs; created/
                  updated at ~/.fastedit/src, override with
                  FASTEDIT_CLONE_DIR). No effect when running from inside a
@@ -527,13 +527,27 @@ build_spec() {
   fi
 }
 
+# Issue 44: the one-liner installs a built copy, so a half-updated or
+# hand-edited managed clone cannot break the installed fastedit. An install
+# from a checkout stays editable (developer mode; the run warns about it).
+# --reinstall-package rebuilds even when the version number has not changed.
+install_flags() {
+  if [[ "$HAVE_LOCAL_TREE" -eq 1 ]]; then
+    printf '%s' "--force --editable"
+  else
+    printf '%s' "--force --reinstall-package ${PACKAGE}"
+  fi
+}
+
 do_install() {
   local spec="$1"
-  echo "+ uv tool install --force --editable $(quote_argv "$spec")"
+  local flags
+  read -r -a flags <<<"$(install_flags)"
+  echo "+ uv tool install ${flags[*]} $(quote_argv "$spec")"
   if [[ "$DRY_RUN" -eq 1 ]]; then
     return 0
   fi
-  uv tool install --force --editable "$spec"
+  uv tool install "${flags[@]}" "$spec"
 }
 
 # Same install, but a failure is REPORTED rather than fatal. This exists for
@@ -1318,7 +1332,7 @@ fi
 # --dev is a no-op compatibility flag, and the run must SAY so rather than
 # silently swallow the flag a user (or a script) typed out of habit.
 if [[ "$DEV" -eq 1 ]]; then
-  echo "note: --dev is a no-op: every install is now an editable install from a local clone (this checkout, or the managed clone at ${CLONE_DIR})" >&2
+  echo "note: --dev is a no-op: the install source is this checkout, or the managed clone at ${CLONE_DIR}" >&2
 fi
 
 resolve_source_mode
@@ -1350,7 +1364,7 @@ else
   fi
   handle_model_caches
 
-  echo "editable install from ${INSTALL_SOURCE} (branch ${REF})"
+  echo "install from ${INSTALL_SOURCE} (branch ${REF})"
   sweep_uninstall "$PACKAGE"
 
   # Two-phase, and the order is the whole point. The model is only useful if
@@ -1397,7 +1411,7 @@ else
     else
       echo "warning: installing the '${INSTALL_EXTRAS}' extras failed; falling back to a bare install." >&2
       echo "warning: deterministic edits will work; model-merge edits will not, and the model pull is skipped." >&2
-        echo "warning: to retry later: uv tool install --force --editable '$(build_spec "$INSTALL_EXTRAS")'" >&2
+        echo "warning: to retry later: uv tool install $(install_flags) '$(build_spec "$INSTALL_EXTRAS")'" >&2
       do_install "$(build_spec "")"
     fi
   else
