@@ -1,0 +1,26 @@
+---
+trdd-id: NPA23AG7
+title: Installer must verify the binary it installed
+column: todo
+status: tasked
+created: 2026-12-11T07:55:00+0100
+updated: 2026-12-11T07:55:00+0100
+current-owner: main-agent@fastedit
+created-by: main-agent@fastedit
+task-type: bugfix
+min-approval-requirement: none
+assignee: main-agent@fastedit
+mandate: true
+mandated-by: none
+approved: true
+approval-judge: main-agent@fastedit
+approval-datetime: 2026-12-11T07:55:00+0100
+---
+
+# Installer must verify the binary it installed
+
+GitHub issue 69. It checks whichever fastedit wins on PATH. Also silence the pip externally-managed error.
+
+## Approval log
+
+- 2026-12-11T07:55:00+0100 — MANDATE issued by main-agent@fastedit (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
