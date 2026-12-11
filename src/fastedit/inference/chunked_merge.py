@@ -3528,7 +3528,7 @@ def _finish_documented_replace(
     ok, reason = merged_is_acceptable(parse_diagnostics(result.merged_code, language), diags)
     if not ok:
         raise ValueError(f"{reason}; use --lines FROM:TO instead")
-    return replace_result(result, merged_code=merged, parse_valid=diags.is_valid)
+    return replace_result(result, merged_code=merged)
 
 
 def _refuse_snippet_fan_out(original_code: str, snippet: str, merged_code: str) -> None:
@@ -3553,12 +3553,19 @@ def _refuse_snippet_fan_out(original_code: str, snippet: str, merged_code: str) 
 
 
 def _guard_snippet_fan_out(merge):
-    """Apply _refuse_snippet_fan_out to every merge that used the model."""
+    """Apply _refuse_snippet_fan_out to every merge that called the model."""
 
     @functools.wraps(merge)
-    def guarded(original_code: str, snippet: str, *args, **kwargs):
-        result = merge(original_code, snippet, *args, **kwargs)
-        if result.model_tokens:
+    def guarded(original_code: str, snippet: str, file_path: str, merge_fn, *args, **kwargs):
+        calls = []
+
+        # Count calls, not tokens: a server may omit token usage, which reports 0.
+        def counted(*call_args, **call_kwargs):
+            calls.append(None)
+            return merge_fn(*call_args, **call_kwargs)
+
+        result = merge(original_code, snippet, file_path, counted, *args, **kwargs)
+        if calls:
             _refuse_snippet_fan_out(original_code, snippet, result.merged_code)
         return result
 

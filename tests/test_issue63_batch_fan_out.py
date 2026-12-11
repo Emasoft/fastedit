@@ -8,8 +8,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from fastedit.inference.ast_utils import batch_edit_key_error
+from fastedit.inference.ast_utils import ChunkedMergeResult, batch_edit_key_error
 from fastedit.inference.chunked_merge import (
+    _finish_documented_replace,
     _guard_snippet_fan_out,
     _refuse_snippet_fan_out,
     chunked_merge,
@@ -53,9 +54,31 @@ def test_chunked_merge_is_guarded():
     assert hasattr(chunked_merge, "__wrapped__")
 
 
-def test_a_model_merge_that_fans_out_is_refused():
-    def fake_merge(original_code, snippet):
-        return SimpleNamespace(model_tokens=5, merged_code="a = f(10)\na = f(10)\nc = h(3)\n")
+@pytest.mark.parametrize("tokens", [5, 0])
+def test_a_model_merge_that_fans_out_is_refused(tokens):
+    def fake_merge(original_code, snippet, file_path, merge_fn):
+        merge_fn(original_code, snippet, None)
+        return SimpleNamespace(model_tokens=tokens, merged_code="a = f(10)\na = f(10)\nc = h(3)\n")
 
     with pytest.raises(ValueError, match="2 times"):
-        _guard_snippet_fan_out(fake_merge)(ORIGINAL, "a = f(10)\n")
+        _guard_snippet_fan_out(fake_merge)(ORIGINAL, "a = f(10)\n", "m.py", lambda *_: None)
+
+
+def test_a_merge_without_a_model_call_is_not_checked():
+    def fake_merge(original_code, snippet, file_path, merge_fn):
+        return SimpleNamespace(merged_code="a = f(10)\na = f(10)\n")
+
+    _guard_snippet_fan_out(fake_merge)(ORIGINAL, "a = f(10)\n", "m.py", None)
+
+
+def test_doc_splice_keeps_parse_validity_when_the_file_was_already_broken():
+    merged = "def f():\n    return 1\n\n\ndef broken(:\n    pass\n"
+    accepted = ChunkedMergeResult(
+        merged_code=merged, parse_valid=True, chunks_used=1,
+        chunk_regions=[(1, 2)], model_tokens=0, latency_ms=0.0,
+    )
+
+    result = _finish_documented_replace(accepted, "python", lambda code: "# doc\n" + code)
+
+    assert result.merged_code == "# doc\n" + merged
+    assert result.parse_valid
