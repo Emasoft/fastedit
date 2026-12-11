@@ -2,14 +2,15 @@
 
 All notable changes to FastEdit are documented in this file. Format: [Keep a Changelog](https://keepachangelog.com/).
 
-## Unreleased
+## 0.7.1 — 2026-12-11
 
 ### Fixed
 - **`delete` refuses when the caller search times out (#65):** it used to treat a timeout as "no callers" and delete. Pass `--force` to delete without the check.
+- **An edit that changes a signature says when the caller search timed out (#65):** it used to stay silent, which read as "no callers".
 - **A multi-line snippet starting with `@` gets a useful error (#67):** it names `--snippet-is-literal` and `--snippet -` instead of failing with "File name too long".
 - **The installer checks the binary it installed (#69):** it used to check only whichever `fastedit` came first on `PATH`. It also no longer prints a `pip` error when `pip` has nothing to remove.
 - **The one-line install is no longer editable (#44):** the installed `fastedit` is a built copy, so a half-updated or hand-edited managed clone cannot break it. Running the script from a checkout is still editable.
-- **A batch with a failed edit writes nothing (#63):** when some edits passed validation and others did not, the passing ones were written and the run reported success. It now refuses and names the failed edits.
+- **A batch with failed chunks writes nothing (#63):** `batch-edit`, `multi-edit` and the MCP batch tools wrote the chunks that passed validation and dropped the rest, and reported success. They now refuse and name the failed edits. Still open on #63: a single misplaced line, or one extra copy of a restated line, is not detected.
 
 ## 0.7.0 — 2026-11-29
 

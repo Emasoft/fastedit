@@ -65,10 +65,12 @@ PACKAGE="fastedits"
 INSTALLABLE_BRANCH="main"
 REF="$INSTALLABLE_BRANCH"
 RAW_BASE_URL="https://raw.githubusercontent.com/Emasoft/fastedit"
-# The installer-managed editable clone for standalone runs (no local tree
-# beside this script): the ONE install shape is `uv tool install --force
-# --editable <clone>[extras]`, so the curl one-liner produces exactly the
-# same result as `--dev` from a checkout. FASTEDIT_CLONE_DIR moves the clone:
+# The installer-managed clone for standalone runs (no local tree
+# beside this script): the one-liner builds and installs a COPY from it with
+# `uv tool install --force --reinstall-package fastedits <clone>[extras]`
+# (issue 44), so the installed fastedit does not follow later edits to the
+# clone; `--dev` from a checkout is the editable install. FASTEDIT_CLONE_DIR
+# moves the clone:
 # a tree there is the user's, so a dirty one is refused (never hard-reset)
 # and --revert leaves it in place — only the default ~/.fastedit/src path is
 # installer-owned and deletable.
@@ -101,8 +103,8 @@ SKILL_AGENT="claude-code"
 # with the source byte for byte. It is the claude-code target's directory, so
 # it changes together with SKILL_AGENT.
 SKILL_INSTALL_DIR="${HOME}/.claude/skills/fastedit"
-# DEV=1 records that --dev was passed. It has been a no-op since every install
-# became an editable install from a local clone; the run only says so. REPO_ROOT
+# DEV=1 records that --dev was passed. It does nothing: a checkout run installs editable, a standalone run installs a built copy
+# either way; the run only says so. REPO_ROOT
 # and HAVE_LOCAL_TREE are set below: a checkout beside the script is the
 # install source.
 DEV=0
@@ -416,7 +418,7 @@ quote_argv() {
 # clone is installer-owned, so a hard reset is the correct sync; a
 # FASTEDIT_CLONE_DIR override pointing at a user-managed tree with
 # UNCOMMITTED changes is refused instead of reset). --dev is accepted as
-# a no-op compatibility flag: every install is editable now. --dry-run
+# a no-op compatibility flag. --dry-run
 # prints the git steps as `+ ` transcript lines and executes none of them:
 # a preview must never clone, fetch or reset for real.
 resolve_source_mode() {
@@ -516,7 +518,7 @@ sweep_uninstall() {
 # The package spec for a given extras list: ALWAYS `path[extras]` against
 # the resolved local clone (INSTALL_SOURCE — the checkout this script sits
 # in, or the managed clone). Empty extras -> bare path. Verified on uv
-# 0.12.13: bracket extras on a local path resolve, and --editable tracks
+# 0.12.13: bracket extras on a local path resolve, and --editable (checkout runs) tracks
 # the tree.
 build_spec() {
   local extras="$1"
