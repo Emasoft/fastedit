@@ -1,10 +1,10 @@
 ---
 trdd-id: NPA23AG7
 title: Installer must verify the binary it installed
-column: todo
+column: dev
 status: tasked
 created: 2026-12-11T07:55:00+0100
-updated: 2026-12-11T07:55:00+0100
+updated: 2026-12-11T10:24:57+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix
@@ -15,6 +15,7 @@ mandated-by: none
 approved: true
 approval-judge: main-agent@fastedit
 approval-datetime: 2026-12-11T07:55:00+0100
+implementation-commits: [75ca107]
 ---
 
 # Installer must verify the binary it installed
@@ -24,3 +25,4 @@ GitHub issue 69. It checks whichever fastedit wins on PATH. Also silence the pip
 ## Approval log
 
 - 2026-12-11T07:55:00+0100 — MANDATE issued by main-agent@fastedit (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
+- 2026-12-11T10:24:57+0100 — column → dev by main-agent@fastedit.

@@ -1,10 +1,10 @@
 ---
 trdd-id: 9HQL6BP5
 title: Install fastedit non-editable so a half-updated clone cannot break it
-column: todo
+column: dev
 status: tasked
 created: 2026-12-11T07:54:42+0100
-updated: 2026-12-11T07:54:42+0100
+updated: 2026-12-11T10:24:49+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix
@@ -15,6 +15,7 @@ mandated-by: none
 approved: true
 approval-judge: main-agent@fastedit
 approval-datetime: 2026-12-11T07:54:42+0100
+implementation-commits: [adbca74]
 ---
 
 # Install fastedit non-editable so a half-updated clone cannot break it
@@ -24,3 +25,4 @@ GitHub issue 44. The remote installer runs uv tool install --editable on the man
 ## Approval log
 
 - 2026-12-11T07:54:42+0100 — MANDATE issued by main-agent@fastedit (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
+- 2026-12-11T10:24:49+0100 — column → dev by main-agent@fastedit.
