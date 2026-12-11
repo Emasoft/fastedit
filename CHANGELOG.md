@@ -26,8 +26,8 @@ Minor version: inputs that older versions accepted (and sometimes mangled) are n
 - **Edits through a symlink change its target and keep the link (#42, TRDD-YENRK7O0):** the atomic write renamed its temp file over the path it was given, so `edit`, `append`, `--replace-literal` and the large-file stream commit turned a symlink into a regular file and never touched the target. Every writer now resolves the path first, and a link and its target share one undo history. The CLI prints `note: <link> is a symlink; writing its target <file>` on stderr. `create` on a link checks, and with `--parents` creates, the folder of the link's target, which can be outside the project.
 - **The test suite no longer reinstalls your own fastedit (#43):** three installer tests ran the real installer against the real uv tool folder, so every full test run re-installed the user-wide `fastedit` as an editable install of the test checkout, and other sessions then ran that checkout's uncommitted code. They now install into a temporary HOME and uv tool folder, and fail if the machine's own install was created or changed. The tests of a rejected flag also pass `--dry-run`, so a parser regression cannot run a real install.
 - **Attached documentation follows its replacement (#55):** When a JSDoc or Elixir `@doc` has one clear owner, `--replace` updates it with its definition. Ambiguous prefixes are refused with a `--lines FROM:TO` suggestion.
-- **`diff` names its default backup base (#58):** The newest backup is the base. Use `--base all` to see all retained edits.
-- **`diff` exits quietly when its output pipe closes (#59).**
+- **`diff` names its default backup base (#59):** The newest backup is the base. Use `--base all` to see all retained edits.
+- **`diff` exits quietly when its output pipe closes (#58).**
 - **Piped stdin times out without a Python shutdown crash (#60):** Reads wait up to `FASTEDIT_STDIN_TIMEOUT_S` (60 seconds by default) for EOF.
 
 ### Removed
