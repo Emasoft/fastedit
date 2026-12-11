@@ -10,10 +10,13 @@ CLI is a thin wrapper we can drive synchronously in tests).
 
 from __future__ import annotations
 
+import asyncio
 import subprocess
 import sys
 import textwrap
+from collections import defaultdict
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -188,6 +191,50 @@ class TestCheckCrossFileCallers:
 # End-to-end: `fastedit delete` CLI with and without --force
 # ---------------------------------------------------------------------------
 
+
+def _make_search_time_out(monkeypatch) -> None:
+    import fastedit.inference.caller_safety as cs_mod
+
+    def slow(*a, **kw):
+        raise subprocess.TimeoutExpired(cmd="tldr", timeout=60)
+
+    monkeypatch.setattr(cs_mod.subprocess, "run", slow)
+
+
+def test_cli_delete_refuses_on_search_timeout(tmp_path: Path, monkeypatch, capsys):
+    """Issue #65: exit 2, a message naming --force, and the file untouched."""
+    from fastedit import cli
+
+    target = _make_project(tmp_path) / "a.py"
+    target.write_text("def foo(): return 1\n")
+    monkeypatch.setenv("FASTEDIT_NO_UPDATE_CHECK", "1")
+    monkeypatch.setenv("FASTEDIT_BACKUP_DIR", str(tmp_path / "backups"))
+    monkeypatch.setattr(sys, "argv", ["fastedit", "delete", str(target), "foo"])
+    _make_search_time_out(monkeypatch)
+
+    with pytest.raises(SystemExit) as exit_info:
+        cli.main()
+
+    assert exit_info.value.code == 2
+    assert "--force" in capsys.readouterr().err
+    assert target.read_text() == "def foo(): return 1\n"
+
+
+def test_mcp_delete_refuses_on_search_timeout(tmp_path: Path, monkeypatch):
+    """Issue #65, MCP side."""
+    from fastedit.mcp import tools_ast
+
+    target = _make_project(tmp_path) / "a.py"
+    target.write_text("def foo(): return 1\n")
+    lifespan = {"backups": {}, "file_locks": defaultdict(asyncio.Lock)}
+    context = SimpleNamespace(request_context=SimpleNamespace(lifespan_context=lifespan))
+    monkeypatch.setattr(tools_ast, "mcp", SimpleNamespace(get_context=lambda: context))
+    _make_search_time_out(monkeypatch)
+
+    answer = asyncio.run(tools_ast.fast_delete(str(target), "foo"))
+
+    assert answer.startswith("Refused:") and "force=True" in answer
+    assert target.read_text() == "def foo(): return 1\n"
 
 def _run_cli(args: list[str], cwd: Path) -> subprocess.CompletedProcess:
     """Invoke the fastedit CLI via `python -m fastedit`."""

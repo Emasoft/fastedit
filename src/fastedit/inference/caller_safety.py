@@ -578,7 +578,8 @@ def compute_signature_impact_note(
             project_root=Path(project_root),
         )
     except CallerSearchTimeout:
-        return None  # advisory only: a slow search must not fail an edit
+        # Advisory only: a slow search must not fail an edit, but silence would read as "no callers".
+        return f"note: signature of '{symbol}' changed — the caller search timed out, so callers were not checked."
     if not refs:
         return None
     files = {r.get("file") for r in refs if r.get("file")}
