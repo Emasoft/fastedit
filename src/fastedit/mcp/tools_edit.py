@@ -779,7 +779,11 @@ async def fast_multi_edit(
                         language=language,
                     )
             except ValueError as e:
-                return f"Error on {fp}: {e}"
+                # Refuse this target only: returning here dropped the report
+                # of the targets already written.
+                results.append(f"{fp}: {e} — file unchanged")
+                refused_files += 1
+                continue
 
             # Step 18 (B34): per-target write gates, mirroring fast_edit's
             # order — the fail-loud hallucination refusal first (never
