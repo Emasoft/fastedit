@@ -14,7 +14,7 @@ All notable changes to FastEdit are documented in this file. Format: [Keep a Cha
 
 Minor version: inputs that older versions accepted (and sometimes mangled) are now refused or routed to the model, each with a message that names the way out.
 
-**Upgrading from 0.6.1:** undo history that 0.6.1 recorded through a relative or symlinked path is not found by 0.7.0 (#68). Run any needed `fastedit undo` before upgrading.
+**Upgrading from 0.6.1:** undo history that 0.6.1 recorded through a relative or symlinked path is not found by 0.7.0 (#68). Do not run the 0.6.1 `undo` blindly: with a relative path it can write another file's content. Issue #68 has the safe steps.
 
 ### Changed
 - **Multi-unit replacement avoids the text-match path (#46, #47, TRDD-DNPINT3Q):** A marker-free snippet with several units at the target definition's level skips deterministic text matching. The Python CLI refuses extra top-level statements with the count and suggests `--after` for other definitions or `--after-imports` for imports. Overloads of one name count as one definition.
