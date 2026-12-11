@@ -71,11 +71,13 @@ async def fast_delete(file_path: str, symbol: str, force: bool = False) -> str:
     files the delete is REFUSED with a structured message listing those
     callers (truncated at 10). Pass ``force=True`` to override, or run
     `fast_rename_all` to migrate callers first.
-    If `tldr` is unavailable (missing binary, timeout, etc.) the check
+    If the search times out the delete is refused. If `tldr` is unavailable
+    (missing binary, etc.) the check
     falls open — a note is appended to the success message and the delete
     proceeds. We don't fail-close on infra issues.
     """
     from ..inference.caller_safety import (
+        CallerSearchTimeout,
         _find_project_root,
         check_cross_file_callers,
         format_refusal_message,
@@ -101,10 +103,13 @@ async def fast_delete(file_path: str, symbol: str, force: bool = False) -> str:
         # event loop keeps serving other requests while it runs.
         if not force:
             project_root = _find_project_root(path)
-            refs = await asyncio.to_thread(
-                check_cross_file_callers,
-                file_path=path, symbol=symbol, project_root=project_root,
-            )
+            try:
+                refs = await asyncio.to_thread(
+                    check_cross_file_callers,
+                    file_path=path, symbol=symbol, project_root=project_root,
+                )
+            except CallerSearchTimeout as e:
+                return f"Refused: {e}. Pass force=True (MCP) / --force (CLI) to delete without the check."
             if refs:
                 return format_refusal_message(
                     symbol,

@@ -15,6 +15,8 @@ import sys
 import textwrap
 from pathlib import Path
 
+import pytest
+
 from fastedit.inference.caller_safety import (
     _find_project_root,
     check_cross_file_callers,
@@ -144,6 +146,21 @@ class TestCheckCrossFileCallers:
         )
 
         assert refs == []
+
+    def test_timeout_is_not_reported_as_no_callers(self, tmp_path: Path, monkeypatch):
+        """Issue #65: a search that ran out of time must not let delete proceed."""
+        root = _make_project(tmp_path)
+        (root / "a.py").write_text("def foo(): return 1\n")
+
+        import fastedit.inference.caller_safety as cs_mod
+
+        def slow(*a, **kw):
+            raise subprocess.TimeoutExpired(cmd="tldr", timeout=60)
+
+        monkeypatch.setattr(cs_mod.subprocess, "run", slow)
+
+        with pytest.raises(cs_mod.CallerSearchTimeout, match="did not finish"):
+            check_cross_file_callers(file_path=root / "a.py", symbol="foo", project_root=root)
 
     def test_tldr_unavailable_falls_open(self, tmp_path: Path, monkeypatch):
         """VAL-M2-002 fall-open: if tldr can't run, we return [] rather

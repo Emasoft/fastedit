@@ -2,6 +2,11 @@
 
 All notable changes to FastEdit are documented in this file. Format: [Keep a Changelog](https://keepachangelog.com/).
 
+## Unreleased
+
+### Fixed
+- **`delete` refuses when the caller search times out (#65):** it used to treat a timeout as "no callers" and delete. Pass `--force` to delete without the check.
+
 ## 0.7.0 — 2026-11-29
 
 Minor version: inputs that older versions accepted (and sometimes mangled) are now refused or routed to the model, each with a message that names the way out.
