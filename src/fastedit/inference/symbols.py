@@ -359,13 +359,13 @@ def batch_chunked_merge(
     finally:
         Path(tmp_path).unlink(missing_ok=True)
 
-    # Issue 63: writing the edits that passed while dropping the ones that
+    # Issue 63: writing the chunks that passed while dropping the ones that
     # failed reports success for a half-done batch. When every edit failed,
     # return as before: the callers' all-rejected gates report that.
-    if rejected_edits and len(rejected_edits) < len(edits):
+    if 0 < total_rejected < len(all_regions):
         failed = ", ".join(map(str, rejected_edits))
         raise ValueError(
-            f"edit(s) {failed} of {len(edits)} failed validation (counting from 0), "
+            f"{total_rejected} of {len(all_regions)} chunk(s) failed validation (edit(s) {failed}, counting from 0), "
             "so nothing was written. Fix or drop them, or use "
             "`fastedit edit FILE --lines FROM:TO`"
         )

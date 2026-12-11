@@ -368,7 +368,11 @@ def _resolve_text_arg_with_origin(
         try:
             return _read_text_arg_file(at_path, keep_line_endings), True
         except FileNotFoundError:
-            print(f"Error: {flag_label} @{at_path}: file not found", file=sys.stderr)
+            print(
+                f"Error: {flag_label} @{at_path}: file not found. To pass text that starts "
+                f"with @ (a decorator), add {flag_label}-is-literal",
+                file=sys.stderr,
+            )
             sys.exit(1)
         except OSError as e:
             print(f"Error: {flag_label} @{at_path}: {e}", file=sys.stderr)

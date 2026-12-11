@@ -588,3 +588,33 @@ def test_fast_multi_edit_input_schema_documents_force():
     assert force.get("type") == "boolean"
     assert force.get("default") is False
     assert "parse check" in force.get("description", "")
+
+
+class TestMultiEditRefusesOnlyTheFailedFile:
+    def test_a_merge_refusal_keeps_the_report_of_files_already_written(
+        self, tmp_path, monkeypatch,
+    ):
+        """Issue 63: a batch refused for failed chunks must not abort the call and
+        hide that an earlier file was already written."""
+        _install_fake_mcp(monkeypatch)
+        good = _batch_result(PY_MERGED, parse_valid=True)
+
+        def merge(*args, **kwargs):
+            if kwargs.get("file_path", "").endswith("b.py"):
+                raise ValueError("1 of 2 chunk(s) failed validation")
+            return good
+
+        monkeypatch.setattr(tools_edit, "batch_chunked_merge", merge)
+        target_a = tmp_path / "a.py"
+        target_a.write_text(PY_ORIGINAL)
+        target_b = tmp_path / "b.py"
+        target_b.write_text(PY_ORIGINAL)
+
+        message = _call(tools_edit.fast_multi_edit(
+            file_edits=_two_file_edits(target_a, target_b),
+        ))
+
+        assert f"{target_a}: 2 edit(s), ok" in message, message
+        assert f"{target_b}: 1 of 2 chunk(s) failed validation — file unchanged" in message, message
+        assert target_a.read_text() == PY_MERGED
+        assert target_b.read_text() == PY_ORIGINAL
