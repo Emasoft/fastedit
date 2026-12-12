@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import re
+import shutil
 import subprocess
 import tempfile
 from pathlib import Path
@@ -98,8 +99,19 @@ def _run_tldr_references_workspace(symbol: str, root: Path) -> dict:
         raise CallerSearchTimeout(
             f"the search for callers of '{symbol}' did not finish in {exc.timeout:g} s"
         ) from exc
-    except (FileNotFoundError, OSError):
+    except FileNotFoundError as exc:
+        # An executable that resolves on PATH but cannot start (its interpreter
+        # is missing) raises the same error as no executable at all.
+        if shutil.which("tldr"):
+            raise CallerSearchFailed(
+                f"the search for callers of '{symbol}' could not start tldr ({exc})"
+            ) from exc
         return {"references": []}
+    except OSError as exc:
+        # tldr exists but could not be started: that is a failed search, not "no callers".
+        raise CallerSearchFailed(
+            f"the search for callers of '{symbol}' could not start tldr ({exc})"
+        ) from exc
 
     if result.returncode != 0:
         raise CallerSearchFailed(
