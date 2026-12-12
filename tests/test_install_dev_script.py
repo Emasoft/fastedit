@@ -440,11 +440,11 @@ class TestInstallDevDryRun:
             _with_all_grammars(_platform_extras())
         )
 
-    def test_dry_run_prints_the_editable_from_this_checkout_line(self) -> None:
-        """The in-repo run names its install source: THIS checkout, editable."""
+    def test_dry_run_prints_the_built_copy_line_from_this_checkout(self) -> None:
+        """The in-repo run names its install source: THIS checkout, as a built copy."""
         result = run("--dry-run")
         assert result.returncode == 0, result.stderr
-        assert f"installing editable from this checkout: {REPO_ROOT}" in result.stdout
+        assert f"installing a built copy from this checkout: {REPO_ROOT}" in result.stdout
 
     def test_dry_run_sweeps_every_install_method(self) -> None:
         """Uninstall-first sweeps uv tool, pipx and pip so no leftover install collides."""
@@ -496,26 +496,24 @@ class TestInstallDevDryRun:
         assert "--dev" in result.stdout
         assert "--all-grammars" in result.stdout
 
-    def test_usage_names_the_managed_clone_and_the_dev_noop(self) -> None:
+    def test_usage_names_the_managed_clone_and_the_dev_option(self) -> None:
         """-h speaks the managed-clone vocabulary: --ref tracks the managed
-        clone, --dev is spelled as a no-op compatibility flag, and the install
-        says which install is editable."""
+        clone, and --dev is the opt-in for an editable checkout install."""
         result = run("-h")
         assert result.returncode == 0, result.stderr
         assert "managed clone" in result.stdout
-        assert "Accepted for compatibility, does nothing" in result.stdout
-        assert "installs that tree editable" in result.stdout
+        assert "Install THIS checkout editable" in result.stdout
 
 
 class TestInRepoSourceResolution:
     """Run inside a checkout: the working tree IS the install source, and the
     managed-clone machinery (clone/fetch/reset, --ref) stays out of the way."""
 
-    def test_non_tty_dry_run_installs_this_checkout(self) -> None:
-        """Non-TTY default: no menu, the spec is THIS tree, editable."""
+    def test_non_tty_dry_run_installs_a_copy_of_this_checkout(self) -> None:
+        """Non-TTY default: no menu, the spec is THIS tree, installed as a built copy."""
         result = run("--dry-run")
         assert result.returncode == 0, result.stderr
-        assert f"installing editable from this checkout: {REPO_ROOT}" in result.stdout
+        assert f"installing a built copy from this checkout: {REPO_ROOT}" in result.stdout
         # No terminal on stdin and no menu in the script at all: no prompt
         # fragment may appear on either stream.
         assert "Install from:" not in result.stdout + result.stderr
@@ -541,16 +539,12 @@ class TestInRepoSourceResolution:
             _with_all_grammars(_platform_extras())
         )
 
-    def test_dev_is_a_no_op_note(self) -> None:
-        """--dev is accepted for compatibility and says so; the install is the
-        same editable-from-this-checkout shape."""
+    def test_dev_installs_this_checkout_editable(self) -> None:
+        """--dev is the opt-in for an editable install of THIS checkout."""
         result = run("--dev", "--dry-run")
         assert result.returncode == 0, result.stderr
-        assert (
-            "note: --dev is a no-op: the install source is this checkout, or "
-            f"the managed clone at {Path.home()}/.fastedit/src"
-        ) in result.stderr
         assert f"installing editable from this checkout: {REPO_ROOT}" in result.stdout
+        assert "uv tool install --force --editable" in result.stdout
         assert spec_argv(result.stdout, "uv tool install ") == _checkout_spec(
             _with_all_grammars(_platform_extras())
         )
@@ -1528,15 +1522,23 @@ class TestCheckoutInstallWarning:
 
     _WARNING = "the user-wide 'fastedit' becomes an editable install of THIS working tree"
 
-    def test_checkout_dry_run_warns_on_stderr_only(self) -> None:
-        """Checkout mode, dry-run: one warning on stderr naming the tree, none on stdout."""
-        result = run("--dry-run", "--no-model")
+    def test_checkout_dev_dry_run_warns_on_stderr_only(self) -> None:
+        """--dev from a checkout: one warning on stderr naming the tree, none on stdout."""
+        result = run("--dev", "--dry-run", "--no-model")
         assert result.returncode == 0, result.stderr
         assert self._WARNING in result.stderr
         assert str(REPO_ROOT) in result.stderr
         assert "uncommitted edits included" in result.stderr
         assert "uv run fastedit" in result.stderr
         assert self._WARNING not in result.stdout
+
+    def test_checkout_default_is_a_built_copy_without_the_warning(self) -> None:
+        """Issue 44: without --dev a checkout install is a copy, so nothing follows the tree."""
+        result = run("--dry-run", "--no-model")
+        assert result.returncode == 0, result.stderr
+        assert self._WARNING not in result.stdout + result.stderr
+        assert "--editable" not in result.stdout
+        assert "--reinstall-package fastedits" in result.stdout
 
     def test_standalone_copy_does_not_warn(self, tmp_path: Path) -> None:
         """A standalone copy installs the managed clone, so it prints no warning."""

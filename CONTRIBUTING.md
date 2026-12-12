@@ -12,7 +12,7 @@ Extras are platform-marked in `pyproject.toml`, so this same command works every
 
 Concurrent-instance safety lives in `src/fastedit/file_lock.py` — read its module docstring before touching the edit path: the lock file is never unlinked (release is unlock + close only, dodging the unlink race) and acquisition is reentrant per process, so nested acquires can't self-deadlock.
 
-Run the CLI under development as `uv run fastedit ...` or `.venv/bin/fastedit ...` (the repo's own virtual environment). Do not run `scripts/install-dev.sh` from your checkout just to try a change: it installs the user-wide `fastedit` editable from that checkout, so every agent and shell on the machine then runs your live, possibly uncommitted tree (the installer warns about this on stderr, issue 44). If that happened, re-run the installer one-liner from `main`, or `--revert`.
+Run the CLI under development as `uv run fastedit ...` or `.venv/bin/fastedit ...` (the repo's own virtual environment). Do not run `scripts/install-dev.sh --dev` from your checkout just to try a change: it installs the user-wide `fastedit` editable from that checkout, so every agent and shell on the machine then runs your live, possibly uncommitted tree (the installer warns about this on stderr, issue 44). Without `--dev` a checkout install is a built copy and safe. If that happened, re-run the installer one-liner from `main`, or `--revert`.
 
 `.scratch/` holds pytest output (temp trees of the suite). It is gitignored and safe to delete.
 
@@ -41,7 +41,7 @@ uv run ruff check .
 
 ## The installer: `scripts/install-dev.sh`
 
-This fork is not published to PyPI: the `fastedits` name there is upstream's, and this script **is** the fork's distribution mechanism. The one-liner builds and installs from a managed clone; run from a checkout, the script installs that tree **editable**. There is also a revert:
+This fork is not published to PyPI: the `fastedits` name there is upstream's, and this script **is** the fork's distribution mechanism. The one-liner builds and installs from a managed clone; run from a checkout, the script installs a built copy of that tree (add `--dev` for an editable install). There is also a revert:
 
 - **Inside a checkout** — the working tree the script sits in is the install source, so local changes take effect without reinstalling. `--ref` has no effect there.
 - **Standalone** (the curl one-liner, no clone beside the script) — the installer keeps a **managed clone** at `~/.fastedit/src` (override: `FASTEDIT_CLONE_DIR`). It clones `main` on the first run, then fetches and hard-resets it on every later run; `--ref` names another branch. A `FASTEDIT_CLONE_DIR` tree with uncommitted changes is refused, never reset.
@@ -87,4 +87,4 @@ By default the script installs **every extra this platform can install** — `ml
 1. Branch from the current default branch and keep the change focused.
 2. Make `uv run ruff check .` and `uv run pytest -q` green; run `uv run pytest -m llm` if you touched anything on the model path.
 3. If you changed `scripts/install-dev.sh`, add or adjust its contract tests in `tests/test_install_dev_script.py` — they drive the real script, so keep real-run cases hermetic (stubbed `uv`/`pipx`/`fastedit` on PATH, `HOME` pointed at a temp dir, an explicit `--ref` so no network call is made).
-4. Push your branch and open a PR against `main` of the fork's repo. Running `scripts/install-dev.sh` from your clone installs your working tree editable, so it tests your branch end-to-end. The fork is never published to PyPI.
+4. Push your branch and open a PR against `main` of the fork's repo. Running `scripts/install-dev.sh` from your clone installs a built copy of your working tree, so it tests your branch end-to-end (add `--dev` only if you want the editable, live-tree install). The fork is never published to PyPI.
