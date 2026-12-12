@@ -165,6 +165,68 @@ class TestCheckCrossFileCallers:
         with pytest.raises(cs_mod.CallerSearchTimeout, match="did not finish"):
             check_cross_file_callers(file_path=root / "a.py", symbol="foo", project_root=root)
 
+    @pytest.mark.parametrize(
+        ("returncode", "stdout"),
+        [(1, ""), (2, "{\"references\": []}"), (0, ""), (0, "not json at all"), (0, "[1, 2]")],
+    )
+    def test_a_failed_or_unreadable_search_is_not_reported_as_no_callers(
+        self, tmp_path: Path, monkeypatch, returncode: int, stdout: str,
+    ):
+        """Issue #65: only exit 0 with a JSON object means "no callers"."""
+        root = _make_project(tmp_path)
+        (root / "a.py").write_text("def foo(): return 1\n")
+
+        import fastedit.inference.caller_safety as cs_mod
+
+        def fake_run(*a, **kw):
+            return subprocess.CompletedProcess(a, returncode, stdout=stdout, stderr="")
+
+        monkeypatch.setattr(cs_mod.subprocess, "run", fake_run)
+
+        with pytest.raises(cs_mod.CallerSearchFailed):
+            check_cross_file_callers(file_path=root / "a.py", symbol="foo", project_root=root)
+
+    def test_tldr_that_cannot_start_is_a_failed_search(self, tmp_path: Path, monkeypatch):
+        """Issue #65: only a MISSING tldr falls open; one that exists but cannot run does not."""
+        root = _make_project(tmp_path)
+        (root / "a.py").write_text("def foo(): return 1\n")
+
+        import fastedit.inference.caller_safety as cs_mod
+
+        def cannot_start(*a, **kw):
+            raise PermissionError("tldr: Permission denied")
+
+        monkeypatch.setattr(cs_mod.subprocess, "run", cannot_start)
+
+        with pytest.raises(cs_mod.CallerSearchFailed, match="could not start tldr"):
+            check_cross_file_callers(file_path=root / "a.py", symbol="foo", project_root=root)
+    def test_tldr_on_path_that_cannot_run_is_a_failed_search(self, tmp_path: Path, monkeypatch):
+        """Issue #65: a tldr whose interpreter is missing raises FileNotFoundError too."""
+        root = _make_project(tmp_path)
+        (root / "a.py").write_text("def foo(): return 1\n")
+
+        import fastedit.inference.caller_safety as cs_mod
+
+        def cannot_run(*a, **kw):
+            raise FileNotFoundError("[Errno 2] No such file or directory: tldr")
+
+        monkeypatch.setattr(cs_mod.subprocess, "run", cannot_run)
+        monkeypatch.setattr(cs_mod.shutil, "which", lambda name: "/usr/local/bin/tldr")
+
+        with pytest.raises(cs_mod.CallerSearchFailed, match="could not start tldr"):
+            check_cross_file_callers(file_path=root / "a.py", symbol="foo", project_root=root)
+    def test_a_clean_search_with_no_references_means_no_callers(self, tmp_path: Path, monkeypatch):
+        root = _make_project(tmp_path)
+        (root / "a.py").write_text("def foo(): return 1\n")
+
+        import fastedit.inference.caller_safety as cs_mod
+
+        def fake_run(*a, **kw):
+            return subprocess.CompletedProcess(a, 0, stdout="{\"references\": []}", stderr="")
+
+        monkeypatch.setattr(cs_mod.subprocess, "run", fake_run)
+
+        assert check_cross_file_callers(file_path=root / "a.py", symbol="foo", project_root=root) == []
     def test_tldr_unavailable_falls_open(self, tmp_path: Path, monkeypatch):
         """VAL-M2-002 fall-open: if tldr can't run, we return [] rather
         than failing closed. The CLI/MCP layer surfaces a note separately."""
@@ -178,6 +240,7 @@ class TestCheckCrossFileCallers:
             raise FileNotFoundError("tldr missing")
 
         monkeypatch.setattr(cs_mod.subprocess, "run", boom)
+        monkeypatch.setattr(cs_mod.shutil, "which", lambda name: None)
 
         refs = check_cross_file_callers(
             file_path=root / "a.py",

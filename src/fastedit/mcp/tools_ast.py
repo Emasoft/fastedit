@@ -77,7 +77,7 @@ async def fast_delete(file_path: str, symbol: str, force: bool = False) -> str:
     proceeds. We don't fail-close on infra issues.
     """
     from ..inference.caller_safety import (
-        CallerSearchTimeout,
+        CallerSearchFailed,
         _find_project_root,
         check_cross_file_callers,
         format_refusal_message,
@@ -108,7 +108,7 @@ async def fast_delete(file_path: str, symbol: str, force: bool = False) -> str:
                     check_cross_file_callers,
                     file_path=path, symbol=symbol, project_root=project_root,
                 )
-            except CallerSearchTimeout as e:
+            except CallerSearchFailed as e:
                 return f"Refused: {e}. Pass force=True (MCP) / --force (CLI) to delete without the check."
             if refs:
                 return format_refusal_message(
