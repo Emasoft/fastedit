@@ -14,6 +14,7 @@ All notable changes to FastEdit are documented in this file. Format: [Keep a Cha
 
 ### Changed
 - **Batch tools no longer write a partial result:** `batch-edit`, `multi-edit` and the MCP batch tools used to write a batch whose chunks were only partly rejected, with a "Partial edit applied" warning. They now refuse and write nothing. A single `edit` still writes a partly rejected merge with the warning. The warning branches in the batch tools are now unreachable and stay as a defence.
+
 ## 0.7.0 — 2026-11-29
 
 Minor version: inputs that older versions accepted (and sometimes mangled) are now refused or routed to the model, each with a message that names the way out.
