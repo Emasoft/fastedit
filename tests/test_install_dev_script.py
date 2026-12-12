@@ -499,12 +499,12 @@ class TestInstallDevDryRun:
     def test_usage_names_the_managed_clone_and_the_dev_noop(self) -> None:
         """-h speaks the managed-clone vocabulary: --ref tracks the managed
         clone, --dev is spelled as a no-op compatibility flag, and the install
-        shape is the editable-from-local-clone one."""
+        says which install is editable."""
         result = run("-h")
         assert result.returncode == 0, result.stderr
         assert "managed clone" in result.stdout
-        assert "Accepted for compatibility, no longer needed" in result.stdout
-        assert "editable install from a local clone" in result.stdout
+        assert "Accepted for compatibility, does nothing" in result.stdout
+        assert "installs that tree editable" in result.stdout
 
 
 class TestInRepoSourceResolution:
@@ -547,8 +547,8 @@ class TestInRepoSourceResolution:
         result = run("--dev", "--dry-run")
         assert result.returncode == 0, result.stderr
         assert (
-            "note: --dev is a no-op: every install is now an editable install "
-            f"from a local clone (this checkout, or the managed clone at {Path.home()}/.fastedit/src)"
+            "note: --dev is a no-op: the install source is this checkout, or "
+            f"the managed clone at {Path.home()}/.fastedit/src"
         ) in result.stderr
         assert f"installing editable from this checkout: {REPO_ROOT}" in result.stdout
         assert spec_argv(result.stdout, "uv tool install ") == _checkout_spec(
@@ -1550,6 +1550,9 @@ class TestCheckoutInstallWarning:
         result = run("--dry-run", "--no-model", env_extra=env, script=script_copy)
         assert result.returncode == 0, result.stderr
         assert self._WARNING not in result.stdout + result.stderr
+        # Issue 44: a standalone install is a built copy, not a link to the clone.
+        assert "--reinstall-package fastedits" in result.stdout
+        assert "--editable" not in result.stdout
 
     def test_revert_and_check_do_not_warn(self) -> None:
         """--revert and --check run from the checkout but install nothing from it: no warning."""
@@ -1557,3 +1560,39 @@ class TestCheckoutInstallWarning:
             result = run(*flags)
             assert result.returncode == 0, result.stderr
             assert self._WARNING not in result.stdout + result.stderr
+
+
+class TestInstalledBinaryCheck:
+    """Issue 69: the postflight also runs the fastedit that uv installed, not only the PATH winner."""
+
+    @staticmethod
+    def _env(tmp_path: Path, installed_help: str) -> dict[str, str]:
+        home = tmp_path / "home-69"
+        home.mkdir()
+        env = {**_stub_toolchain(tmp_path), "HOME": str(home)}
+        uv_bin = tmp_path / "uv-bin"
+        uv_bin.mkdir()
+        installed = uv_bin / "fastedit"
+        installed.write_text(f"#!/bin/bash\necho \"{installed_help}\"\nexit 0\n")
+        installed.chmod(0o755)
+        uv = tmp_path / "stub-bin" / "uv"
+        uv.write_text(
+            "#!/bin/bash\n"
+            "[[ \"$1\" == \"--version\" ]] && { echo \"uv 0.12.12 (stub)\"; exit 0; }\n"
+            f"[[ \"$1 $2 $3\" == \"tool dir --bin\" ]] && {{ echo \"{uv_bin}\"; exit 0; }}\n"
+            "exit 0\n"
+        )
+        uv.chmod(0o755)
+        return env
+
+    def test_a_broken_installed_binary_fails_the_install(self, tmp_path: Path) -> None:
+        env = self._env(tmp_path, "usage: fastedit [command]")
+        result = run("--ref", "feat/create-file", "--no-model", env_extra=env)
+        assert result.returncode != 0
+        assert "does not run as the fork" in result.stderr
+
+    def test_a_working_installed_binary_is_reported(self, tmp_path: Path) -> None:
+        env = self._env(tmp_path, "usage: fastedit create duplicate split join")
+        result = run("--ref", "feat/create-file", "--no-model", env_extra=env)
+        assert result.returncode == 0, result.stderr
+        assert "verified: installed fastedit at" in result.stdout

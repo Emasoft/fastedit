@@ -320,6 +320,7 @@ def batch_chunked_merge(
     total_latency = 0.0
     total_rejected = 0
     total_retries = 0
+    rejected_edits: list[int] = []
     all_regions: list[tuple[int, int]] = []
 
     # Temp file for AST analysis between edits
@@ -347,6 +348,8 @@ def batch_chunked_merge(
             total_tokens += result.model_tokens
             total_latency += result.latency_ms
             total_rejected += result.chunks_rejected
+            if result.chunks_rejected:
+                rejected_edits.append(i)
             total_retries += result.retries
             all_regions.extend(result.chunk_regions)
 
@@ -355,6 +358,17 @@ def batch_chunked_merge(
                 Path(tmp_path).write_text(current_code, encoding="utf-8")
     finally:
         Path(tmp_path).unlink(missing_ok=True)
+
+    # Issue 63: writing the chunks that passed while dropping the ones that
+    # failed reports success for a half-done batch. When every edit failed,
+    # return as before: the callers' all-rejected gates report that.
+    if 0 < total_rejected < len(all_regions):
+        failed = ", ".join(map(str, rejected_edits))
+        raise ValueError(
+            f"{total_rejected} of {len(all_regions)} chunk(s) failed validation (edit(s) {failed}, counting from 0), "
+            "so nothing was written. Fix or drop them, or use "
+            "`fastedit edit FILE --lines FROM:TO`"
+        )
 
     # Step 14 (B41): single choke point for every batch caller (CLI
     # batch-edit/multi-edit and MCP fast_batch_edit/fast_multi_edit all

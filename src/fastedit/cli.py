@@ -356,11 +356,23 @@ def _resolve_text_arg_with_origin(
         return raw, False
 
     if raw.startswith("@") and len(raw) > 1:
+        # A path has no newline: this is text such as a decorator (issue 67).
+        if "\n" in raw:
+            print(
+                f"Error: {flag_label} starts with @, which names a file, but it has several "
+                f"lines. Add {flag_label}-is-literal to use it as text, or pipe it with {flag_label} -",
+                file=sys.stderr,
+            )
+            sys.exit(1)
         at_path = Path(raw[1:])
         try:
             return _read_text_arg_file(at_path, keep_line_endings), True
         except FileNotFoundError:
-            print(f"Error: {flag_label} @{at_path}: file not found", file=sys.stderr)
+            print(
+                f"Error: {flag_label} @{at_path}: file not found. To pass text that starts "
+                f"with @ (a decorator), add {flag_label}-is-literal",
+                file=sys.stderr,
+            )
             sys.exit(1)
         except OSError as e:
             print(f"Error: {flag_label} @{at_path}: {e}", file=sys.stderr)
@@ -2765,6 +2777,7 @@ def _cmd_delete_locked(args):
     """cmd_delete's body, under the file's cross-process edit lock."""
     from .data_gen.ast_analyzer import detect_language
     from .inference.caller_safety import (
+        CallerSearchTimeout,
         _find_project_root,
         check_cross_file_callers,
         format_refusal_message,
@@ -2797,9 +2810,13 @@ def _cmd_delete_locked(args):
     safety_note = ""
     if not force:
         project_root = _find_project_root(path)
-        refs = check_cross_file_callers(
-            file_path=path, symbol=args.symbol, project_root=project_root,
-        )
+        try:
+            refs = check_cross_file_callers(
+                file_path=path, symbol=args.symbol, project_root=project_root,
+            )
+        except CallerSearchTimeout as e:
+            print(f"Refused: {e}. Pass --force to delete without the check.", file=sys.stderr)
+            sys.exit(2)
         if refs:
             print(
                 format_refusal_message(

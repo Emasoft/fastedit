@@ -779,14 +779,18 @@ async def fast_multi_edit(
                         language=language,
                     )
             except ValueError as e:
-                return f"Error on {fp}: {e}"
+                # Refuse this target only: returning here dropped the report
+                # of the targets already written.
+                results.append(f"{fp}: {e} — file unchanged")
+                refused_files += 1
+                continue
 
             # Step 18 (B34): per-target write gates, mirroring fast_edit's
             # order — the fail-loud hallucination refusal first (never
             # force-overridable), then the parse gate (force=True opt-in).
             # A refused target is left untouched; the remaining targets
-            # still process (partial-batch semantics — the pre-existing
-            # whole-call aborts for hard errors above are unchanged).
+            # still process (partial-batch semantics — a merge refusal above now
+            # refuses just that file; read and backend errors still abort the call).
             if _all_chunks_rejected(result):
                 # Issue 53: the same cause as a single edit (write_gates), so a faithfulness rejection names the snippet, not the model.
                 cause, advice = _rejection_cause_and_advice(result)

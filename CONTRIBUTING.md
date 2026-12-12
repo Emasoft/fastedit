@@ -41,7 +41,7 @@ uv run ruff check .
 
 ## The installer: `scripts/install-dev.sh`
 
-This fork is not published to PyPI: the `fastedits` name there is upstream's, and this script **is** the fork's distribution mechanism. There is ONE install shape, an **editable install from a local clone** (`uv tool install --force --editable <clone>[extras]`), plus a revert:
+This fork is not published to PyPI: the `fastedits` name there is upstream's, and this script **is** the fork's distribution mechanism. The one-liner builds and installs from a managed clone; run from a checkout, the script installs that tree **editable**. There is also a revert:
 
 - **Inside a checkout** — the working tree the script sits in is the install source, so local changes take effect without reinstalling. `--ref` has no effect there.
 - **Standalone** (the curl one-liner, no clone beside the script) — the installer keeps a **managed clone** at `~/.fastedit/src` (override: `FASTEDIT_CLONE_DIR`). It clones `main` on the first run, then fetches and hard-resets it on every later run; `--ref` names another branch. A `FASTEDIT_CLONE_DIR` tree with uncommitted changes is refused, never reset.

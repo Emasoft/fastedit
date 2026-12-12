@@ -65,11 +65,16 @@ def _find_project_root(file_path: Path) -> Path:
     return file_path.parent
 
 
+class CallerSearchTimeout(Exception):
+    """The caller search ran out of time, so "no callers" is not known."""
+
+
 def _run_tldr_references_workspace(symbol: str, root: Path) -> dict:
     """Invoke `tldr references <symbol> <root>` at workspace scope.
 
-    Returns the parsed JSON payload, or an empty {"references": []} on any
-    failure (binary missing, timeout, non-zero exit, bad JSON). We mirror
+    Raises CallerSearchTimeout on a timeout.
+    Returns the parsed JSON payload, or an empty {"references": []} on any other
+    failure (binary missing, non-zero exit, bad JSON). We mirror
     the fall-open semantics of ``rename._run_tldr_references`` — infra
     issues must not fail-close a destructive operation.
     """
@@ -84,7 +89,11 @@ def _run_tldr_references_workspace(symbol: str, root: Path) -> dict:
         result = subprocess.run(
             cmd, capture_output=True, text=True, timeout=60, check=False,
         )
-    except (FileNotFoundError, subprocess.TimeoutExpired, OSError):
+    except subprocess.TimeoutExpired as exc:
+        raise CallerSearchTimeout(
+            f"the search for callers of '{symbol}' did not finish in {exc.timeout:g} s"
+        ) from exc
+    except (FileNotFoundError, OSError):
         return {"references": []}
 
     stdout = result.stdout or ""
@@ -562,11 +571,15 @@ def compute_signature_impact_note(
         return None
     if not signature_changed(old_code, new_code, symbol, language):
         return None
-    refs = check_cross_file_callers(
-        file_path=Path(file_path),
-        symbol=symbol,
-        project_root=Path(project_root),
-    )
+    try:
+        refs = check_cross_file_callers(
+            file_path=Path(file_path),
+            symbol=symbol,
+            project_root=Path(project_root),
+        )
+    except CallerSearchTimeout:
+        # Advisory only: a slow search must not fail an edit, but silence would read as "no callers".
+        return f"note: signature of '{symbol}' changed — the caller search timed out, so callers were not checked."
     if not refs:
         return None
     files = {r.get("file") for r in refs if r.get("file")}

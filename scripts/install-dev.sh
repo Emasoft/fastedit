@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Install the `fastedits` CLI from this fork — or revert to upstream.
 #
-# ONE install shape: an EDITABLE install from a local clone.
+# ONE source: a local clone (a checkout, editable; or the managed clone, installed as a copy).
 #
 #   inside a checkout  the working tree this script sits in is the install
 #                      source, so local changes take effect without
@@ -65,10 +65,12 @@ PACKAGE="fastedits"
 INSTALLABLE_BRANCH="main"
 REF="$INSTALLABLE_BRANCH"
 RAW_BASE_URL="https://raw.githubusercontent.com/Emasoft/fastedit"
-# The installer-managed editable clone for standalone runs (no local tree
-# beside this script): the ONE install shape is `uv tool install --force
-# --editable <clone>[extras]`, so the curl one-liner produces exactly the
-# same result as `--dev` from a checkout. FASTEDIT_CLONE_DIR moves the clone:
+# The installer-managed clone for standalone runs (no local tree
+# beside this script): the one-liner builds and installs a COPY from it with
+# `uv tool install --force --reinstall-package fastedits <clone>[extras]`
+# (issue 44), so the installed fastedit does not follow later edits to the
+# clone; `--dev` from a checkout is the editable install. FASTEDIT_CLONE_DIR
+# moves the clone:
 # a tree there is the user's, so a dirty one is refused (never hard-reset)
 # and --revert leaves it in place — only the default ~/.fastedit/src path is
 # installer-owned and deletable.
@@ -101,8 +103,8 @@ SKILL_AGENT="claude-code"
 # with the source byte for byte. It is the claude-code target's directory, so
 # it changes together with SKILL_AGENT.
 SKILL_INSTALL_DIR="${HOME}/.claude/skills/fastedit"
-# DEV=1 records that --dev was passed. It has been a no-op since every install
-# became an editable install from a local clone; the run only says so. REPO_ROOT
+# DEV=1 records that --dev was passed. It does nothing: a checkout run installs editable, a standalone run installs a built copy
+# either way; the run only says so. REPO_ROOT
 # and HAVE_LOCAL_TREE are set below: a checkout beside the script is the
 # install source.
 DEV=0
@@ -151,10 +153,10 @@ Usage: install-dev.sh [--dev] [--ref REF] [--extras LIST] [--all-grammars yes|no
                  installable branch exists. Needs no npx; works offline (an
                  unreachable remote is a warning, not a failure).
 
-  --dev          Accepted for compatibility, no longer needed: EVERY install
-                 is now an editable install from a local clone (a checkout
-                 you run the script from, or the installer-managed clone at
-                 ~/.fastedit/src). Cannot be combined with --revert.
+  --dev          Accepted for compatibility, does nothing. A run from a checkout
+                 installs that tree editable; a standalone run builds and
+                 installs from the installer-managed clone at ~/.fastedit/src.
+                 Cannot be combined with --revert.
   --ref REF      Branch the MANAGED CLONE tracks (standalone runs; created/
                  updated at ~/.fastedit/src, override with
                  FASTEDIT_CLONE_DIR). No effect when running from inside a
@@ -189,15 +191,16 @@ EOF
   platform_line
   cat <<'EOF'
 
-How it works: the ONE install shape is an editable install from a local clone.
+How it works: the install source is a local clone (editable from a checkout, a built copy from the managed clone).
   * Run inside a fastedit checkout -> that working tree is the install source.
   * Run standalone (the curl|bash one-liner) -> the installer maintains a
     managed clone at ~/.fastedit/src (override: FASTEDIT_CLONE_DIR): cloned
     on first run, then fetched and hard-reset to the tracked branch on every
     run, so an update is just re-running this script (or `git -C
     ~/.fastedit/src pull`).
-The install is always `uv tool install --force --editable`; --dev exists as
-a no-op compatibility flag. The agent skill (skills/fastedit) is installed
+The one-liner installs a built copy: `uv tool install --force --reinstall-package
+fastedits <clone>[extras]`; run from a checkout it is `--force --editable`. --dev exists
+as a no-op compatibility flag. The agent skill (skills/fastedit) is installed
 from the SAME clone the package comes from.
 
 Preflight: before installing, the script reports every installed fastedits
@@ -408,7 +411,7 @@ quote_argv() {
   printf '%s' "$out"
 }
 
-# ONE install shape: an EDITABLE install from a local clone. Inside a
+# ONE source: a local clone. Inside a
 # fastedit checkout the clone is that working tree; standalone (no
 # pyproject.toml beside this script — the curl|bash case) the installer
 # manages its own clone at CLONE_DIR: clone if missing, else fetch +
@@ -416,7 +419,7 @@ quote_argv() {
 # clone is installer-owned, so a hard reset is the correct sync; a
 # FASTEDIT_CLONE_DIR override pointing at a user-managed tree with
 # UNCOMMITTED changes is refused instead of reset). --dev is accepted as
-# a no-op compatibility flag: every install is editable now. --dry-run
+# a no-op compatibility flag. --dry-run
 # prints the git steps as `+ ` transcript lines and executes none of them:
 # a preview must never clone, fetch or reset for real.
 resolve_source_mode() {
@@ -505,14 +508,18 @@ sweep_uninstall() {
     pipbin="pip"
   fi
   if [[ -n "$pipbin" ]]; then
-    run_uninstall_step "${pipbin} uninstall" "$pipbin" uninstall -y "$pkg"
+    # Only uninstall what is there: on an externally managed Python, pip
+    # prints a long error even when it has nothing to remove (issue 69).
+    if [[ "$DRY_RUN" -eq 1 ]] || run_bounded 15 "$pipbin" show "$pkg" >/dev/null 2>&1; then
+      run_uninstall_step "${pipbin} uninstall" "$pipbin" uninstall -y "$pkg"
+    fi
   fi
 }
 
 # The package spec for a given extras list: ALWAYS `path[extras]` against
 # the resolved local clone (INSTALL_SOURCE — the checkout this script sits
 # in, or the managed clone). Empty extras -> bare path. Verified on uv
-# 0.12.13: bracket extras on a local path resolve, and --editable tracks
+# 0.12.13: bracket extras on a local path resolve, and --editable (checkout runs) tracks
 # the tree.
 build_spec() {
   local extras="$1"
@@ -523,13 +530,27 @@ build_spec() {
   fi
 }
 
+# Issue 44: the one-liner installs a built copy, so a half-updated or
+# hand-edited managed clone cannot break the installed fastedit. An install
+# from a checkout stays editable (developer mode; the run warns about it).
+# --reinstall-package rebuilds even when the version number has not changed.
+install_flags() {
+  if [[ "$HAVE_LOCAL_TREE" -eq 1 ]]; then
+    printf '%s' "--force --editable"
+  else
+    printf '%s' "--force --reinstall-package ${PACKAGE}"
+  fi
+}
+
 do_install() {
   local spec="$1"
-  echo "+ uv tool install --force --editable $(quote_argv "$spec")"
+  local flags
+  read -r -a flags <<<"$(install_flags)"
+  echo "+ uv tool install ${flags[*]} $(quote_argv "$spec")"
   if [[ "$DRY_RUN" -eq 1 ]]; then
     return 0
   fi
-  uv tool install --force --editable "$spec"
+  uv tool install "${flags[@]}" "$spec"
 }
 
 # Same install, but a failure is REPORTED rather than fatal. This exists for
@@ -881,7 +902,7 @@ remove_agent_skill() {
 }
 
 # --revert's counterpart for the OTHER thing a standalone install leaves
-# behind: the installer-managed editable clone at CLONE_DIR. A local checkout
+# behind: the installer-managed clone at CLONE_DIR. A local checkout
 # is a user's repo and is never touched; a FASTEDIT_CLONE_DIR override points
 # somewhere the user chose, so it is reported and left in place too — only
 # the default ~/.fastedit/src path is deleted. Tolerated-absent by design:
@@ -924,6 +945,20 @@ verify_fork_install() {
     echo "error: no 'fastedit' found on PATH after install" >&2
     print_path_hint
     exit 1
+  fi
+
+  # Issue 69: the PATH winner can be another copy (an active virtualenv), so
+  # also run the binary uv just installed.
+  local uv_bin installed installed_help
+  uv_bin=$(uv tool dir --bin 2>/dev/null || true)
+  installed="${uv_bin}/fastedit"
+  if [[ -n "$uv_bin" && -x "$installed" && "$installed" != "$resolved" ]]; then
+    if ! installed_help=$("$installed" --help 2>&1) || ! grep -qw duplicate <<<"$installed_help"; then
+      echo "error: the installed fastedit (${installed}) does not run as the fork — aborting" >&2
+      echo "$installed_help" >&2
+      exit 1
+    fi
+    echo "verified: installed fastedit at ${installed} runs and is the fork"
   fi
 
   local all_matches
@@ -986,9 +1021,9 @@ verify_grammars() {
   else
     echo "warning: all-grammars was selected, but 'tree_sitter_language_pack' is not importable in the tool environment." >&2
     if [[ "$DEV" -eq 1 ]]; then
-      echo "warning: extended languages will not resolve. Retry: uv tool install --force --editable '$(build_spec "all-grammars")'" >&2
+      echo "warning: extended languages will not resolve. Retry: uv tool install $(install_flags) '$(build_spec "all-grammars")'" >&2
     else
-      echo "warning: extended languages will not resolve. Retry: uv tool install --force '$(build_spec "all-grammars")'" >&2
+      echo "warning: extended languages will not resolve. Retry: uv tool install $(install_flags) '$(build_spec "all-grammars")'" >&2
     fi
   fi
 }
@@ -1289,7 +1324,7 @@ if [[ "$CHECK_ONLY" -eq 1 ]]; then
   exit 0
 fi
 
-# --dev is now a no-op compatibility flag (every install is editable from a
+# --dev is now a no-op compatibility flag (the source is a
 # clone), so only --revert skips the source resolution below. --ref names
 # the branch a MANAGED clone tracks; from inside a checkout the clone's own
 # tree is used and --ref has no effect on the install.
@@ -1300,7 +1335,7 @@ fi
 # --dev is a no-op compatibility flag, and the run must SAY so rather than
 # silently swallow the flag a user (or a script) typed out of habit.
 if [[ "$DEV" -eq 1 ]]; then
-  echo "note: --dev is a no-op: every install is now an editable install from a local clone (this checkout, or the managed clone at ${CLONE_DIR})" >&2
+  echo "note: --dev is a no-op: the install source is this checkout, or the managed clone at ${CLONE_DIR}" >&2
 fi
 
 resolve_source_mode
@@ -1332,7 +1367,7 @@ else
   fi
   handle_model_caches
 
-  echo "editable install from ${INSTALL_SOURCE} (branch ${REF})"
+  echo "install from ${INSTALL_SOURCE} (branch ${REF})"
   sweep_uninstall "$PACKAGE"
 
   # Two-phase, and the order is the whole point. The model is only useful if
@@ -1379,7 +1414,7 @@ else
     else
       echo "warning: installing the '${INSTALL_EXTRAS}' extras failed; falling back to a bare install." >&2
       echo "warning: deterministic edits will work; model-merge edits will not, and the model pull is skipped." >&2
-        echo "warning: to retry later: uv tool install --force --editable '$(build_spec "$INSTALL_EXTRAS")'" >&2
+        echo "warning: to retry later: uv tool install $(install_flags) '$(build_spec "$INSTALL_EXTRAS")'" >&2
       do_install "$(build_spec "")"
     fi
   else

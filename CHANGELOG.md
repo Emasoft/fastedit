@@ -2,11 +2,24 @@
 
 All notable changes to FastEdit are documented in this file. Format: [Keep a Changelog](https://keepachangelog.com/).
 
+## 0.7.1 — 2026-12-12
+
+### Fixed
+- **`delete` refuses when the caller search times out (#65):** it used to treat a timeout as "no callers" and delete. Pass `--force` to delete without the check.
+- **An edit that changes a signature says when the caller search timed out (#65):** it used to stay silent, which read as "no callers".
+- **A multi-line snippet starting with `@` gets a useful error (#67):** it names `--snippet-is-literal` and `--snippet -` instead of failing with "File name too long".
+- **The installer checks the binary it installed (#69):** it used to check only whichever `fastedit` came first on `PATH`. It also no longer prints a `pip` error when `pip` has nothing to remove.
+- **The one-line install is no longer editable (#44):** the installed `fastedit` is a built copy, so a half-updated or hand-edited managed clone cannot break it. Running the script from a checkout is still editable.
+- **A batch with failed chunks writes nothing (#63):** `batch-edit`, `multi-edit` and the MCP batch tools wrote the chunks that passed validation and dropped the rest, and reported success. They now refuse and name the failed edits. Still open on #63: a single misplaced line, or one extra copy of a restated line, is not detected.
+
+### Changed
+- **Batch tools no longer write a partial result:** `batch-edit`, `multi-edit` and the MCP batch tools used to write a batch whose chunks were only partly rejected, with a "Partial edit applied" warning. They now refuse and write nothing. A single `edit` still writes a partly rejected merge with the warning. The warning branches in the batch tools are now unreachable and stay as a defence.
+
 ## 0.7.0 — 2026-11-29
 
 Minor version: inputs that older versions accepted (and sometimes mangled) are now refused or routed to the model, each with a message that names the way out.
 
-**Upgrading from 0.6.1:** undo history that 0.6.1 recorded through a relative or symlinked path is not found by 0.7.0 (#68). Run any needed `fastedit undo` before upgrading.
+**Upgrading from 0.6.1:** undo history that 0.6.1 recorded through a relative or symlinked path is not found by 0.7.0 (#68). Do not run the 0.6.1 `undo` blindly: with a relative path it can write another file's content. Issue #68 has the safe steps.
 
 ### Changed
 - **Multi-unit replacement avoids the text-match path (#46, #47, TRDD-DNPINT3Q):** A marker-free snippet with several units at the target definition's level skips deterministic text matching. The Python CLI refuses extra top-level statements with the count and suggests `--after` for other definitions or `--after-imports` for imports. Overloads of one name count as one definition.
