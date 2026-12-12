@@ -1560,3 +1560,39 @@ class TestCheckoutInstallWarning:
             result = run(*flags)
             assert result.returncode == 0, result.stderr
             assert self._WARNING not in result.stdout + result.stderr
+
+
+class TestInstalledBinaryCheck:
+    """Issue 69: the postflight also runs the fastedit that uv installed, not only the PATH winner."""
+
+    @staticmethod
+    def _env(tmp_path: Path, installed_help: str) -> dict[str, str]:
+        home = tmp_path / "home-69"
+        home.mkdir()
+        env = {**_stub_toolchain(tmp_path), "HOME": str(home)}
+        uv_bin = tmp_path / "uv-bin"
+        uv_bin.mkdir()
+        installed = uv_bin / "fastedit"
+        installed.write_text(f"#!/bin/bash\necho \"{installed_help}\"\nexit 0\n")
+        installed.chmod(0o755)
+        uv = tmp_path / "stub-bin" / "uv"
+        uv.write_text(
+            "#!/bin/bash\n"
+            "[[ \"$1\" == \"--version\" ]] && { echo \"uv 0.12.12 (stub)\"; exit 0; }\n"
+            f"[[ \"$1 $2 $3\" == \"tool dir --bin\" ]] && {{ echo \"{uv_bin}\"; exit 0; }}\n"
+            "exit 0\n"
+        )
+        uv.chmod(0o755)
+        return env
+
+    def test_a_broken_installed_binary_fails_the_install(self, tmp_path: Path) -> None:
+        env = self._env(tmp_path, "usage: fastedit [command]")
+        result = run("--ref", "feat/create-file", "--no-model", env_extra=env)
+        assert result.returncode != 0
+        assert "does not run as the fork" in result.stderr
+
+    def test_a_working_installed_binary_is_reported(self, tmp_path: Path) -> None:
+        env = self._env(tmp_path, "usage: fastedit create duplicate split join")
+        result = run("--ref", "feat/create-file", "--no-model", env_extra=env)
+        assert result.returncode == 0, result.stderr
+        assert "verified: installed fastedit at" in result.stdout
