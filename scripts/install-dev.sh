@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Install the `fastedits` CLI from this fork — or revert to upstream.
 #
-# ONE install shape: an EDITABLE install from a local clone.
+# ONE source: a local clone (a checkout, editable; or the managed clone, installed as a copy).
 #
 #   inside a checkout  the working tree this script sits in is the install
 #                      source, so local changes take effect without
@@ -191,15 +191,16 @@ EOF
   platform_line
   cat <<'EOF'
 
-How it works: the ONE install shape is an editable install from a local clone.
+How it works: the install source is a local clone (editable from a checkout, a built copy from the managed clone).
   * Run inside a fastedit checkout -> that working tree is the install source.
   * Run standalone (the curl|bash one-liner) -> the installer maintains a
     managed clone at ~/.fastedit/src (override: FASTEDIT_CLONE_DIR): cloned
     on first run, then fetched and hard-reset to the tracked branch on every
     run, so an update is just re-running this script (or `git -C
     ~/.fastedit/src pull`).
-The install is always `uv tool install --force --editable`; --dev exists as
-a no-op compatibility flag. The agent skill (skills/fastedit) is installed
+The one-liner installs a built copy: `uv tool install --force --reinstall-package
+fastedits <clone>[extras]`; run from a checkout it is `--force --editable`. --dev exists
+as a no-op compatibility flag. The agent skill (skills/fastedit) is installed
 from the SAME clone the package comes from.
 
 Preflight: before installing, the script reports every installed fastedits
@@ -410,7 +411,7 @@ quote_argv() {
   printf '%s' "$out"
 }
 
-# ONE install shape: an EDITABLE install from a local clone. Inside a
+# ONE source: a local clone. Inside a
 # fastedit checkout the clone is that working tree; standalone (no
 # pyproject.toml beside this script — the curl|bash case) the installer
 # manages its own clone at CLONE_DIR: clone if missing, else fetch +
@@ -901,7 +902,7 @@ remove_agent_skill() {
 }
 
 # --revert's counterpart for the OTHER thing a standalone install leaves
-# behind: the installer-managed editable clone at CLONE_DIR. A local checkout
+# behind: the installer-managed clone at CLONE_DIR. A local checkout
 # is a user's repo and is never touched; a FASTEDIT_CLONE_DIR override points
 # somewhere the user chose, so it is reported and left in place too — only
 # the default ~/.fastedit/src path is deleted. Tolerated-absent by design:
@@ -1020,9 +1021,9 @@ verify_grammars() {
   else
     echo "warning: all-grammars was selected, but 'tree_sitter_language_pack' is not importable in the tool environment." >&2
     if [[ "$DEV" -eq 1 ]]; then
-      echo "warning: extended languages will not resolve. Retry: uv tool install --force --editable '$(build_spec "all-grammars")'" >&2
+      echo "warning: extended languages will not resolve. Retry: uv tool install $(install_flags) '$(build_spec "all-grammars")'" >&2
     else
-      echo "warning: extended languages will not resolve. Retry: uv tool install --force '$(build_spec "all-grammars")'" >&2
+      echo "warning: extended languages will not resolve. Retry: uv tool install $(install_flags) '$(build_spec "all-grammars")'" >&2
     fi
   fi
 }
@@ -1323,7 +1324,7 @@ if [[ "$CHECK_ONLY" -eq 1 ]]; then
   exit 0
 fi
 
-# --dev is now a no-op compatibility flag (every install is editable from a
+# --dev is now a no-op compatibility flag (the source is a
 # clone), so only --revert skips the source resolution below. --ref names
 # the branch a MANAGED clone tracks; from inside a checkout the clone's own
 # tree is used and --ref has no effect on the install.

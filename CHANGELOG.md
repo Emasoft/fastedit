@@ -2,7 +2,7 @@
 
 All notable changes to FastEdit are documented in this file. Format: [Keep a Changelog](https://keepachangelog.com/).
 
-## 0.7.1 — 2026-12-11
+## 0.7.1 — 2026-12-12
 
 ### Fixed
 - **`delete` refuses when the caller search times out (#65):** it used to treat a timeout as "no callers" and delete. Pass `--force` to delete without the check.
@@ -12,6 +12,8 @@ All notable changes to FastEdit are documented in this file. Format: [Keep a Cha
 - **The one-line install is no longer editable (#44):** the installed `fastedit` is a built copy, so a half-updated or hand-edited managed clone cannot break it. Running the script from a checkout is still editable.
 - **A batch with failed chunks writes nothing (#63):** `batch-edit`, `multi-edit` and the MCP batch tools wrote the chunks that passed validation and dropped the rest, and reported success. They now refuse and name the failed edits. Still open on #63: a single misplaced line, or one extra copy of a restated line, is not detected.
 
+### Changed
+- **Batch tools no longer write a partial result:** `batch-edit`, `multi-edit` and the MCP batch tools used to write a batch whose chunks were only partly rejected, with a "Partial edit applied" warning. They now refuse and write nothing. A single `edit` still writes a partly rejected merge with the warning. The warning branches in the batch tools are now unreachable and stay as a defence.
 ## 0.7.0 — 2026-11-29
 
 Minor version: inputs that older versions accepted (and sometimes mangled) are now refused or routed to the model, each with a message that names the way out.
