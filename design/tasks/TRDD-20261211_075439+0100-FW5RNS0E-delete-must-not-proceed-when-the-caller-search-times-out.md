@@ -4,7 +4,7 @@ title: Delete must not proceed when the caller search times out
 column: dev
 status: tasked
 created: 2026-12-11T07:54:39+0100
-updated: 2026-12-11T08:41:02+0100
+updated: 2026-12-11T22:25:59+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix
