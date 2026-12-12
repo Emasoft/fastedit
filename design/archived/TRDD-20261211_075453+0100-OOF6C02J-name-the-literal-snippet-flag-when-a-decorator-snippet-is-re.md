@@ -1,10 +1,10 @@
 ---
 trdd-id: OOF6C02J
 title: Name the literal-snippet flag when a decorator snippet is read as a path
-column: dev
-status: tasked
+column: complete
+status: archived
 created: 2026-12-11T07:54:53+0100
-updated: 2026-12-11T22:26:13+0100
+updated: 2026-12-12T12:41:42+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix
@@ -26,9 +26,10 @@ GitHub issue 67. The error is a raw File name too long.
 
 - 2026-12-11T07:54:53+0100 — MANDATE issued by main-agent@fastedit (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
 - 2026-12-11T10:24:53+0100 — column → dev by main-agent@fastedit.
+- 2026-12-12T12:41:42+0100 — COMPLETE by main-agent@fastedit. archived as complete (from column dev).
 
 ## Acceptance checklist
 
 - [x] A multi-line snippet starting with @ names --snippet-is-literal and --snippet -
 - [x] A single-line @name that is not a file names the literal flag
-- [ ] Shipped in a release after the full test suite
+- [x] Shipped in a release after the full test suite
