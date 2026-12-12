@@ -2,6 +2,11 @@
 
 All notable changes to FastEdit are documented in this file. Format: [Keep a Changelog](https://keepachangelog.com/).
 
+## 0.7.2 — 2026-12-12
+
+### Fixed
+- **`delete` also refuses when the caller search fails, not only when it times out (#65):** a `tldr` that exits non-zero, prints nothing, or prints output that is not a JSON object used to read as "no callers". Only exit 0 with a JSON object means no callers. A missing `tldr` still lets `delete` proceed (`doctor` reports it as required). An edit that changes a signature now names the failure in its note.
+
 ## 0.7.1 — 2026-12-12
 
 ### Fixed

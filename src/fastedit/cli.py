@@ -2777,7 +2777,7 @@ def _cmd_delete_locked(args):
     """cmd_delete's body, under the file's cross-process edit lock."""
     from .data_gen.ast_analyzer import detect_language
     from .inference.caller_safety import (
-        CallerSearchTimeout,
+        CallerSearchFailed,
         _find_project_root,
         check_cross_file_callers,
         format_refusal_message,
@@ -2814,7 +2814,7 @@ def _cmd_delete_locked(args):
             refs = check_cross_file_callers(
                 file_path=path, symbol=args.symbol, project_root=project_root,
             )
-        except CallerSearchTimeout as e:
+        except CallerSearchFailed as e:
             print(f"Refused: {e}. Pass --force to delete without the check.", file=sys.stderr)
             sys.exit(2)
         if refs:

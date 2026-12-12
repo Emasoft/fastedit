@@ -113,7 +113,7 @@ fastedit edit src/app.py --replace handle_request --snippet '
 | `append <file>` | Add content at the end; hermetic boundary edit, no model, 0 tokens (plain text streams; structured files capped at 8 MiB) |
 | `prepend <file>` | Add content at the start; hermetic boundary edit, no model, 0 tokens (plain text streams; structured files capped at 8 MiB) |
 | `job plan <json>` | Create a deterministic batch job; inspect before apply/resume |
-| `delete <file> <sym>` | Remove a symbol by AST; refuses while cross-file callers exist, or when the caller search times out (`--force` skips the check) |
+| `delete <file> <sym>` | Remove a symbol by AST; refuses while cross-file callers exist, or when the caller search times out or fails (`--force` skips the check) |
 | `move <file> <sym>` | Reorder within a file: `--after TARGET` |
 | `rename <file> <old> <new>` | AST-verified rename in one file; strings/comments untouched (`--dry-run`) |
 | `rename-all <dir> <old> <new>` | Rename across a tree; vendor/build dirs skipped (`--dry-run`, `--only kind`) |
@@ -185,7 +185,7 @@ across ALL fastedit processes: busy slots queue with a one-line stderr status; p
 | `every merge attempt failed the text-trait check` (or `the content-faithfulness or text-trait check` when both fired) | A file with no grammar (plain text): a count of lines, blank lines, words, characters or bytes in the merge left the range the snippet allows. Restate every original line the snippet keeps, or anchor the change with `--insert-after`/`--insert-before`/`--lines FROM:TO --delete`/`--replace-literal` |
 | `No backup left for <file> to diff against` / `earlier edit(s) ... no longer in the undo history` | The history keeps the newest 5 backups of a file, for 24 hours; edits beyond that are gone from `diff` and `undo` (use git) |
 | `chunk(s) failed validation (edit(s) N` | A batch (`batch-edit`, `multi-edit`) had chunks that failed the checks and nothing was written. Fix or drop the named edits, or use `edit FILE --lines FROM:TO` |
-| `the search for callers of 'X' did not finish` | `delete` could not check for callers in time and refused. Re-run, or pass `--force` once you have checked |
+| `the search for callers of 'X' did not finish` or `failed` | `delete` could not check for callers and refused. Re-run, or pass `--force` once you have checked |
 | `Model not found locally` | `fastedit pull --model mlx-8bit` (Apple Silicon) or `--model bf16` (Linux/GPU) |
 | anything else | `fastedit doctor` |
 ## Install & update
