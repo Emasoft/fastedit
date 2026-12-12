@@ -65,18 +65,23 @@ def _find_project_root(file_path: Path) -> Path:
     return file_path.parent
 
 
-class CallerSearchTimeout(Exception):
-    """The caller search ran out of time, so "no callers" is not known."""
+class CallerSearchFailed(Exception):
+    """The caller search did not produce an answer, so "no callers" is not known."""
+
+
+class CallerSearchTimeout(CallerSearchFailed):
+    """The caller search ran out of time."""
 
 
 def _run_tldr_references_workspace(symbol: str, root: Path) -> dict:
     """Invoke `tldr references <symbol> <root>` at workspace scope.
 
-    Raises CallerSearchTimeout on a timeout.
-    Returns the parsed JSON payload, or an empty {"references": []} on any other
-    failure (binary missing, non-zero exit, bad JSON). We mirror
-    the fall-open semantics of ``rename._run_tldr_references`` — infra
-    issues must not fail-close a destructive operation.
+    Returns the parsed JSON payload. `tldr` answers "no references" with exit
+    code 0 and a valid JSON object, so any other outcome is a failed search:
+    a timeout raises CallerSearchTimeout; a non-zero exit, empty output or
+    unreadable output raises CallerSearchFailed (issue 65). Only a missing
+    binary keeps the fall-open semantics of ``rename._run_tldr_references``:
+    without `tldr` there is nothing to ask.
     """
     cmd = [
         "tldr", "references", symbol, str(root),
@@ -96,21 +101,23 @@ def _run_tldr_references_workspace(symbol: str, root: Path) -> dict:
     except (FileNotFoundError, OSError):
         return {"references": []}
 
-    stdout = result.stdout or ""
-    if not stdout.strip():
-        return {"references": []}
+    if result.returncode != 0:
+        raise CallerSearchFailed(
+            f"the search for callers of '{symbol}' failed (tldr exit {result.returncode})"
+        )
 
+    stdout = result.stdout or ""
     # tldr sometimes emits diagnostic lines before the JSON object. Strip
     # to the first '{' to be lenient.
     start = stdout.find("{")
-    if start == -1:
-        return {"references": []}
     try:
-        data = json.loads(stdout[start:])
+        data = json.loads(stdout[start:]) if start != -1 else None
     except (json.JSONDecodeError, ValueError):
-        return {"references": []}
+        data = None
     if not isinstance(data, dict):
-        return {"references": []}
+        raise CallerSearchFailed(
+            f"the search for callers of '{symbol}' returned no readable result"
+        )
     data.setdefault("references", [])
     return data
 
@@ -577,9 +584,9 @@ def compute_signature_impact_note(
             symbol=symbol,
             project_root=Path(project_root),
         )
-    except CallerSearchTimeout:
+    except CallerSearchFailed as exc:
         # Advisory only: a slow search must not fail an edit, but silence would read as "no callers".
-        return f"note: signature of '{symbol}' changed — the caller search timed out, so callers were not checked."
+        return f"note: signature of '{symbol}' changed — {exc}, so callers were not checked."
     if not refs:
         return None
     files = {r.get("file") for r in refs if r.get("file")}
