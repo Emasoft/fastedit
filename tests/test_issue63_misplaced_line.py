@@ -68,3 +68,40 @@ def test_the_merge_wrapper_refuses_a_misplaced_line():
 
 def test_the_merge_wrapper_passes_a_well_placed_line():
     _wrapped("a = f(1)\nb = g(2)\nlog(1)\nc = h(3)\nd = k(4)\n")
+
+
+def _model_returning(merged, calls):
+    from fastedit.inference.merge import MergeResult
+
+    def model(original_chunk, snippet, language, **_):
+        calls.append(None)
+        return MergeResult(
+            merged_code=merged, parse_valid=True, tokens_generated=5,
+            latency_ms=1.0, tokens_per_second=1.0,
+        )
+
+    return model
+
+
+def _real_merge(merged, snippet):
+    from fastedit.inference.chunked_merge import chunked_merge
+
+    calls: list = []
+    outcome = None
+    try:
+        outcome = chunked_merge(ORIGINAL, snippet, "m.py", _model_returning(merged, calls), language="python")
+    except ValueError as exc:
+        outcome = exc
+    return outcome, calls
+
+
+def test_the_real_merge_path_never_accepts_a_misplaced_line():
+    """The per-chunk order check already rejects the misplaced chunk (the original is
+    kept); the final guard backs it up. Either way the misplaced merge is not written."""
+    outcome, calls = _real_merge("a = f(1)\nb = g(2)\nc = h(3)\nlog(1)\nd = k(4)\n", SNIPPET)
+    assert calls, "the model must have been called, or this test proves nothing"
+    if isinstance(outcome, ValueError):
+        assert "outside the lines" in str(outcome) or "failed" in str(outcome)
+    else:
+        assert outcome.chunks_rejected == 1
+        assert outcome.merged_code == ORIGINAL
