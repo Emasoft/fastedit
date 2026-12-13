@@ -2,6 +2,11 @@
 
 All notable changes to FastEdit are documented in this file. Format: [Keep a Changelog](https://keepachangelog.com/).
 
+## 0.7.3 — 2026-12-12
+
+### Changed
+- **`scripts/install-dev.sh` run from a checkout now installs a built copy, not an editable one (#44):** an editable install made the user-wide `fastedit` run the live working tree, so every agent and shell on the machine picked up uncommitted edits. The editable install is now opt-in: pass `--dev`. Without it, the checkout is only the install source.
+
 ## 0.7.2 — 2026-12-12
 
 ### Fixed

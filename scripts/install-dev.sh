@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Install the `fastedits` CLI from this fork — or revert to upstream.
 #
-# ONE source: a local clone (a checkout, editable; or the managed clone, installed as a copy).
+# ONE source: a local clone (a checkout, or the managed clone). Always installed as a built copy; --dev links a checkout editable.
 #
 #   inside a checkout  the working tree this script sits in is the install
 #                      source, so local changes take effect without
@@ -12,8 +12,8 @@
 #                      branch --ref names.
 #   --revert           back to upstream fastedits from PyPI.
 #
-# There is no source menu: where the script sits decides. --dev is a no-op
-# kept for compatibility.
+# There is no source menu: where the script sits decides. --dev installs a
+# checkout editable; without it a checkout install is a built copy.
 #
 # --check is the READ-ONLY axis: it prints the resolved state of this
 # machine (installed fastedits per method, the fastedit binary that wins on
@@ -103,7 +103,7 @@ SKILL_AGENT="claude-code"
 # with the source byte for byte. It is the claude-code target's directory, so
 # it changes together with SKILL_AGENT.
 SKILL_INSTALL_DIR="${HOME}/.claude/skills/fastedit"
-# DEV=1 records that --dev was passed. It does nothing: a checkout run installs editable, a standalone run installs a built copy
+# DEV=1 records that --dev was passed: install THIS checkout editable instead of as a built copy.
 # either way; the run only says so. REPO_ROOT
 # and HAVE_LOCAL_TREE are set below: a checkout beside the script is the
 # install source.
@@ -153,10 +153,11 @@ Usage: install-dev.sh [--dev] [--ref REF] [--extras LIST] [--all-grammars yes|no
                  installable branch exists. Needs no npx; works offline (an
                  unreachable remote is a warning, not a failure).
 
-  --dev          Accepted for compatibility, does nothing. A run from a checkout
-                 installs that tree editable; a standalone run builds and
-                 installs from the installer-managed clone at ~/.fastedit/src.
-                 Cannot be combined with --revert.
+  --dev          Install THIS checkout editable (developer mode): the user-wide
+                 fastedit then runs the live working tree, uncommitted edits
+                 included. Without --dev every install, from a checkout or the
+                 managed clone, is a built copy. Needs a checkout; cannot be
+                 combined with --revert.
   --ref REF      Branch the MANAGED CLONE tracks (standalone runs; created/
                  updated at ~/.fastedit/src, override with
                  FASTEDIT_CLONE_DIR). No effect when running from inside a
@@ -191,7 +192,7 @@ EOF
   platform_line
   cat <<'EOF'
 
-How it works: the install source is a local clone (editable from a checkout, a built copy from the managed clone).
+How it works: the install source is a local clone (a checkout, or the managed clone) and is installed as a built copy; --dev links a checkout editable.
   * Run inside a fastedit checkout -> that working tree is the install source.
   * Run standalone (the curl|bash one-liner) -> the installer maintains a
     managed clone at ~/.fastedit/src (override: FASTEDIT_CLONE_DIR): cloned
@@ -199,8 +200,8 @@ How it works: the install source is a local clone (editable from a checkout, a b
     run, so an update is just re-running this script (or `git -C
     ~/.fastedit/src pull`).
 The one-liner installs a built copy: `uv tool install --force --reinstall-package
-fastedits <clone>[extras]`; run from a checkout it is `--force --editable`. --dev exists
-as a no-op compatibility flag. The agent skill (skills/fastedit) is installed
+fastedits <clone>[extras]`; with --dev from a checkout it is `--force --editable`. --dev exists
+as the opt-in for the editable install. The agent skill (skills/fastedit) is installed
 from the SAME clone the package comes from.
 
 Preflight: before installing, the script reports every installed fastedits
@@ -419,7 +420,7 @@ quote_argv() {
 # clone is installer-owned, so a hard reset is the correct sync; a
 # FASTEDIT_CLONE_DIR override pointing at a user-managed tree with
 # UNCOMMITTED changes is refused instead of reset). --dev is accepted as
-# a no-op compatibility flag. --dry-run
+# `--dev` only changes how a checkout install is made (editable). --dry-run
 # prints the git steps as `+ ` transcript lines and executes none of them:
 # a preview must never clone, fetch or reset for real.
 resolve_source_mode() {
@@ -428,14 +429,18 @@ resolve_source_mode() {
   fi
   if [[ "$HAVE_LOCAL_TREE" -eq 1 ]]; then
     INSTALL_SOURCE="$REPO_ROOT"
-    echo "installing editable from this checkout: ${INSTALL_SOURCE}"
-    # Issue 44: the install source is the live working tree, not a snapshot, so
-    # the user-wide `fastedit` of EVERY agent and session on this machine runs
-    # whatever is in it right now, uncommitted edits included. Said on stderr
-    # in dry-run too (the preview must show what a real run would do).
-    echo "warning: the user-wide 'fastedit' becomes an editable install of THIS working tree (${INSTALL_SOURCE}):" >&2
-    echo "warning: every agent and session on this machine will run it, uncommitted edits included." >&2
-    echo "warning: to develop fastedit, run it from the repo ('uv run fastedit' or the repo .venv) and keep the user-wide tool on the managed clone (the curl one-liner)." >&2
+    if [[ "$DEV" -eq 1 ]]; then
+      echo "installing editable from this checkout: ${INSTALL_SOURCE}"
+      # Issue 44: the install source is the live working tree, not a snapshot, so
+      # the user-wide `fastedit` of EVERY agent and session on this machine runs
+      # whatever is in it right now, uncommitted edits included. Said on stderr
+      # in dry-run too (the preview must show what a real run would do).
+      echo "warning: the user-wide 'fastedit' becomes an editable install of THIS working tree (${INSTALL_SOURCE}):" >&2
+      echo "warning: every agent and session on this machine will run it, uncommitted edits included." >&2
+      echo "warning: to develop fastedit, run it from the repo ('uv run fastedit' or the repo .venv) and keep the user-wide tool on the managed clone (the curl one-liner)." >&2
+    else
+      echo "installing a built copy from this checkout: ${INSTALL_SOURCE}"
+    fi
     return 0
   fi
   INSTALL_SOURCE="${CLONE_DIR}"
@@ -531,11 +536,11 @@ build_spec() {
 }
 
 # Issue 44: the one-liner installs a built copy, so a half-updated or
-# hand-edited managed clone cannot break the installed fastedit. An install
-# from a checkout stays editable (developer mode; the run warns about it).
+# hand-edited managed clone cannot break the installed fastedit. A checkout
+# install is a built copy too; only --dev links the working tree (editable).
 # --reinstall-package rebuilds even when the version number has not changed.
 install_flags() {
-  if [[ "$HAVE_LOCAL_TREE" -eq 1 ]]; then
+  if [[ "$HAVE_LOCAL_TREE" -eq 1 && "$DEV" -eq 1 ]]; then
     printf '%s' "--force --editable"
   else
     printf '%s' "--force --reinstall-package ${PACKAGE}"
@@ -1324,7 +1329,7 @@ if [[ "$CHECK_ONLY" -eq 1 ]]; then
   exit 0
 fi
 
-# --dev is now a no-op compatibility flag (the source is a
+# --dev only picks editable for a checkout install (the source is a
 # clone), so only --revert skips the source resolution below. --ref names
 # the branch a MANAGED clone tracks; from inside a checkout the clone's own
 # tree is used and --ref has no effect on the install.
@@ -1332,10 +1337,10 @@ if [[ "$REF_SET" -eq 1 && "$HAVE_LOCAL_TREE" -eq 1 ]]; then
   echo "note: --ref has no effect when running from inside a checkout (the working tree is the install source)" >&2
 fi
 
-# --dev is a no-op compatibility flag, and the run must SAY so rather than
-# silently swallow the flag a user (or a script) typed out of habit.
-if [[ "$DEV" -eq 1 ]]; then
-  echo "note: --dev is a no-op: the install source is this checkout, or the managed clone at ${CLONE_DIR}" >&2
+# --dev asks for an editable install of THIS checkout (developer mode). Without
+# a checkout there is nothing to link to, and the run says so.
+if [[ "$DEV" -eq 1 && "$HAVE_LOCAL_TREE" -eq 0 ]]; then
+  echo "note: --dev has no effect outside a checkout: the install is built from the managed clone at ${CLONE_DIR}" >&2
 fi
 
 resolve_source_mode

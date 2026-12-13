@@ -144,7 +144,7 @@ This example reuses any existing model cache. The final `cmp` fails if the insta
 
 `--check` reports the current state without touching anything: installed `fastedits` per method, which `fastedit` binary wins on PATH and what `fastedit --version` reports on it, model caches (VALID/STALE), the grammar pack, whether the installed agent skill matches its source, the local clone, and whether `main` exists on the fork remote. It needs no `npx` and works offline (an unreachable remote is a warning, not a failure).
 
-Run the script from inside a fastedit checkout instead, and that working tree is the install source: no managed clone is created, `--ref` has no effect, and `--revert` never touches your checkout. Only this install is editable: it tracks the tree, so `git pull` updates it. `--ref` names the branch a managed clone tracks (default `main`). `--dev` is a no-op kept for compatibility.
+Run the script from inside a fastedit checkout instead, and that working tree is the install source: no managed clone is created, `--ref` has no effect, and `--revert` never touches your checkout. That install is a built copy too, so it does not follow later edits to the tree. Add `--dev` to install the tree editable instead: the user-wide `fastedit` then runs the live working tree, uncommitted edits included, and the installer warns about it. `--ref` names the branch a managed clone tracks (default `main`).
 
 ### Grammars: the one question the installer asks
 
@@ -171,13 +171,13 @@ Works with LM Studio, llama.cpp, Ollama (via OpenAI-compatible endpoint), vLLM, 
 
 ## Development
 
-To hack on FastEdit, clone the repo and use the editable dev install, so your changes take effect without reinstalling:
+To hack on FastEdit, clone the repo and run it from the checkout, so your changes take effect without reinstalling:
 
 ```bash
 git clone https://github.com/Emasoft/fastedit && cd fastedit
 uv sync --extra mlx --extra mcp --extra all-grammars   # extras are platform-marked; resolves everywhere
 uv run pytest -q                                       # hermetic default tier
-scripts/install-dev.sh                                 # editable install of your working tree
+scripts/install-dev.sh --dev                           # editable install of your working tree (the user-wide fastedit then runs it live)
 ```
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for the three test tiers, linting, the PR workflow, and how `scripts/install-dev.sh` works (install source, preflight/sweep/postflight, model-cache handling, per-platform extras).
