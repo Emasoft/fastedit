@@ -43,11 +43,11 @@ uv run ruff check .
 
 This fork is not published to PyPI: the `fastedits` name there is upstream's, and this script **is** the fork's distribution mechanism. The one-liner builds and installs from a managed clone; run from a checkout, the script installs a built copy of that tree (add `--dev` for an editable install). There is also a revert:
 
-- **Inside a checkout** — the working tree the script sits in is the install source, so local changes take effect without reinstalling. `--ref` has no effect there.
+- **Inside a checkout** — the working tree the script sits in is the install source, installed as a built copy: later edits to the tree do not reach the installed `fastedit` until you re-run the script. Add `--dev` to install the tree editable instead. `--ref` has no effect there.
 - **Standalone** (the curl one-liner, no clone beside the script) — the installer keeps a **managed clone** at `~/.fastedit/src` (override: `FASTEDIT_CLONE_DIR`). It clones `main` on the first run, then fetches and hard-resets it on every later run; `--ref` names another branch. A `FASTEDIT_CLONE_DIR` tree with uncommitted changes is refused, never reset.
 - **Revert** (`--revert`) — uninstalls the fork, reinstalls upstream `fastedits` from PyPI, and removes the managed clone and the agent skill; it never touches model weights.
 
-There is no source menu: where the script sits decides. `--dev` is a no-op kept for compatibility. `--check` prints a read-only state report and exits.
+There is no source menu: where the script sits decides. `--dev` installs a checkout editable (no effect outside one). `--check` prints a read-only state report and exits.
 
 ### The grammar prompt
 
