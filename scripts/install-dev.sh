@@ -12,8 +12,8 @@
 #                      branch --ref names.
 #   --revert           back to upstream fastedits from PyPI.
 #
-# There is no source menu: where the script sits decides. --dev is a no-op
-# kept for compatibility.
+# There is no source menu: where the script sits decides. --dev installs a
+# checkout editable; without it a checkout install is a built copy.
 #
 # --check is the READ-ONLY axis: it prints the resolved state of this
 # machine (installed fastedits per method, the fastedit binary that wins on
@@ -420,7 +420,7 @@ quote_argv() {
 # clone is installer-owned, so a hard reset is the correct sync; a
 # FASTEDIT_CLONE_DIR override pointing at a user-managed tree with
 # UNCOMMITTED changes is refused instead of reset). --dev is accepted as
-# a no-op compatibility flag. --dry-run
+# `--dev` only changes how a checkout install is made (editable). --dry-run
 # prints the git steps as `+ ` transcript lines and executes none of them:
 # a preview must never clone, fetch or reset for real.
 resolve_source_mode() {
@@ -1329,7 +1329,7 @@ if [[ "$CHECK_ONLY" -eq 1 ]]; then
   exit 0
 fi
 
-# --dev is now a no-op compatibility flag (the source is a
+# --dev only picks editable for a checkout install (the source is a
 # clone), so only --revert skips the source resolution below. --ref names
 # the branch a MANAGED clone tracks; from inside a checkout the clone's own
 # tree is used and --ref has no effect on the install.
