@@ -3552,6 +3552,51 @@ def _refuse_snippet_fan_out(original_code: str, snippet: str, merged_code: str) 
             )
 
 
+def _refuse_misplaced_snippet_line(original_code: str, snippet: str, merged_code: str) -> None:
+    """Raise when a new snippet line sits outside the anchors the snippet put around it.
+
+    A snippet orders its lines: a line the original does not have (a new line)
+    belongs after the anchor line (one the original has) written before it and
+    before the one written after it. Issue 63: the model placed a new line far
+    from those anchors and the merge passed every other check. Only lines that
+    occur exactly once in the snippet and in the merge are judged, so a repeated
+    line never causes a refusal. Lines without a letter or digit are skipped.
+    """
+    def stripped(text: str) -> list[str]:
+        return [line.strip() for line in split_lines(text)]
+
+    def is_content(line: str) -> bool:
+        return any(char.isalnum() for char in line) and not is_marker_line(line)
+
+    original = Counter(stripped(original_code))
+    snippet_lines = stripped(snippet)
+    merged_lines = stripped(merged_code)
+    in_snippet, in_merged = Counter(snippet_lines), Counter(merged_lines)
+    where = {line: index for index, line in enumerate(merged_lines) if in_merged[line] == 1}
+
+    def unique(line: str) -> bool:
+        return is_content(line) and in_snippet[line] == 1 and line in where
+
+    anchors = [(i, where[line]) for i, line in enumerate(snippet_lines)
+               if unique(line) and original[line] == 1]
+    for i, line in enumerate(snippet_lines):
+        if not unique(line) or original[line]:
+            continue
+        previous = [position for j, position in anchors if j < i]
+        following = [position for j, position in anchors if j > i]
+        low = previous[-1] if previous else None
+        high = following[0] if following else None
+        if low is not None and high is not None and low > high:
+            continue  # the snippet reorders its anchors: no fixed gap to judge
+        position = where[line]
+        if (low is not None and position < low) or (high is not None and position > high):
+            raise ValueError(
+                f"the merge put the new snippet line {line!r} outside the lines the snippet "
+                "wrote around it. Target one place with --lines FROM:TO, --replace SYMBOL or "
+                "--replace-literal"
+            )
+
+
 def _guard_snippet_fan_out(merge):
     """Apply _refuse_snippet_fan_out to every merge that called the model."""
 
@@ -3567,6 +3612,7 @@ def _guard_snippet_fan_out(merge):
         result = merge(original_code, snippet, file_path, counted, *args, **kwargs)
         if calls:
             _refuse_snippet_fan_out(original_code, snippet, result.merged_code)
+            _refuse_misplaced_snippet_line(original_code, snippet, result.merged_code)
         return result
 
     return guarded

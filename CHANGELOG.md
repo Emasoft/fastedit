@@ -2,6 +2,11 @@
 
 All notable changes to FastEdit are documented in this file. Format: [Keep a Changelog](https://keepachangelog.com/).
 
+## 0.7.4 — 2026-12-13
+
+### Fixed
+- **A model merge that puts a new snippet line outside the lines the snippet wrote around it is refused (#63):** a line the original does not have must land between the nearest anchor lines the snippet wrote before and after it. Lines that repeat, or anchors that repeat in the original, are never judged, so the cases tested are not refused; a snippet that reorders its own anchors is not judged. Still not detected: an extra copy of a line the snippet restates, because a snippet may legitimately repeat a line; check with `fastedit diff`.
+
 ## 0.7.3 — 2026-12-12
 
 ### Changed
