@@ -2,7 +2,7 @@
 name: fastedit-install-and-edit-pipeline
 description: "how do I install fastedit / pip install fastedits fails, not on PyPI / install-dev.sh curl one-liner / how does fastedit update itself / update check says a new version / managed clone ~/.fastedit/src / agent skill reported NOT FOUND after install / installer hangs on skills list / append fails one byte short / Boundary merge failed on append / does append call the model / --lines count differs from grep / U+2028 counted as a line break / merge rejected as a new parse error / body-less header at end of file / release tag cannot be moved"
 ocd: 2026-11-29
-lmd: 2026-11-29
+lmd: 2026-12-16
 publish-globally: false
 metadata:
   node_type: memory
@@ -31,5 +31,19 @@ Line-addressed operations split text with `split_join.split_lines` and `split_li
 ^ATOM-HR7S-6DS0 [desc: "the parse gate flags an end-of-file body-less Python header once, so merged_is_acceptable no longer rejects a clean merge", keywords: parse_gate merge_rejected new_parse_error body-less_header end_of_file_header INDENT_trait merged_is_acceptable colon_suite ENDMARKER issue_40 validation_retries, type: reference, trdd: TRDD-VSR9BOMN, ocd: 2026-11-29, lmd: 2026-11-29]
 
 `data_gen/ast_analyzer.py::_colon_suite_opener_violations` flags a body-less Python compound header (for example `if x:` with no body) exactly once, also when it is the last statement of the file: the ENDMARKER branch no longer flags it, and the check after the token loop is the single end-of-file judge (073c291). `inference/chunked_merge.py::merged_is_acceptable` compares parse traits as a multiset of (kind, containing line), so the doubled trait made a merge that added no defect look like it added a parse error, and the model-merge battery rejected it (issue 40). Tests: `tests/test_issue40_colon_suite_end_of_file_trait.py`.
+
+
+^ATOM-M8KX-8YI6 [desc: "when loosening a merge-safety check, test what it must still refuse, not only the case it should now allow", keywords: regression_after_fixing_false_refusal loosened_guard_lets_bad_edit_through misplaced_line_accepted keep_marker_anchor_dropped safety_check_narrowed_too_far only_tested_the_allowed_case merge_validator_false_positive_fix issue_63_reopened chunked_merge_guard snippet_line_written_to_wrong_place test_both_directions, ocd: 2026-12-16, lmd: 2026-12-16]
+
+Lesson (2026-12-16, issue #63). The misplaced-line guard in `chunked_merge.py` refused a valid snippet whose keep-marker sections were out of file order. The fix for that false refusal was tested only on the case it should allow, shipped as 0.7.5, and silently accepted a misplaced line that 0.7.4 refused.
+
+How to apply: before loosening any refusal rule, write tests for the shapes it must still refuse (here: a keep-marker before the new line, after it, and on both sides) and run them together with the new allowing test. Claim in the changelog and on the issue only the shapes that are tested.
+
+
+^ATOM-GIAZ-JPX2 [desc: "a test fails once in the full suite with No module named fastedit and passes alone, because the venv was reinstalled during the run", keywords: No_module_named_fastedit flaky_test_in_full_suite passes_when_run_alone venv_reinstalled_mid_run editable_install_rebuilt uv_run_resync version_bump_stale_venv uv_sync_before_pytest subprocess_cannot_import_fastedit intermittent_suite_failure pre-push_suite_red, ocd: 2026-12-16, lmd: 2026-12-16]
+
+Lesson (2026-12-16). One full-suite run had a single failure, `No module named fastedit` from a CLI subprocess. The `.venv` editable-install files had a timestamp inside the run window: a version bump had left the venv stale and something reinstalled it mid-run (likely a concurrent `uv run`).
+
+How to apply: after bumping the version in `pyproject.toml`, run `uv sync --inexact` before starting the suite, and do not run `uv run` in the repo while the suite is running.
 
 ## Notes and lessons learned

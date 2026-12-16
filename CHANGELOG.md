@@ -5,7 +5,7 @@ All notable changes to FastEdit are documented in this file. Format: [Keep a Cha
 ## 0.7.6 — 2026-12-16
 
 ### Fixed
-- **A misplaced new line is refused again when the snippet has a keep-marker on one side of it (#63):** 0.7.5 ignored the anchor beyond the marker. It is used when the original has the two anchors in order.
+- **A misplaced new line is refused again when a keep-marker sits between it and one of its two anchors (#63):** 0.7.5 ignored the anchor beyond the marker. It is used when the snippet has an anchor on each side of the line and the original has the two in order. A line with an anchor on one side only, across a marker, is not judged: it looks the same as a valid out-of-order section.
 
 ## 0.7.5 — 2026-12-16
 
