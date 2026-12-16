@@ -2,6 +2,12 @@
 
 All notable changes to FastEdit are documented in this file. Format: [Keep a Changelog](https://keepachangelog.com/).
 
+## 0.7.5 — 2026-12-16
+
+### Fixed
+- **`create` prints only its confirmation line (#77):** it used to echo the content of a small file, a symbol summary for a large one, or a note for an unsupported type. `duplicate` is unchanged.
+- **The misplaced-line check from 0.7.4 no longer judges across a keep-marker (#63):** snippet sections separated by `... existing code ...` need not be in file order, so a valid merge could be refused.
+
 ## 0.7.4 — 2026-12-13
 
 ### Fixed

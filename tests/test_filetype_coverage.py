@@ -49,6 +49,13 @@ def create_file(path: Path, content: bytes) -> subprocess.CompletedProcess:
     return run_cli("create", str(path), "--content-file", "-", input_bytes=content)
 
 
+def duplicate_stdout(path: Path) -> bytes:
+    """`create` prints no language note (issue 77); `duplicate` does, so detection is asserted there."""
+    result = run_cli("duplicate", str(path), str(path.with_name(f"copy-of-{path.name}")))
+    assert result.returncode == 0, result.stderr.decode()
+    return result.stdout
+
+
 NO_LANGUAGE_SUPPORT_NOTE = b"has no fastedit/tldr language support -- skipped the symbol check"
 
 
@@ -318,7 +325,7 @@ def test_nonparseable_type_full_lifecycle(ext: str, tmp_path: Path) -> None:
     create_result = create_file(target, content)
     assert create_result.returncode == 0, create_result.stderr.decode()
     assert target.read_bytes() == content
-    assert NO_LANGUAGE_SUPPORT_NOTE in create_result.stdout
+    assert NO_LANGUAGE_SUPPORT_NOTE in duplicate_stdout(target)
 
     dup = tmp_path / f"sample_dup.{ext}"
     dup_result = run_cli("duplicate", str(target), str(dup))
@@ -354,7 +361,7 @@ def test_b2_parseable_type_full_lifecycle(ext: str, tmp_path: Path) -> None:
     assert create_result.returncode == 0, create_result.stderr.decode()
     assert target.read_bytes() == content
     # B2: the language IS detected now — no "no language support" note.
-    assert NO_LANGUAGE_SUPPORT_NOTE not in create_result.stdout
+    assert NO_LANGUAGE_SUPPORT_NOTE not in duplicate_stdout(target)
 
     dup = tmp_path / f"sample_dup.{ext}"
     dup_result = run_cli("duplicate", str(target), str(dup))
@@ -391,7 +398,7 @@ def test_dotfile_type_full_lifecycle(name: str, tmp_path: Path) -> None:
     create_result = create_file(target, content)
     assert create_result.returncode == 0, create_result.stderr.decode()
     assert target.read_bytes() == content
-    assert NO_LANGUAGE_SUPPORT_NOTE in create_result.stdout
+    assert NO_LANGUAGE_SUPPORT_NOTE in duplicate_stdout(target)
 
     edit_result = run_cli("edit", str(target), "--replace", "foo", "--snippet", "bar")
     assert edit_result.returncode != 0
@@ -407,7 +414,7 @@ def test_create_extensionless_text_file(tmp_path: Path) -> None:
     create_result = create_file(target, content)
     assert create_result.returncode == 0, create_result.stderr.decode()
     assert target.read_bytes() == content
-    assert NO_LANGUAGE_SUPPORT_NOTE in create_result.stdout
+    assert NO_LANGUAGE_SUPPORT_NOTE in duplicate_stdout(target)
 
     rename_result = run_cli("rename", str(target), "foo", "bar")
     assert rename_result.returncode != 0
@@ -429,7 +436,7 @@ def test_json_content_named_py_extension_creates_as_text(tmp_path: Path) -> None
     create_result = create_file(target, content)
     assert create_result.returncode == 0, create_result.stderr.decode()
     assert target.read_bytes() == content
-    assert NO_LANGUAGE_SUPPORT_NOTE not in create_result.stdout
+    assert NO_LANGUAGE_SUPPORT_NOTE not in duplicate_stdout(target)
 
     edit_result = run_cli("edit", str(target), "--replace", "foo", "--snippet", "bar")
     assert edit_result.returncode != 0
@@ -447,7 +454,7 @@ def test_python_content_named_dat_extension_creates_and_skips_symbol_check(tmp_p
     create_result = create_file(target, content)
     assert create_result.returncode == 0, create_result.stderr.decode()
     assert target.read_bytes() == content
-    assert NO_LANGUAGE_SUPPORT_NOTE in create_result.stdout
+    assert NO_LANGUAGE_SUPPORT_NOTE in duplicate_stdout(target)
 
     # rename strictly requires tldr's extension-keyed language map and refuses
     # even though the content is genuinely valid, symbol-bearing Python.

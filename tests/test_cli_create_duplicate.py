@@ -216,20 +216,16 @@ class TestCLICreate:
         assert b"requires piped stdin" in err
         assert not new_file.exists()
 
-    def test_create_reports_symbols_for_a_parseable_language(self, tmp_path: Path) -> None:
-        """A supported language's new file gets a symbol report, not just a line count."""
-        new_file = tmp_path / "hello.py"
-        result = run_cli("create", str(new_file), "--content", "def greet():\n    return 'hi'\n")
-        assert result.returncode == 0
-        assert "greet" in result.stdout
-
-    def test_create_notes_unsupported_language(self, tmp_path: Path) -> None:
-        """An extension fastedit/tldr doesn't parse still creates the file, with a note."""
-        new_file = tmp_path / "notes.unsupportedext"
-        result = run_cli("create", str(new_file), "--content", "hello\n")
-        assert result.returncode == 0
-        assert new_file.read_text(encoding="utf-8") == "hello\n"
-        assert "no fastedit/tldr language support" in result.stdout
+    @pytest.mark.parametrize("name", ["hello.py", "hello.md", "hello.txt", "noext"])
+    @pytest.mark.parametrize("lines", [1, 20, 21, 150])
+    def test_create_prints_only_the_confirmation(self, tmp_path: Path, name: str, lines: int) -> None:
+        """Issue 77: one line for every file type and size; no preview, summary or note."""
+        new_file = tmp_path / name
+        content = "".join(f"line {n}\n" for n in range(lines))
+        result = run_cli("create", str(new_file), "--content", content)
+        assert result.returncode == 0, result.stderr
+        assert new_file.read_text(encoding="utf-8") == content
+        assert result.stdout == f"Created {new_file} ({lines} lines).\n"
 
 
 class TestCLICreateAtFileContent:

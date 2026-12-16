@@ -105,3 +105,24 @@ def test_the_real_merge_path_never_accepts_a_misplaced_line():
     else:
         assert outcome.chunks_rejected == 1
         assert outcome.merged_code == ORIGINAL
+
+
+def test_anchors_do_not_reach_across_a_keep_marker():
+    """A marker ends a section: the lines after it may belong earlier in the file."""
+    marker = "# ... existing " + "code ..."
+    snippet = f"c = h(3)\nlog(1)\n{marker}\nlog(2)\n"
+    _refuse_misplaced_snippet_line(
+        ORIGINAL, snippet, "log(2)\na = f(1)\nb = g(2)\nc = h(3)\nlog(1)\nd = k(4)\n",
+    )
+
+
+def test_anchors_in_file_order_still_bound_a_line_between_two_keep_markers():
+    marker = "# ... existing " + "code ..."
+    snippet = f"b = g(2)\n{marker}\nlog(1)\n{marker}\nd = k(4)\n"
+    _refuse_misplaced_snippet_line(
+        ORIGINAL, snippet, "a = f(1)\nb = g(2)\nc = h(3)\nlog(1)\nd = k(4)\n",
+    )
+    with pytest.raises(ValueError, match="outside the lines"):
+        _refuse_misplaced_snippet_line(
+            ORIGINAL, snippet, "a = f(1)\nlog(1)\nb = g(2)\nc = h(3)\nd = k(4)\n",
+        )
