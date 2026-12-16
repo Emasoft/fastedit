@@ -126,3 +126,43 @@ def test_anchors_in_file_order_still_bound_a_line_between_two_keep_markers():
         _refuse_misplaced_snippet_line(
             ORIGINAL, snippet, "a = f(1)\nlog(1)\nb = g(2)\nc = h(3)\nd = k(4)\n",
         )
+
+
+@pytest.mark.parametrize(("snippet_lines", "misplaced"), [
+    # marker after the new line: the upper anchor is in the next section
+    (["b = g(2)", "log(1)", None, "d = k(4)"], "a = f(1)\nb = g(2)\nc = h(3)\nd = k(4)\nlog(1)\n"),
+    # marker before the new line: the lower anchor is in the previous section
+    (["b = g(2)", None, "log(1)", "d = k(4)"], "a = f(1)\nlog(1)\nb = g(2)\nc = h(3)\nd = k(4)\n"),
+])
+def test_one_keep_marker_does_not_drop_the_anchor_beyond_it(snippet_lines, misplaced):
+    marker = "# ... existing " + "code ..."
+    snippet = "".join(f"{marker if line is None else line}\n" for line in snippet_lines)
+    _refuse_misplaced_snippet_line(
+        ORIGINAL, snippet, "a = f(1)\nb = g(2)\nlog(1)\nc = h(3)\nd = k(4)\n",
+    )
+    with pytest.raises(ValueError, match="outside the lines"):
+        _refuse_misplaced_snippet_line(ORIGINAL, snippet, misplaced)
+
+
+def test_the_batch_path_surfaces_a_misplaced_line(monkeypatch):
+    from types import SimpleNamespace
+
+    from fastedit.inference import chunked_merge as module
+    from fastedit.inference.chunked_merge import BatchEdit, batch_chunked_merge
+
+    def fake_merge(original_code, snippet, file_path, merge_fn, **_):
+        merge_fn(original_code, snippet, None)
+        return SimpleNamespace(
+            model_tokens=5, latency_ms=1.0, chunks_rejected=0, retries=0, chunk_regions=[(1, 4)],
+            merged_code="a = f(1)\nb = g(2)\nc = h(3)\nlog(1)\nd = k(4)\n",
+        )
+
+    def guarded(original_code, snippet, file_path, merge_fn, **kwargs):
+        return module._guard_snippet_fan_out(fake_merge)(original_code, snippet, file_path, merge_fn)
+
+    monkeypatch.setattr(module, "chunked_merge", guarded)
+    with pytest.raises(ValueError, match="outside the lines"):
+        batch_chunked_merge(
+            original_code=ORIGINAL, edits=[BatchEdit(snippet=SNIPPET)], file_path="m.py",
+            merge_fn=lambda *a, **kw: None, language="python",
+        )

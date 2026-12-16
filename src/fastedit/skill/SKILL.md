@@ -176,6 +176,7 @@ across ALL fastedit processes: busy slots queue with a one-line stderr status; p
 | `parse errors; refusing to write` | The edit introduced new syntax errors; fix the snippet; the file is unchanged |
 | `Symbol 'x' not found` | Check the name — the error lists available symbols; `fastedit read` shows the map |
 | `contains a keep-marker but the edit cannot be placed deterministically` / `has no definition` | The refusal names the fix (more surrounding unique lines, or the full replacement); or use `--after` to insert |
+| `the merge put the new snippet line ... outside the lines the snippet wrote around it` | The model placed a new line away from your anchors; nothing was written. Target one place with `--lines FROM:TO`, `--replace SYMBOL` or `--replace-literal` |
 | `literal not found: <lit>` | The `--insert-after`/`--insert-before` anchor must equal one line's FULL STRIPPED content; check `fastedit read` for the exact line |
 | `literal matches N lines` | The anchor is ambiguous — include more context in the literal, or target the spot with `--lines FROM:TO --delete` |
 | `holds N top-level statements` | `--replace` takes ONE definition: the snippet carries more than one unit. Use `--after <name>` for the extra unit (`--after-imports` for an import); overloads of one name are one definition |
