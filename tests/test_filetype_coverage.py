@@ -318,7 +318,7 @@ def test_nonparseable_type_full_lifecycle(ext: str, tmp_path: Path) -> None:
     create_result = create_file(target, content)
     assert create_result.returncode == 0, create_result.stderr.decode()
     assert target.read_bytes() == content
-    assert NO_LANGUAGE_SUPPORT_NOTE in create_result.stdout
+    assert NO_LANGUAGE_SUPPORT_NOTE not in create_result.stdout  # issue 77: create prints no note
 
     dup = tmp_path / f"sample_dup.{ext}"
     dup_result = run_cli("duplicate", str(target), str(dup))
@@ -391,7 +391,7 @@ def test_dotfile_type_full_lifecycle(name: str, tmp_path: Path) -> None:
     create_result = create_file(target, content)
     assert create_result.returncode == 0, create_result.stderr.decode()
     assert target.read_bytes() == content
-    assert NO_LANGUAGE_SUPPORT_NOTE in create_result.stdout
+    assert NO_LANGUAGE_SUPPORT_NOTE not in create_result.stdout  # issue 77: create prints no note
 
     edit_result = run_cli("edit", str(target), "--replace", "foo", "--snippet", "bar")
     assert edit_result.returncode != 0
@@ -407,7 +407,7 @@ def test_create_extensionless_text_file(tmp_path: Path) -> None:
     create_result = create_file(target, content)
     assert create_result.returncode == 0, create_result.stderr.decode()
     assert target.read_bytes() == content
-    assert NO_LANGUAGE_SUPPORT_NOTE in create_result.stdout
+    assert NO_LANGUAGE_SUPPORT_NOTE not in create_result.stdout  # issue 77: create prints no note
 
     rename_result = run_cli("rename", str(target), "foo", "bar")
     assert rename_result.returncode != 0
@@ -447,7 +447,7 @@ def test_python_content_named_dat_extension_creates_and_skips_symbol_check(tmp_p
     create_result = create_file(target, content)
     assert create_result.returncode == 0, create_result.stderr.decode()
     assert target.read_bytes() == content
-    assert NO_LANGUAGE_SUPPORT_NOTE in create_result.stdout
+    assert NO_LANGUAGE_SUPPORT_NOTE not in create_result.stdout  # issue 77: create prints no note
 
     # rename strictly requires tldr's extension-keyed language map and refuses
     # even though the content is genuinely valid, symbol-bearing Python.

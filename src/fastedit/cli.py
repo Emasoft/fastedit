@@ -3154,10 +3154,12 @@ def _cmd_move_to_file_locked(args):
 
 
 
-def _report_symbols_after_write(file_str: str, content: str, total_lines: int) -> None:
+def _report_symbols_after_write(
+    file_str: str, content: str, total_lines: int,
+) -> None:
     """Print a symbol summary for a just-written file, or say why there isn't one.
 
-    Shared by cmd_create and cmd_duplicate so both report the same way: a
+    Used by cmd_duplicate only (cmd_create prints just its confirmation, issue 77): a
     small file gets the inline preview, a large parseable file gets a
     tldr-structure summary, and an unparseable language just gets a note.
     """
@@ -3294,9 +3296,9 @@ def cmd_create(args):
     # Issue 38: content read from a file keeps bare-CR endings now, and
     # counting LF alone reported such a file as one line.
     total_lines = len(split_lines_keepends(content))
+    # Issue 77: one line, for every file type. The caller just supplied this text,
+    # so a preview, symbol summary or note makes them pay for it a second time.
     print(f"Created {args.file} ({total_lines} lines).")
-
-    _report_symbols_after_write(args.file, content, total_lines)
 
 
 
