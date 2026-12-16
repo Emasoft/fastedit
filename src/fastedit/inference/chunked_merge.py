@@ -3573,8 +3573,10 @@ def _refuse_misplaced_snippet_line(original_code: str, snippet: str, merged_code
     merged_lines = stripped(merged_code)
     in_snippet, in_merged = Counter(snippet_lines), Counter(merged_lines)
     where = {line: index for index, line in enumerate(merged_lines) if in_merged[line] == 1}
-    # A keep-marker ends a section of the snippet. Sections need not be in file
-    # order, so an anchor says nothing about a line on the other side of a marker.
+    # A keep-marker ends a section of the snippet, and sections need not be in
+    # file order. Anchors from other sections bound a line only when there is one
+    # on each side and the original has the two in the same order.
+    original_at = {line: index for index, line in enumerate(stripped(original_code))}
     section: list[int] = []
     for line in snippet_lines:
         section.append((section[-1] if section else 0) + bool(is_marker_line(line)))
@@ -3589,6 +3591,13 @@ def _refuse_misplaced_snippet_line(original_code: str, snippet: str, merged_code
             continue
         previous = [p for j, p in anchors if j < i and section[j] == section[i]]
         following = [p for j, p in anchors if j > i and section[j] == section[i]]
+        if not previous and not following:
+            earlier = [j for j, _ in anchors if j < i]
+            later = [j for j, _ in anchors if j > i]
+            if (earlier and later
+                    and original_at[snippet_lines[earlier[-1]]] < original_at[snippet_lines[later[0]]]):
+                previous = [where[snippet_lines[earlier[-1]]]]
+                following = [where[snippet_lines[later[0]]]]
         low = previous[-1] if previous else None
         high = following[0] if following else None
         if low is not None and high is not None and low > high:
