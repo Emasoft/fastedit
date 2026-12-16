@@ -3574,8 +3574,8 @@ def _refuse_misplaced_snippet_line(original_code: str, snippet: str, merged_code
     in_snippet, in_merged = Counter(snippet_lines), Counter(merged_lines)
     where = {line: index for index, line in enumerate(merged_lines) if in_merged[line] == 1}
     # A keep-marker ends a section of the snippet, and sections need not be in
-    # file order. Anchors from other sections bound a line only when there is one
-    # on each side and the original has the two in the same order.
+    # file order. An anchor from another section bounds a line only when the line
+    # has an anchor on each side and the original has the two in the same order.
     original_at = {line: index for index, line in enumerate(stripped(original_code))}
     section: list[int] = []
     for line in snippet_lines:
@@ -3589,17 +3589,19 @@ def _refuse_misplaced_snippet_line(original_code: str, snippet: str, merged_code
     for i, line in enumerate(snippet_lines):
         if not unique(line) or original[line]:
             continue
-        previous = [p for j, p in anchors if j < i and section[j] == section[i]]
-        following = [p for j, p in anchors if j > i and section[j] == section[i]]
-        if not previous and not following:
-            earlier = [j for j, _ in anchors if j < i]
-            later = [j for j, _ in anchors if j > i]
-            if (earlier and later
-                    and original_at[snippet_lines[earlier[-1]]] < original_at[snippet_lines[later[0]]]):
-                previous = [where[snippet_lines[earlier[-1]]]]
-                following = [where[snippet_lines[later[0]]]]
-        low = previous[-1] if previous else None
-        high = following[0] if following else None
+        same = [a for a in anchors if section[a[0]] == section[i]]
+        below = next((a for a in reversed(same) if a[0] < i), None)
+        above = next((a for a in same if a[0] > i), None)
+        if below is None or above is None:
+            # A side with no anchor in this section borrows the nearest one beyond
+            # the marker, but only if the original has the two anchors in order.
+            lower = below or next((a for a in reversed(anchors) if a[0] < i), None)
+            upper = above or next((a for a in anchors if a[0] > i), None)
+            if (lower and upper
+                    and original_at[snippet_lines[lower[0]]] < original_at[snippet_lines[upper[0]]]):
+                below, above = lower, upper
+        low = below[1] if below else None
+        high = above[1] if above else None
         if low is not None and high is not None and low > high:
             continue  # the snippet reorders its anchors: no fixed gap to judge
         position = where[line]

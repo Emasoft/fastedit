@@ -2,11 +2,16 @@
 
 All notable changes to FastEdit are documented in this file. Format: [Keep a Changelog](https://keepachangelog.com/).
 
+## 0.7.6 — 2026-12-16
+
+### Fixed
+- **A misplaced new line is refused again when a keep-marker sits between it and one of its two anchors (#63):** 0.7.5 ignored the anchor beyond the marker. It is used when the snippet has an anchor on each side of the line and the original has the two in order. A line with an anchor on one side only, across a marker, is not judged: it looks the same as a valid out-of-order section.
+
 ## 0.7.5 — 2026-12-16
 
 ### Fixed
 - **`create` prints only its confirmation line (#77):** it used to echo the content of a small file, a symbol summary for a large one, or a note for an unsupported type. `duplicate` is unchanged.
-- **The misplaced-line check from 0.7.4 no longer judges across a keep-marker (#63):** snippet sections separated by `... existing code ...` need not be in file order, so a valid merge could be refused.
+- **The misplaced-line check from 0.7.4 is narrowed at keep-markers (#63):** snippet sections separated by `... existing code ...` need not be in file order, so a valid merge could be refused. This release narrowed it too far; see 0.7.6.
 
 ## 0.7.4 — 2026-12-13
 
