@@ -33,7 +33,7 @@ name, so there is no old code to repeat back. The CLI is the primary surface.
   parse regression) is a clear non-zero exit; the file is left unchanged.
 ## Quickstart
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Emasoft/fastedit/main/scripts/install-dev.sh | bash
+curl -fsSL https://raw.githubusercontent.com/Emasoft/fastedit/main/scripts/install-fork.sh | bash
 fastedit doctor
 ```
 The installer is the fork's only install path (not on PyPI: `fastedits` there

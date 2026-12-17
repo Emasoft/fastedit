@@ -174,6 +174,6 @@ def test_fastedit_help_subprocess_shows_the_guide():
     assert "QUICKSTART" in result.stdout
     assert "INSTALL & UPDATE" in result.stdout
     # Legacy epilog contract (TestArgparseRegistration): installer, doctor, MCP.
-    assert "scripts/install-dev.sh" in result.stdout
+    assert "scripts/install-fork.sh" in result.stdout
     assert "fastedit doctor" in result.stdout
     assert "fastedit mcp-install" in result.stdout

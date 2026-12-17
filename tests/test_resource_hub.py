@@ -16,7 +16,7 @@ Two sections:
   sandboxed here): limits (defaults, limits.json, env; fail-loud on bad
   values), flock-based slot exhaustion + queueing + timeout, reentrancy,
   state files written/pruned, dead-pid pruning, heavy-file threshold,
-  doctor's hub section, and the install-dev.sh --check hub section.
+  doctor's hub section, and the install-fork.sh --check hub section.
 """
 
 from __future__ import annotations
@@ -222,6 +222,7 @@ class _ForeignHolder:
         import fcntl
 
         self.lock_file = lock_file
+        # ubs:ignore -- test copy of the lock holder; the umask narrows the mode
         self.fd = os.open(lock_file, os.O_RDWR | os.O_CREAT, 0o666)
         fcntl.flock(self.fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         if stamp_pid is not None:
@@ -524,7 +525,7 @@ class TestHeavyThreshold:
 
 
 # ---------------------------------------------------------------------------
-# Doctor hub section + install-dev.sh --check hub section
+# Doctor hub section + install-fork.sh --check hub section
 # ---------------------------------------------------------------------------
 
 
@@ -556,7 +557,7 @@ class TestDoctorHubSection:
 def test_install_dev_check_has_hub_section():
     """--check's read-only report gains the same hub section (spec wiring)."""
     script = os.path.join(
-        os.path.dirname(__file__), "..", "scripts", "install-dev.sh",
+        os.path.dirname(__file__), "..", "scripts", "install-fork.sh",
     )
     with open(script, encoding="utf-8") as fh:
         content = fh.read()

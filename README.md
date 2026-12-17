@@ -1,12 +1,12 @@
 # FastEdit
 
-> **Independent fork — not on PyPI.** This is Emasoft's fork of [parcadei/fastedit](https://github.com/parcadei/fastedit), with its own commands (`create`, `duplicate`, `split`, `join` and more). The `fastedits` package on PyPI is **upstream's**: `pip install fastedits` or `uv tool install fastedits` installs upstream, not this fork. Install this fork only from this GitHub repo, with the remote install script:
+> **Independent fork — not on PyPI.** This is Emasoft's fork of [parcadei/fastedit](https://github.com/parcadei/fastedit), with its own commands (`create`, `duplicate`, `split`, `join` and more) and its own releases, numbered with a `+fork` suffix. The `fastedits` package on PyPI is **upstream's** and is not this fork. Install this fork only with its install script:
 >
 > ```bash
-> curl -fsSL https://raw.githubusercontent.com/Emasoft/fastedit/main/scripts/install-dev.sh | bash
+> curl -fsSL https://raw.githubusercontent.com/Emasoft/fastedit/main/scripts/install-fork.sh | bash
 > ```
 >
-> One line sets up everything: the fork built from a managed clone, the backend extras for your platform, the grammar pack (one question, Enter = yes), the merge model and the agent skill. Afterwards the installer checks that the `fastedit` it installed and the one on PATH are the fork, that the grammar pack loads, and that the installed skill matches its source byte for byte. Re-run the same line to update. Check what landed with `fastedit --version`.
+> It always installs the merge model, the tree-sitter grammars for all languages and the agent skill. Details, the local install and the developer install are under [Install](#install).
 
 AST-aware code editing powered by a fine-tuned 1.7B model. Diffs, SEARCH/REPLACE, and apply_patch all force the agent to repeat back old code to say *where* the edit goes. FastEdit uses tree-sitter to find the target by name — the agent writes only the change plus a line or two of context.
 
@@ -84,81 +84,76 @@ FastEdit holds a per-file cross-process lock for the whole read→edit→write w
 
 ## Install
 
-**Prerequisite:** [tldr](https://github.com/parcadei/tldr-code) must be on PATH (used for AST analysis).
+This is an **independent fork** of [parcadei/fastedit](https://github.com/parcadei/fastedit). The only way to install it is its own installer, `scripts/install-fork.sh`. **Do not use `pip`, `pipx`, `uv tool install` or `uvx` with the name `fastedits`: that package on PyPI is upstream's.** The fork's version numbers end in `+fork` (for example `0.8.0+fork`), so you can tell the two apart.
 
-This fork is installed only from this GitHub repo. The `fastedits` name on PyPI belongs to upstream, so `uv tool install fastedits`, `pipx install fastedits` and `pip install fastedits` all install upstream, not this fork. Use **`scripts/install-dev.sh`**, the repo's one installer:
+### 1. Requirements
 
-```bash
-curl -fsSL https://raw.githubusercontent.com/Emasoft/fastedit/main/scripts/install-dev.sh | bash
-```
+- `git`, `curl` and [uv](https://docs.astral.sh/uv/)
+- Node.js (`npx`), to install the agent skill
+- [tldr](https://github.com/parcadei/tldr-code) on PATH, used for AST analysis
+- About 4 GB of free disk space for the model, the grammars and the dependencies
 
-To read the script before running it, download it first: `curl -fsSL <same URL> -o install-dev.sh && bash install-dev.sh`. A pipe into a shell runs a partial script if the connection drops; a download succeeds or fails as a whole.
-
-With no flags, the installer:
-
-1. Clones the fork into a **managed clone** at `~/.fastedit/src` (override: `FASTEDIT_CLONE_DIR`), or fetches it and resets it to the tip of `main` on later runs.
-2. Uninstalls every other `fastedits` it finds (uv tool, pipx, pip). The fork and upstream share the package name and the console-script names, so a leftover install first on PATH would win.
-3. Builds and installs the fork from that clone (not editable, so a half-updated clone cannot break the installed `fastedit`) with every extra this platform can install: `mlx,mcp` on Apple Silicon, `vllm,mcp` on Linux with an NVIDIA driver, `mcp` elsewhere.
-4. Asks one question: whether to add the offline 173-language grammar pack (Enter = yes; see below).
-5. Downloads the merge model: `mlx-8bit` (1.8 GB) on Apple Silicon, `bf16` on Linux with a GPU.
-6. Installs the agent skill from the same clone with `npx skills`, then checks that the installed `~/.claude/skills/fastedit/SKILL.md` is byte-identical to the clone's `skills/fastedit/SKILL.md`.
-7. Checks that the `fastedit` that wins on PATH is the fork, checks the grammar pack, and prints the from-scratch one-liners.
-
-The CLI lands at `~/.local/bin/fastedit`.
-
-**Update** — re-run the same one-liner. It moves the managed clone to the tip of `main`, reinstalls, and checks the skill again. `fastedit` tells you when `main` has a newer release: the CLI prints a one-line notice, the MCP server adds it to its first reply, and `fastedit doctor` shows it. The check reads `pyproject.toml` on `main` at most once a day; `FASTEDIT_NO_UPDATE_CHECK=1` turns it off.
-
-**Try it without installing:**
+### 2. Install
 
 ```bash
-uvx --from 'fastedits[mcp] @ git+https://github.com/Emasoft/fastedit@main' fastedit --help
+curl -fsSL https://raw.githubusercontent.com/Emasoft/fastedit/main/scripts/install-fork.sh | bash
 ```
 
-Also worth knowing:
+It installs, every time and without asking:
+
+- the fork, from a managed clone at `~/.fastedit/src`, with the extras for your platform (`mlx,mcp` on Apple Silicon, `vllm,mcp` on Linux with an NVIDIA driver, `mcp` elsewhere);
+- the full tree-sitter grammar pack, for all languages;
+- the merge model (`mlx-8bit`, 1.8 GB, on Apple Silicon; `bf16` elsewhere). On a machine with no MLX or vLLM backend the model is downloaded but cannot run locally; point fastedit at an external server instead;
+- the agent skill for Claude Code, checked byte for byte against the clone.
+
+It uninstalls any other `fastedits` first (upstream included), because both use the same command name.
+
+### 3. Verify
 
 ```bash
-scripts/install-dev.sh --check        # read-only state report — installs nothing
-scripts/install-dev.sh --dry-run      # print every command a real run would execute
-scripts/install-dev.sh --no-model     # skip the model download
-scripts/install-dev.sh --no-skill     # skip the agent skill
-scripts/install-dev.sh --revert       # back to upstream fastedits from PyPI (also removes the managed clone + agent skill)
-fastedit init                         # (re)install the agent skill from the installed package
+~/.local/bin/fastedit --version   # fastedit 0.8.0+fork or later, with the +fork suffix
+~/.local/bin/fastedit doctor
 ```
 
-**Unattended install** (default clone and Claude Code skill paths): download the script completely before running it, and choose the grammar pack explicitly. Omit `--no-model` for a first install that needs the merge model.
+If `fastedit` alone is not found, add `~/.local/bin` to your PATH (`uv tool update-shell`).
+
+### 4. Update
+
+Run the same line from step 2 again. `fastedit` prints a notice when `main` has a newer release; `FASTEDIT_NO_UPDATE_CHECK=1` turns that off.
+
+### Local install, from a checkout
+
+The same script works locally. From a clone of this repo it installs that working tree, as a built copy:
 
 ```bash
-(
-  set -e
-  tmp=$(mktemp -d)
-  trap 'rm -f "$tmp/install-dev.sh"; rmdir "$tmp"' EXIT
-  curl -fsSL https://raw.githubusercontent.com/Emasoft/fastedit/main/scripts/install-dev.sh -o "$tmp/install-dev.sh"
-  bash "$tmp/install-dev.sh" --all-grammars yes --no-model </dev/null
-  command -v fastedit
-  fastedit --version
-  cmp "$HOME/.fastedit/src/skills/fastedit/SKILL.md" "$HOME/.claude/skills/fastedit/SKILL.md"
-)
+git clone https://github.com/Emasoft/fastedit
+fastedit/scripts/install-fork.sh
 ```
 
-This example reuses any existing model cache. The final `cmp` fails if the installed skill is missing or stale, even when the installer itself only warned. Use the same `bash -s --` flag syntax for the streaming one-liner, for example `curl -fsSL <same URL> | bash -s -- --check`.
+### Developer install
 
-`--check` reports the current state without touching anything: installed `fastedits` per method, which `fastedit` binary wins on PATH and what `fastedit --version` reports on it, model caches (VALID/STALE), the grammar pack, whether the installed agent skill matches its source, the local clone, and whether `main` exists on the fork remote. It needs no `npx` and works offline (an unreachable remote is a warning, not a failure).
+`scripts/install-fork-dev.sh` does everything above and then installs the development libraries and dependencies (pytest, ruff, the extras) into the checkout's `.venv`. It also works both ways:
 
-Run the script from inside a fastedit checkout instead, and that working tree is the install source: no managed clone is created, `--ref` has no effect, and `--revert` never touches your checkout. That install is a built copy too, so it does not follow later edits to the tree. Add `--dev` to install the tree editable instead: the user-wide `fastedit` then runs the live working tree, uncommitted edits included, and the installer warns about it. `--ref` names the branch a managed clone tracks (default `main`).
+```bash
+# local, from a clone
+fastedit/scripts/install-fork-dev.sh
 
-### Grammars: the one question the installer asks
-
-By default the script installs **every extra this platform can install** — `mlx,mcp` on Apple Silicon, `vllm,mcp` on Linux with an NVIDIA driver, `mcp` elsewhere — because an extras-less install leaves the downloaded merge model unloadable. On top of that it asks one yes/no question:
-
-```
-Install all grammars? (offline 173-language tree-sitter pack — every tree-sitter-supported format works) [Y/n]
+# remote: clones the fork to ~/.fastedit/dev first
+curl -fsSL https://raw.githubusercontent.com/Emasoft/fastedit/main/scripts/install-fork-dev.sh | bash
 ```
 
-**Enter = yes.** Answering yes adds the `all-grammars` extra, so every tree-sitter-supported language resolves offline (see "Supported languages" below). Answer `n`, or pre-answer with `--all-grammars no` to skip the pack. In non-interactive runs (CI, piped stdin) there is no prompt: all grammars default **on**, and the installer says so in one line — pass `--all-grammars no` to opt out. `--revert` never asks and never installs the pack.
+### Options
 
-After installing, the installer verifies the grammar axis honestly via the tool's own Python and warns if the pack was selected but is missing.
+```bash
+scripts/install-fork.sh --check        # read-only report of what is installed; changes nothing
+scripts/install-fork.sh --dry-run      # print the commands without running them
+scripts/install-fork.sh --no-skill     # do not install the agent skill
+scripts/install-fork.sh --ref BRANCH   # remote install from another branch
+scripts/install-fork.sh --dev          # from a checkout: editable install, runs your live tree
+scripts/install-fork.sh --revert       # remove the fork and go back to upstream fastedits
+```
 
-Add `--dry-run` to any of the above to see the commands without running them.
+With the one-liner, pass options after `bash -s --`, for example `curl -fsSL <same URL> | bash -s -- --check`. To read the script before running it, download it first and run the file.
 
 ### Pointing at an external LLM server
 
@@ -175,12 +170,11 @@ To hack on FastEdit, clone the repo and run it from the checkout, so your change
 
 ```bash
 git clone https://github.com/Emasoft/fastedit && cd fastedit
-uv sync --extra mlx --extra mcp --extra all-grammars   # extras are platform-marked; resolves everywhere
+scripts/install-fork-dev.sh                            # the fork, plus the development dependencies
 uv run pytest -q                                       # hermetic default tier
-scripts/install-dev.sh --dev                           # editable install of your working tree (the user-wide fastedit then runs it live)
 ```
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for the three test tiers, linting, the PR workflow, and how `scripts/install-dev.sh` works (install source, preflight/sweep/postflight, model-cache handling, per-platform extras).
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the three test tiers, linting, the PR workflow, and how `scripts/install-fork.sh` works (install source, preflight/sweep/postflight, model-cache handling, per-platform extras).
 
 ## CLI
 
@@ -341,7 +335,7 @@ fastedit init                                                     # preferred: s
 npx --yes skills add "<repo>/skills/fastedit" -g -a claude-code -y      # contributors working from a clone of this repo
 ```
 
-Installed automatically by `scripts/install-dev.sh` from the same clone the package comes from (`skills/fastedit`), then checked byte for byte against the installed `~/.claude/skills/fastedit/SKILL.md`; pass `--no-skill` to skip, and `--revert` removes it again.
+Installed automatically by `scripts/install-fork.sh` from the same clone the package comes from (`skills/fastedit`), then checked byte for byte against the installed `~/.claude/skills/fastedit/SKILL.md`; pass `--no-skill` to skip, and `--revert` removes it again.
 
 ## The model
 
@@ -388,7 +382,7 @@ Per-language model accuracy (156-example benchmark):
 
 **Default install** (hard dependencies, wired by file extension): Python, JavaScript, TypeScript/TSX, Rust, Go, Java, C, C++, Ruby, Swift, Kotlin, C#, PHP, Elixir — plus the core formats HTML, XML/SVG/DTD, Markdown, JSON, YAML, CSS, Bash, TOML, SQL, and Dockerfile (26 grammars wired by extension).
 
-**With the `all-grammars` extra** (the installer's grammar question, or `--all-grammars yes`): Scala, Lua, Perl, Julia, Zig, Svelte, GraphQL, HCL/Terraform, Make, Nix, and every language in the bundled tree-sitter pack resolve on explicit `language=` requests (verified against the e2e census in `tests/golden/pack_census.json`).
+**With the `all-grammars` extra** (always installed by `scripts/install-fork.sh`): Scala, Lua, Perl, Julia, Zig, Svelte, GraphQL, HCL/Terraform, Make, Nix, and every language in the bundled tree-sitter pack resolve on explicit `language=` requests (verified against the e2e census in `tests/golden/pack_census.json`).
 
 ## Testing
 

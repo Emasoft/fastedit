@@ -1,4 +1,4 @@
-"""Contract tests for scripts/install-dev.sh — the one installer.
+"""Contract tests for scripts/install-fork.sh — the one installer.
 
 The ONE install shape is an editable install from a local clone: running the
 script inside a fastedit checkout installs THAT working tree; a standalone
@@ -31,12 +31,18 @@ from pathlib import Path
 
 import pytest
 
-SCRIPT = Path(__file__).resolve().parent.parent / "scripts" / "install-dev.sh"
+SCRIPT = Path(__file__).resolve().parent.parent / "scripts" / "install-fork.sh"
 REPO_ROOT = SCRIPT.parent.parent
 FORK_URL = "https://github.com/Emasoft/fastedit"
 # The fork's INSTALLABLE branch: its default branch on GitHub, the one every
 # user-facing one-liner and the managed clone track.
 INSTALLABLE_BRANCH = "main"
+
+
+@pytest.fixture(autouse=True)
+def _installer_test_mode(monkeypatch) -> None:
+    """--no-model and --all-grammars no are refused outside this repo's own tests."""
+    monkeypatch.setenv("FASTEDIT_INSTALL_TESTING", "1")
 
 
 def run(*args: str, env_extra: dict | None = None, script: Path = SCRIPT) -> subprocess.CompletedProcess[str]:
@@ -96,7 +102,7 @@ def _npx_lines(stdout: str) -> list[list[str]]:
 
 
 def _platform_extras() -> str:
-    """The bare platform extras install-dev.sh auto-selects for THIS platform.
+    """The bare platform extras install-fork.sh auto-selects for THIS platform.
 
     Mirrors detect_backend_extra in the script, which installs EVERY extra this
     platform can actually install (owner directive: a default install must not
@@ -206,6 +212,7 @@ def _run_with_pty_stdin(feed: bytes, env: dict[str, str], *args: str) -> subproc
     exits: closing it early makes the slave's read fail instead of delivering
     buffered input, which would silently flip the answer to the Enter default.
     """
+    env = {**env, "FASTEDIT_INSTALL_TESTING": "1"}
     pty = pytest.importorskip("pty")
     master, slave = pty.openpty()
     try:
@@ -426,7 +433,7 @@ class TestInstallDevScriptExists:
         """The installer ships in the repo and is directly runnable."""
         assert SCRIPT.is_file()
         mode = SCRIPT.stat().st_mode
-        assert mode & stat.S_IXUSR, "install-dev.sh must be executable"
+        assert mode & stat.S_IXUSR, "install-fork.sh must be executable"
 
 
 class TestInstallDevDryRun:
@@ -494,7 +501,8 @@ class TestInstallDevDryRun:
         result = run("-h")
         assert result.returncode == 0, result.stderr
         assert "--dev" in result.stdout
-        assert "--all-grammars" in result.stdout
+        assert "full tree-sitter grammar pack" in result.stdout
+        assert "--no-model" not in result.stdout and "--all-grammars" not in result.stdout
 
     def test_usage_names_the_managed_clone_and_the_dev_option(self) -> None:
         """-h speaks the managed-clone vocabulary: --ref tracks the managed
@@ -563,7 +571,7 @@ class TestManagedCloneStandalone:
         """A runnable copy of the installer in a neutral dir (no pyproject.toml
         beside it), so the script resolves HAVE_LOCAL_TREE=0. copyfile would
         drop the exec bit, so 0o755 is re-applied."""
-        script_copy = tmp_path / "standalone" / "install-dev.sh"
+        script_copy = tmp_path / "standalone" / "install-fork.sh"
         script_copy.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(SCRIPT, script_copy)
         script_copy.chmod(0o755)
@@ -733,21 +741,26 @@ class TestAllGrammarsFlag:
         assert "non-interactive" not in result.stdout + result.stderr
 
     def test_non_tty_default_enables_all_grammars_with_a_notice(self) -> None:
-        """Piped stdin: no prompt is asked; all grammars default ON, with a notice saying so."""
+        """No flag: the full grammar pack is installed, with no question and no opt-out hint."""
         result = run("--dry-run")
         assert result.returncode == 0, result.stderr
-        assert "non-interactive: all grammars enabled by default" in result.stderr
-        assert "pass --all-grammars no to skip" in result.stderr
+        assert "--all-grammars no" not in result.stdout + result.stderr
         assert spec_argv(result.stdout, "uv tool install ") == _checkout_spec(
             _with_all_grammars(_platform_extras())
         )
 
-    def test_all_grammars_no_skips_the_model_pull_with_empty_extras(self) -> None:
-        """--extras "" --all-grammars no: bare spec, model pull skipped because no backend."""
-        result = run("--extras", "", "--all-grammars", "no", "--dry-run")
+    def test_the_model_is_pulled_even_without_a_backend(self) -> None:
+        """The fork installer always installs the model, whatever the extras are."""
+        result = run("--extras", "", "--dry-run")
         assert result.returncode == 0, result.stderr
-        assert spec_argv(result.stdout, "uv tool install ") == _checkout_spec("")
-        assert "fastedit pull --model" not in result.stdout
+        assert "fastedit pull --model" in result.stdout
+
+    @pytest.mark.parametrize("flags", [["--no-model"], ["--all-grammars", "no"]])
+    def test_skipping_the_model_or_the_grammars_is_refused(self, monkeypatch, flags) -> None:
+        monkeypatch.delenv("FASTEDIT_INSTALL_TESTING")
+        result = run("--dry-run", *flags)
+        assert result.returncode == 1
+        assert "always installs" in result.stderr
 
     def test_all_grammars_rejects_an_invalid_value(self) -> None:
         """--all-grammars only accepts yes|no (y/n aliases included)."""
@@ -784,31 +797,9 @@ class TestAllGrammarsPrompt:
     """
 
     def test_enter_defaults_to_yes(self, isolated_install) -> None:
-        """A bare Enter at the grammars prompt means yes: the grammar pack joins the install."""
+        """On a terminal there is no grammar question: the pack is always installed."""
         env, tool_dir = isolated_install
-        r = _run_with_pty_stdin(b"\n", env)  # grammars -> Enter (yes)
-        assert r.returncode == 0, f"stdout:\n{r.stdout}\nstderr:\n{r.stderr}"
-        assert "Install all grammars?" in r.stderr
-        assert spec_argv(r.stdout, "uv tool install ") == _checkout_spec(
-            _with_all_grammars(_platform_extras())
-        )
-        assert (tool_dir / "fastedits").is_dir()
-
-    def test_no_answers_no(self, isolated_install) -> None:
-        """Answering n skips the pack."""
-        env, tool_dir = isolated_install
-        r = _run_with_pty_stdin(b"n\n", env)  # grammars -> n
-        assert r.returncode == 0, f"stdout:\n{r.stdout}\nstderr:\n{r.stderr}"
-        assert "Install all grammars?" in r.stderr
-        assert spec_argv(r.stdout, "uv tool install ") == _checkout_spec(_platform_extras())
-        assert (tool_dir / "fastedits").is_dir()
-
-    def test_explicit_flag_suppresses_the_prompt(self, isolated_install) -> None:
-        """--all-grammars yes must never ask, even on a TTY."""
-        env, tool_dir = isolated_install
-        # The grammars question is pre-answered by the flag, so the script
-        # reads nothing from stdin at all.
-        r = _run_with_pty_stdin(b"", env, "--all-grammars", "yes")
+        r = _run_with_pty_stdin(b"", env)
         assert r.returncode == 0, f"stdout:\n{r.stdout}\nstderr:\n{r.stderr}"
         assert "Install all grammars?" not in r.stdout + r.stderr
         assert spec_argv(r.stdout, "uv tool install ") == _checkout_spec(
@@ -816,6 +807,25 @@ class TestAllGrammarsPrompt:
         )
         assert (tool_dir / "fastedits").is_dir()
 
+    def test_no_answers_no(self, isolated_install) -> None:
+        """Typing n changes nothing: nobody is asked."""
+        env, tool_dir = isolated_install
+        r = _run_with_pty_stdin(b"n\n", env)
+        assert r.returncode == 0, f"stdout:\n{r.stdout}\nstderr:\n{r.stderr}"
+        assert spec_argv(r.stdout, "uv tool install ") == _checkout_spec(
+            _with_all_grammars(_platform_extras())
+        )
+        assert (tool_dir / "fastedits").is_dir()
+
+    def test_explicit_flag_suppresses_the_prompt(self, isolated_install) -> None:
+        """--all-grammars yes is still accepted."""
+        env, tool_dir = isolated_install
+        r = _run_with_pty_stdin(b"", env, "--all-grammars", "yes")
+        assert r.returncode == 0, f"stdout:\n{r.stdout}\nstderr:\n{r.stderr}"
+        assert spec_argv(r.stdout, "uv tool install ") == _checkout_spec(
+            _with_all_grammars(_platform_extras())
+        )
+        assert (tool_dir / "fastedits").is_dir()
 
 class TestModelCachePreflight:
     """Preflight cache detection: VALID caches are kept, STALE (partial) ones removed."""
@@ -1360,7 +1370,7 @@ class TestCheckMode:
         assert result.returncode == 0, result.stderr
         out = result.stdout
         assert f"branch '{INSTALLABLE_BRANCH}' exists on the fork remote" in out
-        assert f"{FORK_URL}@{INSTALLABLE_BRANCH}" in out
+        assert "scripts/install-fork.sh" in out
 
     def test_check_with_dry_run_is_a_clean_error(self) -> None:
         """--check --dry-run is a contradiction; the script says so and exits non-zero."""
@@ -1396,14 +1406,14 @@ class TestSuccessFooter:
     """The footer a SUCCESSFUL real install prints: the from-scratch one-liners
     and the install note. Hermetic via the stubbed toolchain."""
 
-    def test_real_run_prints_the_uvx_one_liner(self, tmp_path: Path) -> None:
+    def test_real_run_offers_no_second_install_method(self, tmp_path: Path) -> None:
         home = tmp_path / "footer-home"
         home.mkdir()
         env = {**_stub_toolchain(tmp_path), "HOME": str(home)}
         result = run("--ref", "feat/create-file", "--no-model", env_extra=env)
         assert result.returncode == 0, result.stderr
         assert (
-            f"uvx --from 'fastedits[mcp] @ git+{FORK_URL}@{INSTALLABLE_BRANCH}' fastedit --help"
+            "scripts/install-fork.sh | bash"
         ) in result.stdout
 
     def test_real_run_prints_the_pinned_curl_one_liner(self, tmp_path: Path) -> None:
@@ -1412,7 +1422,7 @@ class TestSuccessFooter:
         env = {**_stub_toolchain(tmp_path), "HOME": str(home)}
         result = run("--ref", "feat/create-file", "--no-model", env_extra=env)
         assert result.returncode == 0, result.stderr
-        assert f"curl -fsSL https://raw.githubusercontent.com/Emasoft/fastedit/{INSTALLABLE_BRANCH}/scripts/install-dev.sh | bash" in result.stdout
+        assert f"curl -fsSL https://raw.githubusercontent.com/Emasoft/fastedit/{INSTALLABLE_BRANCH}/scripts/install-fork.sh | bash" in result.stdout
 
     def test_real_run_mentions_fastedit_version_for_verification(self, tmp_path: Path) -> None:
         home = tmp_path / "footer-home"
@@ -1445,7 +1455,7 @@ class TestSuccessFooter:
         out = result.stdout
         assert "Install from scratch on another machine" not in out
         assert "== install from scratch (no clone needed) ==" in out
-        assert f"uvx --from 'fastedits[mcp] @ git+{FORK_URL}@{INSTALLABLE_BRANCH}' fastedit --help" in out
+        assert "scripts/install-fork.sh | bash" in out
 
     def test_footer_is_suppressed_in_revert_mode(self, tmp_path: Path) -> None:
         home = tmp_path / "revert-home"
@@ -1453,7 +1463,7 @@ class TestSuccessFooter:
         env = {**_stub_toolchain(tmp_path), "HOME": str(home)}
         result = run("--revert", "--no-model", env_extra=env)
         assert result.returncode == 0, result.stderr
-        assert "uvx --from" not in result.stdout
+        assert "scripts/install-fork.sh | bash" not in result.stdout
 
 
 class TestPipedRun:
@@ -1502,7 +1512,7 @@ class TestPipedRun:
         proj = tmp_path / "proj"
         (proj / "scripts").mkdir(parents=True)
         (proj / "pyproject.toml").write_text("[project]\nname = \"other\"\n", encoding="utf-8")
-        copy = proj / "scripts" / "install-dev.sh"
+        copy = proj / "scripts" / "install-fork.sh"
         copy.write_text(SCRIPT.read_text(encoding="utf-8"), encoding="utf-8")
         result = subprocess.run(
             ["bash", str(copy), "--check"],
@@ -1544,7 +1554,7 @@ class TestCheckoutInstallWarning:
         """A standalone copy installs the managed clone, so it prints no warning."""
         home = tmp_path / "warn-home"
         home.mkdir()
-        script_copy = tmp_path / "standalone" / "install-dev.sh"
+        script_copy = tmp_path / "standalone" / "install-fork.sh"
         script_copy.parent.mkdir()
         shutil.copyfile(SCRIPT, script_copy)
         script_copy.chmod(0o755)
@@ -1598,3 +1608,66 @@ class TestInstalledBinaryCheck:
         result = run("--ref", "feat/create-file", "--no-model", env_extra=env)
         assert result.returncode == 0, result.stderr
         assert "verified: installed fastedit at" in result.stdout
+
+
+class TestBackendFailureKeepsGrammars:
+    """If the MLX or vLLM install fails, the fallback install still carries the grammar pack."""
+
+    def test_the_fallback_install_keeps_all_grammars(self, tmp_path: Path) -> None:
+        if not any(extra in _platform_extras() for extra in ("mlx", "vllm")):
+            pytest.skip("this platform has no backend extra to fail")
+        home = tmp_path / "home"
+        home.mkdir()
+        env = {**_stub_toolchain(tmp_path), "HOME": str(home)}
+        log = tmp_path / "uv-installs.log"
+        (tmp_path / "stub-bin" / "uv").write_text(
+            "#!/bin/bash\n"
+            '[[ "$1" == "--version" ]] && { echo "uv 0.12.12 (stub)"; exit 0; }\n'
+            f'if [[ "$1 $2" == "tool install" ]]; then echo "$*" >> {log}; '
+            '  case "$*" in *mlx*|*vllm*) exit 1 ;; esac; fi\n'
+            "exit 0\n"
+        )
+        result = run("--ref", "feat/create-file", "--no-model", env_extra=env)
+        assert result.returncode == 0, result.stderr
+        installs = log.read_text().splitlines()
+        assert len(installs) == 2, installs
+        assert "all-grammars" in installs[1] and "mlx" not in installs[1] and "vllm" not in installs[1]
+
+
+DEV_SCRIPT = SCRIPT.with_name("install-fork-dev.sh")
+
+
+def _run_dev(*args: str, stdin_script: bool = False, env_extra: dict | None = None):
+    env = {**os.environ, "FASTEDIT_INSTALL_TESTING": "1", **(env_extra or {})}
+    if stdin_script:  # the remote form: the script arrives on stdin, no checkout beside it
+        return subprocess.run(
+            ["bash", "-s", "--", *args], input=DEV_SCRIPT.read_text(), capture_output=True,
+            text=True, timeout=120, env=env, check=False,
+        )
+    return subprocess.run(
+        [str(DEV_SCRIPT), *args], capture_output=True, text=True, timeout=120, env=env, check=False,
+    )
+
+
+class TestInstallForkDev:
+    def test_local_dry_run_plans_the_fork_install_then_uv_sync(self) -> None:
+        result = _run_dev("--dry-run", "--no-model")
+        assert result.returncode == 0, result.stderr
+        assert "FORK developer installer" in result.stdout
+        assert "uv tool install" in result.stdout and "uv sync" in result.stdout
+
+    def test_local_run_rejects_ref(self) -> None:
+        result = _run_dev("--dry-run", "--ref", "some-branch")
+        assert result.returncode != 0
+        assert "--ref" in result.stderr
+
+    @pytest.mark.parametrize("mode", ["--check", "--revert"])
+    def test_remote_check_and_revert_do_not_clone_or_pull(self, tmp_path: Path, mode: str) -> None:
+        result = _run_dev(mode, "--dry-run", stdin_script=True, env_extra={"FASTEDIT_DEV_DIR": str(tmp_path / "dev")})
+        assert "git clone" not in result.stdout and "git -C" not in result.stdout
+        assert not (tmp_path / "dev").exists()
+
+    def test_remote_ref_selects_that_branch(self, tmp_path: Path) -> None:
+        result = _run_dev("--dry-run", "--ref", "feat/x", stdin_script=True, env_extra={"FASTEDIT_DEV_DIR": str(tmp_path / "dev")})
+        assert result.returncode == 0, result.stderr
+        assert "git clone --branch feat/x" in result.stdout

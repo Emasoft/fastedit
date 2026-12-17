@@ -1694,7 +1694,7 @@ class TestArgparseRegistration:
         """Top-level --help points at the installer, the doctor, and MCP setup."""
         result = run_cli("--help")
         assert result.returncode == 0
-        assert "scripts/install-dev.sh" in result.stdout
+        assert "scripts/install-fork.sh" in result.stdout
         assert "fastedit doctor" in result.stdout
         assert "fastedit mcp-install" in result.stdout
 
