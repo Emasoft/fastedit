@@ -2,6 +2,13 @@
 
 All notable changes to FastEdit are documented in this file. Format: [Keep a Changelog](https://keepachangelog.com/).
 
+## 0.8.0+fork — 2026-12-17
+
+### Changed
+- **The installer is now `scripts/install-fork.sh`**, and it always installs the merge model and the full tree-sitter grammar pack. It is the only supported way to install the fork. `scripts/install-dev.sh` installs nothing anymore and prints the new commands.
+- **New `scripts/install-fork-dev.sh`:** the same install plus the development dependencies. Both scripts run remotely or from a checkout.
+- **Release numbers carry a `+fork` suffix**, so they cannot be confused with upstream's, and the package is marked `Private :: Do Not Upload` so PyPI refuses it.
+
 ## 0.7.6 — 2026-12-16
 
 ### Fixed

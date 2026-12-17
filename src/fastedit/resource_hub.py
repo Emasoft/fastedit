@@ -36,7 +36,7 @@ THE GOVERNOR
 OBSERVABILITY
     While held, each slot carries a JSON state file
     ``state/<kind>-<slot>.json`` ({pid, argv, file, started_epoch}) so
-    ``fastedit doctor`` and ``install-dev.sh --check`` can report who holds
+    ``fastedit doctor`` and ``install-fork.sh --check`` can report who holds
     what. ``read_hub_state()`` filters out (and prunes) holders whose pid is
     dead — a crashed holder's flock dies with it, but its state file would
     otherwise linger as a ghost.
@@ -370,6 +370,7 @@ def _state_file_for(kind: str, slot: int) -> Path:
 
 def _open_and_lock(slot_file: Path) -> int:
     """Open (or create) *slot_file* and take its kernel lock, non-blocking."""
+    # ubs:ignore -- 0o666 is the open() default; the process umask narrows it, and the slot files sit in the user's own hub directory
     fd = os.open(slot_file, os.O_RDWR | os.O_CREAT, 0o666)
     try:
         if fcntl is not None:

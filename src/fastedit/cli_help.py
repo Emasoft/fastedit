@@ -454,7 +454,7 @@ def _commands_section() -> Section:
 _QUICKSTART = Section(
     "QUICKSTART",
     (
-        "  1. Install the fork with its installer, scripts/install-dev.sh (see its --help).",
+        "  1. Install the fork with its installer, scripts/install-fork.sh (see its --help).",
         "     Not on PyPI: 'fastedits' there is upstream's, not this fork.",
         "  2. The installer downloads the merge model (1.8 GB, cached); to fetch it again:",
         "       fastedit pull --model mlx-8bit     (Apple Silicon)",
@@ -616,7 +616,7 @@ _TROUBLESHOOTING = Section(
 _INSTALL_UPDATE = Section(
     "INSTALL & UPDATE",
     (
-        "  Install or update this fork: re-run scripts/install-dev.sh (the README has",
+        "  Install or update this fork: re-run scripts/install-fork.sh (the README has",
         "  the curl one-liner). It tracks main and reinstalls from a managed clone.",
         "  Not on PyPI: 'fastedits' there is upstream's. Back to upstream: --revert.",
         "  Model: fastedit pull --model mlx-8bit (1.8 GB) or fastedit pull --model bf16",
@@ -627,7 +627,7 @@ _INSTALL_UPDATE = Section(
         "  --scope project.",
         "  Agent skill: fastedit init installs the agent skill (npx skills add, global,",
         "  claude-code by default; --skill-agent targets another agent).",
-        "  Verify or repair: fastedit doctor. Upgrade: re-run scripts/install-dev.sh;",
+        "  Verify or repair: fastedit doctor. Upgrade: re-run scripts/install-fork.sh;",
         "  fastedit prints a notice when main has a newer release.",
     ),
 )

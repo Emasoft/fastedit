@@ -39,7 +39,7 @@ from pathlib import Path
 
 RELEASE_URL = "https://raw.githubusercontent.com/Emasoft/fastedit/main/pyproject.toml"
 INSTALL_COMMAND = (
-    "curl -fsSL https://raw.githubusercontent.com/Emasoft/fastedit/main/scripts/install-dev.sh | bash"
+    "curl -fsSL https://raw.githubusercontent.com/Emasoft/fastedit/main/scripts/install-fork.sh | bash"
 )
 CACHE_TTL_S = 24 * 60 * 60  # 24 h
 CACHE_PATH = Path.home() / ".cache" / "fastedit" / "update-check.json"
@@ -58,7 +58,8 @@ def _parse_version(v: str) -> tuple[int, ...]:
     Anything non-numeric (e.g. ``0.2.6rc1``) collapses to the numeric prefix
     so ``0.2.6rc1`` < ``0.2.6``, which is the conservative direction."""
     parts: list[int] = []
-    for chunk in v.split("."):
+    # The fork's releases carry a local suffix ("0.8.0+fork"); compare the numbers.
+    for chunk in v.split("+", 1)[0].split("."):
         num = ""
         for ch in chunk:
             if ch.isdigit():

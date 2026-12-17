@@ -12,7 +12,7 @@ Extras are platform-marked in `pyproject.toml`, so this same command works every
 
 Concurrent-instance safety lives in `src/fastedit/file_lock.py` — read its module docstring before touching the edit path: the lock file is never unlinked (release is unlock + close only, dodging the unlink race) and acquisition is reentrant per process, so nested acquires can't self-deadlock.
 
-Run the CLI under development as `uv run fastedit ...` or `.venv/bin/fastedit ...` (the repo's own virtual environment). Do not run `scripts/install-dev.sh --dev` from your checkout just to try a change: it installs the user-wide `fastedit` editable from that checkout, so every agent and shell on the machine then runs your live, possibly uncommitted tree (the installer warns about this on stderr, issue 44). Without `--dev` a checkout install is a built copy and safe. If that happened, re-run the installer one-liner from `main`, or `--revert`.
+Run the CLI under development as `uv run fastedit ...` or `.venv/bin/fastedit ...` (the repo's own virtual environment). Do not run `scripts/install-fork.sh --dev` from your checkout just to try a change: it installs the user-wide `fastedit` editable from that checkout, so every agent and shell on the machine then runs your live, possibly uncommitted tree (the installer warns about this on stderr, issue 44). Without `--dev` a checkout install is a built copy and safe. If that happened, re-run the installer one-liner from `main`, or `--revert`.
 
 `.scratch/` holds pytest output (temp trees of the suite). It is gitignored and safe to delete.
 
@@ -39,7 +39,11 @@ uv run ruff check .
 
 (`tests/golden/**` is excluded from ruff — those are committed data fixtures that deliberately contain syntax defects.)
 
-## The installer: `scripts/install-dev.sh`
+## Releases
+
+This is a fork that shares its package name with upstream. Every release version carries the `+fork` suffix in `pyproject.toml` (for example `0.8.0+fork`), and the `Private :: Do Not Upload` classifier must stay: it makes PyPI refuse an upload. Never publish this fork to PyPI.
+
+## The installer: `scripts/install-fork.sh`
 
 This fork is not published to PyPI: the `fastedits` name there is upstream's, and this script **is** the fork's distribution mechanism. The one-liner builds and installs from a managed clone; run from a checkout, the script installs a built copy of that tree (add `--dev` for an editable install). There is also a revert:
 
@@ -57,7 +61,7 @@ The one question the installer asks:
 Install all grammars? (offline 173-language tree-sitter pack — every tree-sitter-supported format works) [Y/n]
 ```
 
-**Enter = yes**; answering yes appends the `all-grammars` extra. In non-interactive runs there is no prompt: all grammars default **on** and the installer says so in one line. `--all-grammars yes|no` pre-answers it; `--revert` never asks and never installs the pack.
+There is no question and no opt-out: the `all-grammars` extra is always installed, and so is the merge model. `--no-model` and `--all-grammars no` are refused unless `FASTEDIT_INSTALL_TESTING=1`, which exists for this repo's tests and container checks. `--revert` installs neither.
 
 ### Preflight, sweep, postflight
 
@@ -71,7 +75,7 @@ It then **sweeps** every install method (uv tool, pipx, pip) before installing, 
 
 ### Extras, platform mapping, model
 
-By default the script installs **every extra this platform can install** — `mlx,mcp` on Darwin/arm64, `vllm,mcp` on Linux with an NVIDIA driver, `mcp` elsewhere — because the extras are not co-installable across platforms and an extras-less install leaves the downloaded merge model unloadable. `--extras LIST` overrides this; `--extras ""` installs bare and skips the model pull. The model pull itself (`fastedit pull`) picks `mlx-8bit` on Apple Silicon and `bf16` on Linux/GPU; `--no-model` skips the 1.8 GB `mlx-8bit` download (the stale-cache cleanup still runs).
+By default the script installs **every extra this platform can install** — `mlx,mcp` on Darwin/arm64, `vllm,mcp` on Linux with an NVIDIA driver, `mcp` elsewhere — because the extras are not co-installable across platforms and an extras-less install leaves the downloaded merge model unloadable. `--extras LIST` overrides this; the model is pulled either way. The model pull itself (`fastedit pull`) picks `mlx-8bit` on Apple Silicon and `bf16` on Linux/GPU; `--no-model` skips the 1.8 GB `mlx-8bit` download (the stale-cache cleanup still runs).
 
 ### Cross-platform notes
 
@@ -86,5 +90,5 @@ By default the script installs **every extra this platform can install** — `ml
 
 1. Branch from the current default branch and keep the change focused.
 2. Make `uv run ruff check .` and `uv run pytest -q` green; run `uv run pytest -m llm` if you touched anything on the model path.
-3. If you changed `scripts/install-dev.sh`, add or adjust its contract tests in `tests/test_install_dev_script.py` — they drive the real script, so keep real-run cases hermetic (stubbed `uv`/`pipx`/`fastedit` on PATH, `HOME` pointed at a temp dir, an explicit `--ref` so no network call is made).
-4. Push your branch and open a PR against `main` of the fork's repo. Running `scripts/install-dev.sh` from your clone installs a built copy of your working tree, so it tests your branch end-to-end (add `--dev` only if you want the editable, live-tree install). The fork is never published to PyPI.
+3. If you changed `scripts/install-fork.sh`, add or adjust its contract tests in `tests/test_install_fork_script.py` — they drive the real script, so keep real-run cases hermetic (stubbed `uv`/`pipx`/`fastedit` on PATH, `HOME` pointed at a temp dir, an explicit `--ref` so no network call is made).
+4. Push your branch and open a PR against `main` of the fork's repo. Running `scripts/install-fork.sh` from your clone installs a built copy of your working tree, so it tests your branch end-to-end (add `--dev` only if you want the editable, live-tree install). The fork is never published to PyPI.
