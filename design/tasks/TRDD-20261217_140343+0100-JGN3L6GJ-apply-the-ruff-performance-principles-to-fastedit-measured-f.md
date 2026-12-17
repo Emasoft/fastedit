@@ -1,0 +1,26 @@
+---
+trdd-id: JGN3L6GJ
+title: Apply the Ruff performance principles to fastedit, measured first
+column: todo
+status: tasked
+created: 2026-12-17T14:03:43+0100
+updated: 2026-12-17T14:03:43+0100
+current-owner: main-agent@fastedit
+created-by: main-agent@fastedit
+task-type: refactor
+min-approval-requirement: none
+assignee: main-agent@fastedit
+mandate: true
+mandated-by: none
+approved: true
+approval-judge: main-agent@fastedit
+approval-datetime: 2026-12-17T14:03:43+0100
+---
+
+# Apply the Ruff performance principles to fastedit, measured first
+
+User order 2026-12-17, verbatim: i added a skill that focus on the performance techniques of ruff, the ones that you need to implement to improve the performances: /optimize-rust-code-using-ruff-techniques. Then: programming principles are universal. So the principles apply to this Python project: profile before changing, compact data layouts, fewer allocations and repeated parses, deterministic caching of expensive results, bounded parallelism, benchmark before and after, preserve behavior. Start by loading the skill, profiling the real hot paths (CLI start-up time, tldr calls in delete and rename, tree-sitter parsing of large files, model-merge chunking), and write down measured numbers in this card before changing code.
+
+## Approval log
+
+- 2026-12-17T14:03:43+0100 — MANDATE issued by main-agent@fastedit (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
