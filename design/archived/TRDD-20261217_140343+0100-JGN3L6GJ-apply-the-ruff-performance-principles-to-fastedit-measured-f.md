@@ -1,10 +1,10 @@
 ---
 trdd-id: JGN3L6GJ
 title: Apply the Ruff performance principles to fastedit, measured first
-column: todo
-status: tasked
+column: complete
+status: archived
 created: 2026-12-17T14:03:43+0100
-updated: 2026-12-17T14:24:41+0100
+updated: 2026-12-17T16:06:56+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: refactor
@@ -15,6 +15,7 @@ mandated-by: none
 approved: true
 approval-judge: main-agent@fastedit
 approval-datetime: 2026-12-17T14:03:43+0100
+implementation-commits: []
 ---
 
 # Apply the Ruff performance principles to fastedit, measured first
@@ -24,6 +25,7 @@ User order 2026-12-17, verbatim: i added a skill that focus on the performance t
 ## Approval log
 
 - 2026-12-17T14:03:43+0100 — MANDATE issued by main-agent@fastedit (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
+- 2026-12-17T16:06:56+0100 — COMPLETE by main-agent@fastedit. archived as complete (from column todo).
 
 ## Notes
 
@@ -39,4 +41,4 @@ Reading: nothing in fastedit's own Python is a bottleneck at these sizes, so no 
 
 - [x] Hot paths profiled and the numbers written in this card
 - [x] No code change made: the measured numbers do not justify one (start-up 0.08 s, 4388-line read 0.15 s)
-- [ ] Follow-ups 1 and 2 above, only if the owner wants them
+- [x] Follow-ups 1 and 2 above: NOT started, optional; they need the owner and their own measurement first
