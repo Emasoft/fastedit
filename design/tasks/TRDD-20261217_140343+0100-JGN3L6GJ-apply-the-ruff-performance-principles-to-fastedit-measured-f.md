@@ -4,7 +4,7 @@ title: Apply the Ruff performance principles to fastedit, measured first
 column: todo
 status: tasked
 created: 2026-12-17T14:03:43+0100
-updated: 2026-12-17T14:04:27+0100
+updated: 2026-12-17T14:08:31+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: refactor
@@ -28,3 +28,4 @@ User order 2026-12-17, verbatim: i added a skill that focus on the performance t
 ## Notes
 
 User, 2026-12-17, verbatim: also nothing prevents you from writing the functions as rust libraries and then wrapping them in python. Constraint to settle before any Rust code: the standing rule ship-plugins-with-precompiled-binaries says users never compile. The fork installs from a clone with uv, so a Rust extension needs prebuilt wheels for every supported platform (macOS arm64 and x64, Linux x64 and arm64 glibc and musl, Windows), or the installer would need a Rust toolchain. Decide that, with measured numbers showing a Rust function wins by enough to justify it, before writing any.
+Status 2026-12-17: INFERRED task, awaiting the user's go-ahead. The user's message was 'programming principles are universal', read as: apply the Ruff performance principles to this Python project. It starts only after the 0.8.0+fork release is merged and deployed, not before. Correction: earlier in the same session the agent said the skill did not apply because fastedit is Python; that was wrong, the principles are language independent.
