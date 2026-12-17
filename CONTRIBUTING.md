@@ -53,13 +53,7 @@ This fork is not published to PyPI: the `fastedits` name there is upstream's, an
 
 There is no source menu: where the script sits decides. `--dev` installs a checkout editable (no effect outside one). `--check` prints a read-only state report and exits.
 
-### The grammar prompt
-
-The one question the installer asks:
-
-```
-Install all grammars? (offline 173-language tree-sitter pack — every tree-sitter-supported format works) [Y/n]
-```
+### Grammars and the model
 
 There is no question and no opt-out: the `all-grammars` extra is always installed, and so is the merge model. `--no-model` and `--all-grammars no` are refused unless `FASTEDIT_INSTALL_TESTING=1`, which exists for this repo's tests and container checks. `--revert` installs neither.
 
@@ -75,7 +69,7 @@ It then **sweeps** every install method (uv tool, pipx, pip) before installing, 
 
 ### Extras, platform mapping, model
 
-By default the script installs **every extra this platform can install** — `mlx,mcp` on Darwin/arm64, `vllm,mcp` on Linux with an NVIDIA driver, `mcp` elsewhere — because the extras are not co-installable across platforms and an extras-less install leaves the downloaded merge model unloadable. `--extras LIST` overrides this; the model is pulled either way. The model pull itself (`fastedit pull`) picks `mlx-8bit` on Apple Silicon and `bf16` on Linux/GPU; `--no-model` skips the 1.8 GB `mlx-8bit` download (the stale-cache cleanup still runs).
+By default the script installs **every extra this platform can install** — `mlx,mcp` on Darwin/arm64, `vllm,mcp` on Linux with an NVIDIA driver, `mcp` elsewhere — because the extras are not co-installable across platforms and an extras-less install leaves the downloaded merge model unloadable. `--extras LIST` overrides this; the model is pulled either way. The model pull itself (`fastedit pull`) picks `mlx-8bit` on Apple Silicon and `bf16` on Linux/GPU; the 1.8 GB `mlx-8bit` download always runs (`--no-model` is refused outside the test mode; the stale-cache cleanup still runs).
 
 ### Cross-platform notes
 

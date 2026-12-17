@@ -19,41 +19,69 @@ is cloned to ~/.fastedit/dev, or to FASTEDIT_DEV_DIR).
 
 It runs scripts/install-fork.sh with the arguments given here, then
 `uv sync` in the checkout to install the development dependencies.
-For the options, see: scripts/install-fork.sh --help
+--ref BRANCH selects the branch of the remote checkout (not allowed locally).
+--check and --revert only run the installer: they never clone, pull or sync.
+For the other options, see: scripts/install-fork.sh --help
 HELP
     exit 0
     ;;
 esac
 
-src=""
-self="${BASH_SOURCE[0]:-}"
-if [[ -n "$self" && -f "$self" ]]; then
-  root="$(cd "$(dirname "$self")/.." && pwd)"
-  if [[ -f "$root/scripts/install-fork.sh" && -f "$root/pyproject.toml" ]]; then
-    src="$root"
-  fi
-fi
-
 dry_run=0
 install_only=0
+ref=""
+prev=""
 for arg in "$@"; do
   case "$arg" in
     --dry-run) dry_run=1 ;;
     --check|--revert) install_only=1 ;;
   esac
+  [[ "$prev" == "--ref" ]] && ref="$arg"
+  prev="$arg"
 done
 
-if [[ -n "$src" ]]; then
+src=""
+local_checkout=0
+self="${BASH_SOURCE[0]:-}"
+if [[ -n "$self" && -f "$self" ]]; then
+  root="$(cd "$(dirname "$self")/.." && pwd)"
+  if [[ -f "$root/scripts/install-fork.sh" && -f "$root/pyproject.toml" ]]; then
+    src="$root"
+    local_checkout=1
+  fi
+fi
+
+if [[ "$local_checkout" -eq 1 ]]; then
+  if [[ -n "$ref" ]]; then
+    echo "error: --ref selects the branch of the remote checkout; from a local checkout, check out the branch yourself." >&2
+    exit 1
+  fi
   echo "fastedit FORK developer installer (local checkout: $src)"
 else
   src="${FASTEDIT_DEV_DIR:-$HOME/.fastedit/dev}"
   echo "fastedit FORK developer installer (remote; checkout: $src)"
-  if [[ -d "$src/.git" ]]; then
-    echo "+ git -C $src pull --ff-only"
-    [[ "$dry_run" -eq 1 ]] || git -C "$src" pull --ff-only
+  if [[ "$install_only" -eq 1 ]]; then
+    # A read-only report or a revert must not depend on, or change, the checkout.
+    if [[ ! -f "$src/scripts/install-fork.sh" ]]; then
+      echo "error: no developer checkout at $src. Use the user installer for this: curl -fsSL ${FORK_URL}/raw/main/scripts/install-fork.sh | bash -s -- $*" >&2
+      exit 1
+    fi
+  elif [[ -d "$src/.git" ]]; then
+    if [[ -n "$ref" ]]; then
+      echo "+ git -C $src fetch origin $ref && git -C $src checkout -B $ref FETCH_HEAD"
+      if [[ "$dry_run" -eq 0 ]]; then
+        git -C "$src" fetch origin "$ref"
+        git -C "$src" checkout -B "$ref" FETCH_HEAD
+      fi
+    else
+      echo "+ git -C $src pull --ff-only"
+      [[ "$dry_run" -eq 1 ]] || git -C "$src" pull --ff-only
+    fi
   else
-    echo "+ git clone $FORK_URL $src"
-    [[ "$dry_run" -eq 1 ]] || git clone "$FORK_URL" "$src"
+    branch_args=()
+    [[ -z "$ref" ]] || branch_args=(--branch "$ref")
+    echo "+ git clone ${branch_args[*]:-} $FORK_URL $src"
+    [[ "$dry_run" -eq 1 ]] || git clone ${branch_args[@]+"${branch_args[@]}"} "$FORK_URL" "$src"
   fi
   if [[ "$dry_run" -eq 1 && ! -f "$src/scripts/install-fork.sh" ]]; then
     echo "+ bash $src/scripts/install-fork.sh $*"

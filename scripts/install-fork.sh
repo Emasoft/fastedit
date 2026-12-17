@@ -175,8 +175,8 @@ Usage: install-fork.sh [--dev] [--ref REF] [--extras LIST] [--no-skill]
                  (main).
   --extras LIST  Comma-separated extras. DEFAULT: every extra this platform
                  can install (mlx,mcp on Apple Silicon; vllm,mcp on Linux with
-                 an NVIDIA driver; mcp elsewhere). Pass --extras "" for none --
-                 the model pull is then skipped, since nothing could load it.
+                 an NVIDIA driver; mcp elsewhere). Pass --extras "" for none; the
+                 grammar pack and the merge model are installed either way.
   --no-skill     Skip the agent skill entirely: nothing is installed by the
                  forward modes, and --revert does not try to remove it.
   --revert       Uninstall the fork and reinstall upstream fastedits
@@ -1415,10 +1415,10 @@ else
         *,mlx,*|*,vllm,*) BACKEND_READY=1 ;;
       esac
     else
-      echo "warning: installing the '${INSTALL_EXTRAS}' extras failed; falling back to a bare install." >&2
-      echo "warning: deterministic edits will work; model-merge edits will not, and the model pull is skipped." >&2
+      echo "warning: installing the '${INSTALL_EXTRAS}' extras failed; falling back to an install without the backend (the grammar pack is kept)." >&2
+      echo "warning: deterministic edits will work; model-merge edits will not until a backend is installed." >&2
         echo "warning: to retry later: uv tool install $(install_flags) '$(build_spec "$INSTALL_EXTRAS")'" >&2
-      do_install "$(build_spec "")"
+      do_install "$(build_spec "$(extras_with_all_grammars "")")"
     fi
   else
     # An explicit --extras is the user's call: honour it exactly and make no

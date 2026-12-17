@@ -1608,3 +1608,66 @@ class TestInstalledBinaryCheck:
         result = run("--ref", "feat/create-file", "--no-model", env_extra=env)
         assert result.returncode == 0, result.stderr
         assert "verified: installed fastedit at" in result.stdout
+
+
+class TestBackendFailureKeepsGrammars:
+    """If the MLX or vLLM install fails, the fallback install still carries the grammar pack."""
+
+    def test_the_fallback_install_keeps_all_grammars(self, tmp_path: Path) -> None:
+        if not any(extra in _platform_extras() for extra in ("mlx", "vllm")):
+            pytest.skip("this platform has no backend extra to fail")
+        home = tmp_path / "home"
+        home.mkdir()
+        env = {**_stub_toolchain(tmp_path), "HOME": str(home)}
+        log = tmp_path / "uv-installs.log"
+        (tmp_path / "stub-bin" / "uv").write_text(
+            "#!/bin/bash\n"
+            '[[ "$1" == "--version" ]] && { echo "uv 0.12.12 (stub)"; exit 0; }\n'
+            f'if [[ "$1 $2" == "tool install" ]]; then echo "$*" >> {log}; '
+            '  case "$*" in *mlx*|*vllm*) exit 1 ;; esac; fi\n'
+            "exit 0\n"
+        )
+        result = run("--ref", "feat/create-file", "--no-model", env_extra=env)
+        assert result.returncode == 0, result.stderr
+        installs = log.read_text().splitlines()
+        assert len(installs) == 2, installs
+        assert "all-grammars" in installs[1] and "mlx" not in installs[1] and "vllm" not in installs[1]
+
+
+DEV_SCRIPT = SCRIPT.with_name("install-fork-dev.sh")
+
+
+def _run_dev(*args: str, stdin_script: bool = False, env_extra: dict | None = None):
+    env = {**os.environ, "FASTEDIT_INSTALL_TESTING": "1", **(env_extra or {})}
+    if stdin_script:  # the remote form: the script arrives on stdin, no checkout beside it
+        return subprocess.run(
+            ["bash", "-s", "--", *args], input=DEV_SCRIPT.read_text(), capture_output=True,
+            text=True, timeout=120, env=env, check=False,
+        )
+    return subprocess.run(
+        [str(DEV_SCRIPT), *args], capture_output=True, text=True, timeout=120, env=env, check=False,
+    )
+
+
+class TestInstallForkDev:
+    def test_local_dry_run_plans_the_fork_install_then_uv_sync(self) -> None:
+        result = _run_dev("--dry-run", "--no-model")
+        assert result.returncode == 0, result.stderr
+        assert "FORK developer installer" in result.stdout
+        assert "uv tool install" in result.stdout and "uv sync" in result.stdout
+
+    def test_local_run_rejects_ref(self) -> None:
+        result = _run_dev("--dry-run", "--ref", "some-branch")
+        assert result.returncode != 0
+        assert "--ref" in result.stderr
+
+    @pytest.mark.parametrize("mode", ["--check", "--revert"])
+    def test_remote_check_and_revert_do_not_clone_or_pull(self, tmp_path: Path, mode: str) -> None:
+        result = _run_dev(mode, "--dry-run", stdin_script=True, env_extra={"FASTEDIT_DEV_DIR": str(tmp_path / "dev")})
+        assert "git clone" not in result.stdout and "git -C" not in result.stdout
+        assert not (tmp_path / "dev").exists()
+
+    def test_remote_ref_selects_that_branch(self, tmp_path: Path) -> None:
+        result = _run_dev("--dry-run", "--ref", "feat/x", stdin_script=True, env_extra={"FASTEDIT_DEV_DIR": str(tmp_path / "dev")})
+        assert result.returncode == 0, result.stderr
+        assert "git clone --branch feat/x" in result.stdout
