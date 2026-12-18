@@ -823,13 +823,25 @@ detect_backend_extra() {
   return 0
 }
 
+# Issue 85: the copy uv just installed, so an earlier fastedit on PATH (an
+# active virtualenv) never answers for it. Falls back to the bare name.
+installed_fastedit() {
+  local uv_bin=""
+  uv_bin=$(uv tool dir --bin 2>/dev/null || true)
+  if [[ -n "$uv_bin" && -x "${uv_bin}/fastedit" ]]; then
+    printf "%s" "${uv_bin}/fastedit"
+  else
+    printf "fastedit"
+  fi
+}
+
 pull_model() {
   local model="$1"
   echo "+ fastedit pull --model $(quote_argv "$model")"
   if [[ "$DRY_RUN" -eq 1 ]]; then
     return 0
   fi
-  fastedit pull --model "$model"
+  "$(installed_fastedit)" pull --model "$model"
 }
 
 # The agent skill ships in the clone this installer resolves (INSTALL_SOURCE)
@@ -1462,7 +1474,7 @@ else
     MODEL=$(detect_model) || MODEL="bf16"
     pull_model "$MODEL"
     if [[ "$DRY_RUN" -eq 0 ]]; then
-      fastedit doctor || true
+      "$(installed_fastedit)" doctor || true
     fi
   fi
 

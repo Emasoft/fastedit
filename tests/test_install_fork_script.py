@@ -1610,6 +1610,21 @@ class TestInstalledBinaryCheck:
         assert "verified: installed fastedit at" in result.stdout
 
 
+class TestPullAndDoctorUseInstalledBinary:
+    """Issue 85: an earlier fastedit on PATH must not run the pull or the doctor."""
+
+    def test_pull_and_doctor_run_the_installed_binary(self, tmp_path: Path) -> None:
+        env = TestInstalledBinaryCheck._env(tmp_path, "usage: fastedit create duplicate split join")
+        log = tmp_path / "installed-args"
+        (tmp_path / "uv-bin" / "fastedit").write_text(
+            f"#!/bin/bash\necho \"$1\" >> \"{log}\"\n"
+            "echo \"usage: fastedit create duplicate split join\"\nexit 0\n"
+        )
+        result = run("--ref", "feat/create-file", env_extra=env)
+        assert result.returncode == 0, result.stderr
+        assert {"pull", "doctor"} <= set(log.read_text().split())
+
+
 class TestBackendFailureKeepsGrammars:
     """If the MLX or vLLM install fails, the fallback install still carries the grammar pack."""
 
