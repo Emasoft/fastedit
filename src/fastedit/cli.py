@@ -1346,6 +1346,20 @@ def _check_line_mode_conflicts(args, has_snippet: bool) -> None:
     after_sym = args.after or getattr(args, "after_imports", False) or None
     replace_sym = args.replace or None
     replace_literal = getattr(args, "replace_literal", None)
+    # Issue 88: an empty anchor is falsy, so it skipped every literal mode and
+    # reached the merge model; a blank one matched a blank line.
+    for literal, flag in (
+        (insert_after, "--insert-after"),
+        (insert_before, "--insert-before"),
+        (replace_literal, "--replace-literal"),
+    ):
+        if literal is not None and not literal.strip():
+            _print_edit_refusal(
+                f"{flag} needs a non-blank anchor line; got an empty or "
+                "whitespace-only literal. To target a blank line use "
+                "--lines FROM:TO."
+            )
+            sys.exit(1)
     if (
         getattr(args, "occurrence", None) is not None
         and not (insert_after or insert_before or replace_literal)
@@ -3915,6 +3929,19 @@ def _cli_version() -> str:
         return "0.0.0+unknown"
 
 
+def _symbol_name(value: str) -> str:
+    """argparse type for edit's --after/--replace (issue 88).
+
+    An empty value was read as an omitted flag and the edit reached the merge
+    model, so it is refused at parse time.
+    """
+    if not value.strip():
+        raise argparse.ArgumentTypeError(
+            "needs a non-blank symbol name; got an empty or whitespace-only value"
+        )
+    return value
+
+
 def main():
     parser = argparse.ArgumentParser(
         prog="fastedit",
@@ -4061,13 +4088,17 @@ def main():
     # both name the SAME anchor slot, and the conflict is knowable from argv
     # alone (argparse exits 2 before anything is read).
     after_group = edit_p.add_mutually_exclusive_group()
-    after_group.add_argument("--after", default="", help="Insert new code after this symbol")
+    after_group.add_argument(
+        "--after", default=None, type=_symbol_name, help="Insert new code after this symbol",
+    )
     after_group.add_argument(
         "--after-imports", dest="after_imports", action="store_true",
         help="Insert the snippet directly after the file's import block "
              "(equivalent to --after imports)",
     )
-    edit_p.add_argument("--replace", default="", help="Replace this symbol with the snippet")
+    edit_p.add_argument(
+        "--replace", default=None, type=_symbol_name, help="Replace this symbol with the snippet",
+    )
     edit_p.add_argument(
         "--indent", type=int, default=None, dest="indent",
         help="Issue #23: explicit replacement indentation in spaces for "

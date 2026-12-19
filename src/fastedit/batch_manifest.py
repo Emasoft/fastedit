@@ -78,6 +78,8 @@ def load_manifest(source: str | Path | dict[str, Any]) -> JobSpec:
         for field in ("old", "anchor"):
             if field in op and (not isinstance(op[field], str) or not op[field]):
                 raise ValueError(f"{field} must be a non-empty string")
+        if "anchor" in op and not op["anchor"].strip():
+            raise ValueError("anchor must not be blank")
         for field in ("new", "content"):
             if field in op and not isinstance(op[field], str):
                 raise ValueError(f"{field} must be a string")

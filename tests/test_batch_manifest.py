@@ -21,6 +21,8 @@ def test_valid_and_stable_fingerprint(tmp_path):
 @pytest.mark.parametrize("changes", [
     {"version": 2}, {"extra": True}, {"include": []},
     {"operations": [{"kind": "literal_replace", "old": "", "new": "b", "expected_count": 1}]},
+    {"operations": [{"kind": "insert_before", "anchor": "", "content": "x", "expected_count": 1}]},
+    {"operations": [{"kind": "insert_after", "anchor": " \n\t", "content": "x", "expected_count": 1}]},
     {"operations": [{"kind": "append", "content": "x", "surprise": 1}]},
     {"operations": [{"kind": "delete_block", "old": "x", "expected_count": 0}]},
 ])

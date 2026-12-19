@@ -74,16 +74,22 @@ BATCH_EDIT_KEYS = ("snippet", "after", "replace", "preserve_siblings")
 
 
 def batch_edit_key_error(entry: dict) -> str | None:
-    """Name the keys of a batch entry that BatchEdit does not have, or None.
+    """Name what is wrong with the keys of a batch entry, or None.
 
     An unknown key used to be dropped, so {"lines": "3:3"} became an untargeted
-    edit that the model applied to unrelated lines (issue 63).
+    edit that the model applied to unrelated lines (issue 63). A blank or falsy
+    "after" or "replace" was read as omitted, with the same result (issue 88);
+    JSON null still means omitted.
     """
     unknown = sorted(str(key) for key in entry if key not in BATCH_EDIT_KEYS)
-    if not unknown:
-        return None
-    hint = " For a line range use: fastedit edit FILE --lines FROM:TO." if "lines" in unknown else ""
-    return f"unknown key(s): {', '.join(unknown)}. Allowed keys: {', '.join(BATCH_EDIT_KEYS)}.{hint}"
+    if unknown:
+        hint = " For a line range use: fastedit edit FILE --lines FROM:TO." if "lines" in unknown else ""
+        return f"unknown key(s): {', '.join(unknown)}. Allowed keys: {', '.join(BATCH_EDIT_KEYS)}.{hint}"
+    for key in ("after", "replace"):
+        value = entry.get(key)
+        if value is not None and not (isinstance(value, str) and value.strip()):
+            return f"'{key}' needs a non-blank symbol name; leave the key out if it is not meant."
+    return None
 
 
 @dataclass
