@@ -4,7 +4,7 @@ title: edit --lines refuses or misplaces a multi-line insert (GitHub issue 87)
 column: blocked
 status: tasked
 created: 2026-12-19T04:26:06+0100
-updated: 2026-12-19T06:31:19+0100
+updated: 2026-12-19T06:41:21+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix
@@ -29,3 +29,4 @@ pre-block-column: dev
 ## Findings
 
 - 2026-12-19 Column-0 snippet on an indented anchor tried in two cases (--lines 4:5 and 6:6 on a small TypeScript file): output correct, not reproduced.
+- 2026-12-19 The two column-0 cases ran on the installed fastedit 0.8.0+fork, a build from before PR 89.
