@@ -101,6 +101,7 @@ fastedit edit src/app.py --replace handle_request --snippet '
   the first line only when later lines already sit at or below the anchor,
   else on every line (a note names the anchor and both readings). A tab/space
   mismatch between the anchor and the snippet is refused, file unchanged.
+- A blank anchor line or symbol name (`--insert-*`, `--replace-literal`, `--after`, `--replace`, batch `after`/`replace` keys) is refused before any model load; MCP `fast_edit` reads `""` as omitted.
 ## Commands
 | Command | Purpose |
 |---|---|
