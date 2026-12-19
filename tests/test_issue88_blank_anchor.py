@@ -89,7 +89,9 @@ def test_after_imports_still_applies(tmp_path, monkeypatch):
     )
 
     assert result.returncode == 0, result.stderr
-    assert "X = 1" in source.read_text(encoding="utf-8")
+    merged = source.read_text(encoding="utf-8")
+    assert merged.index("import os") < merged.index("X = 1") < merged.index("def f():")
+    assert merged.endswith("def f():\n    return os\n")
 
 def test_omitted_flags_still_apply(tmp_path, monkeypatch):
     source = tmp_path / "a.py"
