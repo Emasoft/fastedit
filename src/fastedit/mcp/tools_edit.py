@@ -238,6 +238,10 @@ async def fast_edit(
     old write-anyway-with-warning escape hatch. The chunks-rejected
     hallucination refusal is never overridable.
     """
+    # Issue 88: "" is the omitted default here; a whitespace-only name is not.
+    for key, value in (("after", after), ("replace", replace)):
+        if value and not value.strip():
+            return f"Error: '{key}' needs a non-blank symbol name; leave it out if it is not meant."
     ctx = mcp.get_context()
     lc = ctx.request_context.lifespan_context
     backend_kind: str = lc["backend_kind"]
