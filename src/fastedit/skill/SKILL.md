@@ -101,7 +101,7 @@ fastedit edit src/app.py --replace handle_request --snippet '
   the first line only when later lines already sit at or below the anchor,
   else on every line (a note names the anchor and both readings). A tab/space
   mismatch between the anchor and the snippet is refused, file unchanged.
-- Blank anchors and names (`--insert-after`/`-before`, `--replace-literal`, `--after`, `--replace`, batch `after`/`replace`: omit the key or use null) are refused; MCP `fast_edit` refuses whitespace, `""` means omitted.
+- Blank anchor lines and symbol names (`edit`: `--insert-after`/`-before`, `--replace-literal`, `--after`, `--replace`; batch `after`/`replace`: omit the key or use null) are refused. MCP `fast_edit` refuses whitespace-only `after`/`replace`; `""` means omitted.
 ## Commands
 | Command | Purpose |
 |---|---|
