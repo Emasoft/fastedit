@@ -70,3 +70,9 @@ def test_cli_replace_with_nested_function_is_written(tmp_path: Path):
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert "additional symbol" not in proc.stderr
     assert f.read_text() == snippet
+
+
+def test_sibling_sharing_the_closing_line_is_still_an_extra():
+    """Review finding on PR 94: `} function other() {}` is a sibling, not a nested function."""
+    snippet = "function outer() {\n  return 1;\n} function other() { return 2; }\n"
+    assert _top_level_extras(snippet, "javascript", "outer") == ["other"]

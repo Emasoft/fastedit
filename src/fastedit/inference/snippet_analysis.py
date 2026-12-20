@@ -214,9 +214,11 @@ def _drop_nested_defs(defs: list[dict]) -> list[dict]:
     A function declared inside the replaced function belongs to that
     symbol, so it is not an additional symbol (issue 92). Class members
     stay: their container is a class, not a function or method, and the
-    member guard in `chunked_merge` relies on seeing them. A container
-    must be strictly larger, so two definitions on the same lines (a
-    one-liner) both stay, which keeps the old refusal there.
+    member guard in `chunked_merge` relies on seeing them. A definition is
+    nested only when it starts after its container's first line and ends
+    before its container's last line, so definitions that share a boundary
+    line (`} function other() {}`) or sit on one line both stay, which keeps
+    the old refusal there.
     """
     spans = [
         (d["line_start"], d["line_end"])
@@ -233,7 +235,7 @@ def _drop_nested_defs(defs: list[dict]) -> list[dict]:
             and isinstance(start, int)
             and isinstance(end, int)
             and any(
-                s <= start and end <= e and (s, e) != (start, end)
+                s < start and end < e
                 for s, e in spans
             )
         )
