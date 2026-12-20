@@ -208,6 +208,40 @@ def _snippet_defines_new_symbols(
     )
 
 
+def _drop_nested_defs(defs: list[dict]) -> list[dict]:
+    """Drop function/method definitions that sit inside another one.
+
+    A function declared inside the replaced function belongs to that
+    symbol, so it is not an additional symbol (issue 92). Class members
+    stay: their container is a class, not a function or method, and the
+    member guard in `chunked_merge` relies on seeing them. A container
+    must be strictly larger, so two definitions on the same lines (a
+    one-liner) both stay, which keeps the old refusal there.
+    """
+    spans = [
+        (d["line_start"], d["line_end"])
+        for d in defs
+        if d.get("kind") in ("method", "function")
+        and isinstance(d.get("line_start"), int)
+        and isinstance(d.get("line_end"), int)
+    ]
+    kept = []
+    for d in defs:
+        start, end = d.get("line_start"), d.get("line_end")
+        nested = (
+            d.get("kind") in ("method", "function")
+            and isinstance(start, int)
+            and isinstance(end, int)
+            and any(
+                s <= start and end <= e and (s, e) != (start, end)
+                for s, e in spans
+            )
+        )
+        if not nested:
+            kept.append(d)
+    return kept
+
+
 def _top_level_extras(
     snippet: str, language: str | None, target: str
 ) -> list[str]:
@@ -247,7 +281,7 @@ def _top_level_extras(
                 if files:
                     defs = files[0].get("definitions", [])
                     return [
-                        d["name"] for d in defs
+                        d["name"] for d in _drop_nested_defs(defs)
                         if d.get("name") and d.get("name") != target
                         and d.get("kind") in ("method", "function")
                     ]

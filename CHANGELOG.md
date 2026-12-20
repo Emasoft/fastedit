@@ -2,6 +2,11 @@
 
 All notable changes to FastEdit are documented in this file. Format: [Keep a Changelog](https://keepachangelog.com/).
 
+## Unreleased
+
+### Fixed
+- **A function declared inside the replaced function is no longer an "additional symbol" (#92):** `edit --replace outer` refused a snippet whose function held a nested function, naming the nested one as a second symbol. Definitions that sit inside another function or method of the snippet now belong to it. Members of a class snippet are still counted, so the class guard is unchanged.
+
 ## 0.8.0+fork — 2026-12-17
 
 ### Changed
