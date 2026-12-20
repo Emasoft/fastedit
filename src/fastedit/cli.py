@@ -2422,11 +2422,16 @@ def _cmd_lines_edit_locked(args):
 
     result_lines: list[str] = []
     cursor = 0
-    ends_file_terminated = False
+    # True only while the last thing written is a snippet that ended with an
+    # explicit terminator and no original line follows it: a later deletion
+    # of the rest of the file keeps it, kept original lines clear it.
+    tail_terminated = False
     for start, end, snippet in spans:
-        result_lines.extend(original_lines[cursor : start - 1])
+        between = original_lines[cursor : start - 1]
+        if between:
+            tail_terminated = False
+        result_lines.extend(between)
         cursor = end
-        ends_file_terminated = False
         if snippet is None:
             continue
         split = _split_literal_snippet(snippet, line_ending)
@@ -2441,13 +2446,16 @@ def _cmd_lines_edit_locked(args):
             snippet_lines, original_lines[start - 1], line_ending,
         )
         result_lines.extend(snippet_lines)
-        ends_file_terminated = terminated and end == len(original_lines)
-    result_lines.extend(original_lines[cursor:])
+        tail_terminated = terminated
+    kept_tail = original_lines[cursor:]
+    if kept_tail:
+        tail_terminated = False
+    result_lines.extend(kept_tail)
     if not any(ln.strip() for ln in result_lines):
         _print_edit_refusal("these edits would leave the file empty; refusing.")
         sys.exit(1)
     merged = _finish_hermetic_merge(
-        result_lines, original_code, line_ending, ends_file_terminated,
+        result_lines, original_code, line_ending, tail_terminated,
     )
     refusal = _hermetic_write_gate(path, original_code, merged, language)
     if refusal is not None:

@@ -134,3 +134,21 @@ def test_invalid_json_and_missing_file_are_refused(tmp_path):
     proc = _lines_edit(tmp_path, tmp_path / "missing.py", PAIR)
     assert proc.returncode == 1
     assert "file not found" in proc.stderr
+
+
+def test_explicit_final_newlines_survive_a_later_delete_to_the_end(tmp_path):
+    """Review finding on PR 93: a snippet that ends the file keeps its final newlines."""
+    f = _hook_file(tmp_path, "a\nb", "m.py")
+    proc = _lines_edit(tmp_path, f, [
+        {"lines": "1:1", "snippet": "c\n\n"},
+        {"lines": "2:2", "delete": True},
+    ])
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert f.read_text() == "c\n\n"
+
+
+def test_kept_original_lines_after_a_snippet_keep_the_files_own_ending(tmp_path):
+    f = _hook_file(tmp_path, "a\nb\nc", "m.py")
+    proc = _lines_edit(tmp_path, f, [{"lines": "1:1", "snippet": "x\n\n"}])
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert f.read_text() == "x\n\nb\nc"
