@@ -158,6 +158,25 @@ COMMANDS: tuple[Command, ...] = (
         ),
     ),
     Command(
+        "lines-edit",
+        "Apply several line ranges to one file in one all-or-nothing edit; 0 tokens, no model.",
+        (
+            Example(
+                ("lines-edit", "hook.ts", "--edits", "[{\"lines\":\"1:1\",\"snippet\":\"fn() {\"},{\"lines\":\"9:9\",\"snippet\":\"}\"}]"),
+                (
+                    "Each item is {\"lines\": \"FROM:TO\", \"snippet\"} to replace the range or",
+                    "{\"lines\": \"FROM:TO\", \"delete\": true} to remove it. Ranges are numbered in",
+                    "the file as it is now and may not overlap. The result is parse-checked once,",
+                    "so a paired open and close line can change together.",
+                ),
+            ),
+            Example(
+                ("lines-edit", "hook.ts", "--edits", "-"),
+                ("'-' reads the JSON list from stdin.",),
+            ),
+        ),
+    ),
+    Command(
         "job",
         "Plan and manage deterministic batch jobs without a model.",
         (

@@ -110,9 +110,9 @@ fastedit edit src/app.py --replace handle_request --snippet '
 | `diff <file>` | Unified diff vs a pre-edit backup (read-only). `--base last` (default) = the NEWEST backup, i.e. the last edit's change; `--base all` = every change still in the undo history — loss detection across edits |
 | `edit <file>` | One edit: `--after` / `--replace SYMBOL` (auto-reindented to the target's level; `--indent N` overrides) + `--snippet`; hermetic 0-token primitives: `--insert-after`/`--insert-before LITERAL`, `--replace-literal LITERAL` (repeated lines: `#N` suffix or `--occurrence N`), `--lines FROM:TO --delete` (pure deletion) and `--lines FROM:TO --snippet '...'` (line-range replace) |
 | `batch-edit <file>` | Ordered edits to ONE file: `--edits` JSON list (`-` for stdin) of objects with `snippet` and optional `after`, `replace` or `preserve_siblings`; any other key (such as `lines`) is refused; batch files capped at 8 MiB |
+| `lines-edit <file>` | Several line ranges in ONE all-or-nothing edit: `--edits` JSON list (`-` for stdin) of `{"lines": "FROM:TO", "snippet": "..."}` or `{"lines": "FROM:TO", "delete": true}`. Ranges are numbered in the file as read, may not overlap, and the result is parse-checked once, so a paired open and close line can change together. 0 tokens |
 | `multi-edit` | Edits across files, all-or-nothing: `--file-edits` JSON list; refuses two entries that name one file (same path, symlink, hard link, case variant) before writing anything |
-| `append <file>` | Add content at the end; hermetic boundary edit, no model, 0 tokens (plain text streams; structured files capped at 8 MiB) |
-| `prepend <file>` | Add content at the start; hermetic boundary edit, no model, 0 tokens (plain text streams; structured files capped at 8 MiB) |
+| `append <file>` / `prepend <file>` | Add content at the end / at the start; hermetic boundary edit, no model, 0 tokens (plain text streams; structured files capped at 8 MiB) |
 | `job plan <json>` | Create a deterministic batch job; inspect before apply/resume |
 | `delete <file> <sym>` | Remove a symbol by AST; refuses while cross-file callers exist, or when the caller search times out or fails (`--force` skips the check) |
 | `move <file> <sym>` | Reorder within a file: `--after TARGET` |
