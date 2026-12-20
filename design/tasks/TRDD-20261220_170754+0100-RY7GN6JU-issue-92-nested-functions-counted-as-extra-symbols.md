@@ -4,7 +4,7 @@ title: Issue 92 nested functions counted as extra symbols
 column: testing
 status: tasked
 created: 2026-12-20T17:07:54+0100
-updated: 2026-12-20T17:37:33+0100
+updated: 2026-12-20T17:55:27+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix
@@ -27,3 +27,4 @@ approval-datetime: 2026-12-20T17:07:54+0100
 ## Plan
 
 GitHub issue 92 (Emasoft/fastedit). Symptom 1: the replace guard counted a function declared inside the replaced function as an additional symbol. Fix: _drop_nested_defs in snippet_analysis.py drops a function or method whose line range lies inside another one of the snippet; class members stay. Symptom 2: new lines-edit command, several line ranges in one all-or-nothing edit, parse-checked once. Code on branch fix/issue-92-nested-defs, commit b5cce0a; full suite running before push.
+Status 2026-12-20: full suite 3471 passed, exit 0. Old guard returns ['inner'] for the JS and Python nested snippet, the fixed one returns []. PR 93 open (not merged): the owner may veto or rename lines-edit first. Changelog Unreleased lists only 92; entries for 85, 88, 89, 91 are missing. UBS ran on 3 of 8 files.
