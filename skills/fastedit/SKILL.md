@@ -178,8 +178,8 @@ across ALL fastedit processes: busy slots queue with a one-line stderr status; p
 | `Symbol 'x' not found` | Check the name — the error lists available symbols; `fastedit read` shows the map |
 | `contains a keep-marker but the edit cannot be placed deterministically` / `has no definition` | The refusal names the fix (more surrounding unique lines, or the full replacement); or use `--after` to insert |
 | `the merge put the new snippet line ... outside the lines the snippet wrote around it` | The model placed a new line away from your anchors; nothing was written. Target one place with `--lines FROM:TO`, `--replace SYMBOL` or `--replace-literal` |
-| `literal not found: <lit>` | The `--insert-after`/`--insert-before` anchor must equal one line's FULL STRIPPED content; check `fastedit read` for the exact line |
-| `literal matches N lines` | The anchor is ambiguous — include more context in the literal, or target the spot with `--lines FROM:TO --delete` |
+| `literal not found: <lit>` / `literal matches N lines` | The `--insert-after`/`--insert-before` anchor must equal one line's FULL STRIPPED content (`fastedit read` shows it); if ambiguous, add context or target the spot with `--lines FROM:TO --delete` |
+| `needs a non-blank anchor line` / `needs a non-blank symbol name` | An empty or whitespace-only anchor, symbol or batch key is refused and the file is unchanged; give the real line or name |
 | `holds N top-level statements` | `--replace` takes ONE definition: the snippet carries more than one unit. Use `--after <name>` for the extra unit (`--after-imports` for an import); overloads of one name are one definition |
 | `entries N and M name the same file` | `multi-edit` refuses a repeated file (same path, symlink, hard link, case variant) before writing; put all of its edits in one entry |
 | `indented with spaces but the snippet's later lines are indented with tabs` (or the reverse) | A literal command (`--insert-after`, `--replace-literal`, `--lines`) refuses a tab/space mismatch between the anchor and the snippet; indent the snippet with the file's own characters; the file is unchanged |
