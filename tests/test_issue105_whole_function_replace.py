@@ -194,6 +194,9 @@ def test_batch_and_multi_edit_report_the_removed_lines_of_each_edit(tmp_path):
         assert done.stdout.count(REMOVED) == 2
         assert "'go' was replaced" in done.stdout
         assert "'run' was replaced" in done.stdout
+        assert "for a batch, that undoes all its edits to the file" in done.stdout
+        assert _run("undo", str(path), stdin="").returncode == 0
+        assert path.read_text(encoding="utf-8") == OLD + "\n\n" + second
 
 
 @pytest.mark.parametrize("snippet", [

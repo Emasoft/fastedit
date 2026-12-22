@@ -594,8 +594,8 @@ def _removed_lines_note(name: str, original: str, snippet: str) -> str:
     return (
         f"\nnote: '{name}' was replaced whole; {removed.total()} original lines are "
         f"not in the snippet and were removed, starting with {first!r}. To get "
-        f"them back, undo this edit, then send the snippet again with a "
-        f"keep-marker in their place."
+        f"them back, undo this edit (for a batch, that undoes all its edits to "
+        f"the file), then send it again with a keep-marker in their place."
     )
 
 
