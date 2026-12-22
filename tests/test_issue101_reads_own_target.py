@@ -6,7 +6,7 @@ import pytest
 
 from fastedit.inference.chunked_merge import _hallucination_reason, chunked_merge
 from fastedit.inference.merge import MergeResult
-from fastedit.inference.text_match import deterministic_edit
+from fastedit.inference.text_match import _reads_own_target, deterministic_edit
 
 
 @pytest.mark.parametrize("new_line", [
@@ -301,6 +301,37 @@ def test_every_target_still_takes_a_value_that_does_not_name_it(target, value):
         template.format(f"    {target} = load(a)\n"), template.format(f"    #...\n{new}"),
     )
     assert merged == template.format(new)
+
+
+@pytest.mark.parametrize(("target", "value"), [
+    # The value spells the variable differently from the target.
+    ('d["n"]', 'd.get("n", 0) + 1'), ('d["n"]', "d['n'] + 1"), ("x[0]", "go(x)"),
+    ('d["my key"]', "go(d)"), ("self.d[k]", "go(self.d)"),
+    # A plain string that runs over several lines.
+    ("x", '"first\n$x last"'), ("x", "'first\n' + x"),
+])
+def test_other_spellings_and_long_strings_are_declined(target, value):
+    template = "def f(a):\n    go(a)\n{}    return done\n"
+    snippet = template.format(f"    #...\n    {target} = {value}\n")
+    original = template.format(f"    {target} = load(a)\n")
+    assert deterministic_edit(original, snippet) is None
+
+
+@pytest.mark.parametrize(("target", "value"), [
+    ("const h", "() => { const y = 1; return y; }"), ("let x", "{ let q = 1; q }"),
+    ("a[i]", "b[i]"), ("self.n", "n"), ("self.n", "self.m + 1"),
+])
+def test_shared_words_that_are_not_the_variable_still_replace(target, value):
+    template = "def f(a):\n    go(a)\n{}    return done\n"
+    new = f"    {target} = {value}\n"
+    snippet = template.format(f"    #...\n{new}")
+    assert deterministic_edit(template.format(f"    {target} = 0\n"), snippet) == template.format(new)
+
+
+@pytest.mark.parametrize("value", ['dedent("""\n    text; more\n    """)', "1 <<SHIFT", 'items << "done"'])
+def test_the_value_ends_with_its_statement(value):
+    lines = f"x = {value}\nreturn x".split("\n")
+    assert not _reads_own_target(lines, 0)
 
 
 def test_a_label_in_an_interpolating_string_is_declined():

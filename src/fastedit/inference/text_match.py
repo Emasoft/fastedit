@@ -431,6 +431,7 @@ def _without_annotation(target: str) -> str:
 
 # After one of these the name comes before its type: ``var x int`` in Go.
 _NAME_FIRST = frozenset({"var", "const", "let", "declare", "dim"})
+_DECLARATION_WORDS = _NAME_FIRST | {"mut", "ref", "static", "final", "export", "pub"}
 
 
 def _assigned_names(target: str) -> set[str]:
@@ -438,19 +439,21 @@ def _assigned_names(target: str) -> set[str]:
 
     ``int x`` → ``x``, ``self.n`` → ``self.n``. In a pattern
     (``let Some(x)``, ``{ a: x }``) and after ``var`` or ``const`` every word
-    counts, since which one is the variable depends on the language.
+    counts, since which one is the variable depends on the language. Setting
+    an element (``d["n"]``, ``x[0]``) may read it through its container, so
+    there the container counts.
     """
     # An index (``x[i]``) is part of the name; any other bracket is a pattern.
     pattern = re.search(r"[({]|(?<!\w)\[", target) and _bracket_balance(target) == 0
     if pattern or _NAME_FIRST & set(target.lower().split()):
-        names = set(re.findall(r"[$@]?\w+", target))
+        names = set(re.findall(r"[$@]?\w+", target)) - _DECLARATION_WORDS
     else:
         names = set()
-    for part in target.split(","):
+    for part in re.sub(r"(?<=\w)\[.*", "[", target).split(","):
         words = part.split()
         if words:
             name = words[-1].lstrip("([{*&")
-            names.add(name if "[" in name else name.rstrip(")]}"))
+            names.add(name.partition("[")[0] or name.rstrip(")]}"))
     return names - {""}
 
 
@@ -467,6 +470,11 @@ def _string_end(value: str, following: list[str]) -> str | None:
     return None
 
 
+def _has_unpaired_quote(line: str) -> bool:
+    """True for ``"text`` and also for ``it's`` or a Rust lifetime."""
+    return any(line.count(quote) % 2 for quote in "\"'`")
+
+
 def _statement_value(
     lines: list[str], index: int, value: str,
 ) -> tuple[list[str], list[str]]:
@@ -475,13 +483,16 @@ def _statement_value(
 
     A line continues the statement after an open string or bracket, a trailing
     backslash or operator, or when it is indented deeper or starts with an
-    operator (``.merge(x)``).
+    operator (``.merge(x)``). After an unpaired quote nothing shows where the
+    string ends, so every following line counts as its body.
     """
     parts = [value]
     body: list[str] = []
     balance = _bracket_balance(value)
     width = _indent_of(lines[index])
     end = _string_end(value, lines[index + 1:])
+    if end is None and _has_unpaired_quote(value):
+        return parts, lines[index + 1:]
     for i in range(index + 1, len(lines)):
         line = lines[i]
         if end is not None:
@@ -520,16 +531,13 @@ def _value_reads(value_lines: list[str], name: str, inner: bool) -> bool:
     ``while (x = f()) {``). Its value ends where that part ends, so the block
     below does not count.
     """
-    if any(quote in name for quote in "\"'`"):
-        # ``d["k"]``: the name itself holds a string, so compare the raw text.
-        return any(name in line for line in value_lines)
     word = re.compile(rf"(?<![\w.]){re.escape(name)}(?!\w)")
     code: list[str] = []
     strings: list[str] = []
     depth = 0
     ended = False
     for line in value_lines:
-        if any(line.count(quote) % 2 for quote in "\"'`") and word.search(line):
+        if _has_unpaired_quote(line) and word.search(line):
             # An unpaired quote (``foo::<'a>(x)``, ``it's``) makes the scan
             # below take the rest of the line for a string.
             return True
