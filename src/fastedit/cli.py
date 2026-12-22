@@ -664,6 +664,7 @@ def _try_deterministic_replace(path, original_code, original_lines, snippet, rep
         _deterministic_result_unfaithful_reason,
         _normalize_merged_eol,
         _qualified_symbol_names,
+        _replaces_whole_function,
         _resolve_symbol,
         _snippet_splice_covers_deleted_lines,
         get_ast_map,
@@ -876,6 +877,10 @@ def _try_deterministic_replace(path, original_code, original_lines, snippet, rep
             # whose replace= path declines parse-invalid splices and tries
             # the direct-swap / validated model route instead.
             return None
+        if _replaces_whole_function(
+            replace_sym, target_node.kind, original_func, edited, snippet, language,
+        ):
+            return None  # chunked_merge swaps the whole function.
         return ChunkedMergeResult(
             merged_code=merged, parse_valid=parse_valid,
             chunks_used=0, chunk_regions=[], model_tokens=0, latency_ms=0.0,

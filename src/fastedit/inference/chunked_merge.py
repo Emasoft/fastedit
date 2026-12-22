@@ -450,6 +450,134 @@ def _leading_restatement_gap(
     return orig[idx:next_anchor], seg_new
 
 
+def _editor_tokens(
+    original_func: str,
+    snippet: str,
+    prepend_signature_lines: int = 0,
+) -> list[tuple[str, int | None, str | None]] | None:
+    """The snippet as the editor binds it, indexed by content line.
+
+    ``None`` when the editor cannot choose between equally valid bindings.
+    """
+    from .text_match import _AmbiguousAnchorBinding, _classify_edit_lines
+
+    raw_lines = split_lines(original_func)
+    try:
+        classified = _classify_edit_lines(
+            raw_lines, split_lines(snippet), prepend_signature_lines,
+        )
+    except _AmbiguousAnchorBinding:
+        # B24: the editor's classifier raises when two candidate anchor
+        # bindings remain equally valid after sequence+indent
+        # disambiguation. The gate fails closed for the same inputs, so a
+        # deterministic result built on a guessed binding never reaches
+        # the file. (In practice unreachable — the editor already declined
+        # on this classification — but the gate must never guess either.)
+        return None
+
+    # Translate the editor's raw-line indices into the validator's
+    # content-line index space (blanks and marker lines are skipped
+    # there). A context anchor bound to a literal marker line in the
+    # original is invisible to the validator's content view, so it is
+    # skipped here too — mirroring what _classify_snippet could ever
+    # bind.
+    content_idx: dict[int, int] = {}
+    ci = 0
+    for ri, ln in enumerate(raw_lines):
+        if not ln.strip() or _is_marker_line(ln):
+            continue
+        content_idx[ri] = ci
+        ci += 1
+
+    tokens: list[tuple[str, int | None, str | None]] = []
+    for kind, _si, orig_idx, line in classified:
+        if kind == "blank":
+            continue
+        if kind == "marker":
+            tokens.append(("marker", None, None))
+        elif kind == "context" and orig_idx in content_idx:
+            tokens.append(("context", content_idx[orig_idx], line.strip()))
+        else:
+            tokens.append(("new", None, line.strip()))
+    return tokens
+
+
+def _holds_function(kind: str, source: str, language: str | None) -> bool:
+    """Whether a symbol is a function, or a constant or call around one."""
+    if kind in ("function", "method"):
+        return True
+    if kind not in ("constant", "call") or not language:
+        return False
+    from ..data_gen.ast_analyzer import _FUNCTION_NODE_TYPES, parse_code
+
+    source = source.rstrip()
+    last_row = len(split_lines(source)) - 1
+    nodes = [parse_code(source, language).root_node]
+    while nodes:
+        node = nodes.pop()
+        if (node.start_point[0], node.end_point[0]) != (0, last_row):
+            continue
+        if node.type in _FUNCTION_NODE_TYPES.get(language, ()):
+            return True
+        nodes.extend(node.children)
+    return False
+
+
+def _replaces_whole_function(
+    name: str,
+    kind: str,
+    original_func: str,
+    edited: str,
+    snippet: str,
+    language: str | None,
+    prepend_signature_lines: int = 0,
+) -> bool:
+    """Whether the snippet is the whole new function, so a splice is wrong (issue #105).
+
+    The splice keeps every original line. When the caller wrote the function
+    from its signature to its last line, without a keep-marker, an original
+    line the snippet does not list was replaced, and would stay beside the
+    lines that replaced it. The caller then discards the splice and swaps the
+    whole symbol.
+
+    Raises ``ValueError`` when the snippet leaves out more lines in one place
+    than it adds there: it can also be a short form of "add this line", and a
+    swap would delete the rest without a word.
+
+    Only functions: a class, an object or a struct lists members, and there a
+    new one is added to the others.
+    """
+    if prepend_signature_lines or not _holds_function(kind, original_func, language):
+        return False
+    tokens = _editor_tokens(original_func, snippet)
+    if not tokens or any(token[0] == "marker" for token in tokens):
+        return False
+    orig, _orig_raw = _raw_content_lines(original_func)
+    spliced, _spliced_raw = _raw_content_lines(edited)
+    # A changed signature is new content; the splice then drops the old one.
+    has_signature = tokens[0][:2] == ("context", 0) or orig[0] not in spliced
+    if not has_signature or tokens[-1][2] != orig[-1]:
+        return False
+    if not Counter(spliced) - Counter(token[2] for token in tokens):
+        return False
+    next_line = added = 0
+    for token_kind, index, _line in [*tokens, ("context", len(orig), None)]:
+        if token_kind == "new":
+            added += 1
+            continue
+        left_out = orig[next_line:index]
+        if len(left_out) > added:
+            raise ValueError(
+                f"snippet for '{name}' has its first and last line but leaves out "
+                f"{len(left_out)} line{'s' if len(left_out) > 1 else ''}, starting "
+                f"with {left_out[0]!r}, and adds {added} there. To keep them, put a "
+                f"keep-marker in their place. To drop them, first send the function "
+                f"without them, then add the new lines in a second edit"
+            )
+        next_line, added = index + 1, 0
+    return True
+
+
 def _deterministic_result_is_faithful(
     original_func: str,
     edited: str,
@@ -518,46 +646,9 @@ def _deterministic_result_unfaithful_reason(
     CLI's deterministic-refusal print embeds this verbatim so the snippet
     can be corrected. Returns ``None`` when the splice is faithful.
     """
-    from .text_match import _AmbiguousAnchorBinding, _classify_edit_lines
-
-    raw_lines = split_lines(original_func)
-    try:
-        classified = _classify_edit_lines(
-            raw_lines, split_lines(snippet), prepend_signature_lines,
-        )
-    except _AmbiguousAnchorBinding:
-        # B24: the editor's classifier raises when two candidate anchor
-        # bindings remain equally valid after sequence+indent
-        # disambiguation. The gate fails closed for the same inputs, so a
-        # deterministic result built on a guessed binding never reaches
-        # the file. (In practice unreachable — the editor already declined
-        # on this classification — but the gate must never guess either.)
+    tokens = _editor_tokens(original_func, snippet, prepend_signature_lines)
+    if tokens is None:
         return "ambiguous anchor binding: multiple equally valid original regions"
-
-    # Translate the editor's raw-line indices into the validator's
-    # content-line index space (blanks and marker lines are skipped
-    # there). A context anchor bound to a literal marker line in the
-    # original is invisible to the validator's content view, so it is
-    # skipped here too — mirroring what _classify_snippet could ever
-    # bind.
-    content_idx: dict[int, int] = {}
-    ci = 0
-    for ri, ln in enumerate(raw_lines):
-        if not ln.strip() or _is_marker_line(ln):
-            continue
-        content_idx[ri] = ci
-        ci += 1
-
-    tokens: list[tuple[str, int | None, str | None]] = []
-    for kind, _si, orig_idx, line in classified:
-        if kind == "blank":
-            continue
-        if kind == "marker":
-            tokens.append(("marker", None, None))
-        elif kind == "context" and orig_idx in content_idx:
-            tokens.append(("context", content_idx[orig_idx], line.strip()))
-        else:
-            tokens.append(("new", None, line.strip()))
 
     # Issue #16 (defect 4), marker-free snippets only — a marker-bearing
     # snippet declares keep-the-rest semantics where completeness arithmetic
@@ -4255,7 +4346,10 @@ def chunked_merge(
                         "and falling through to direct-swap/model",
                         replace,
                     )
-                else:
+                elif not _replaces_whole_function(
+                    replace, target_node.kind, original_func, edited, snippet,
+                    language, prepend_signature_lines,
+                ):
                     _log.info(
                         "Deterministic text-match for replace='%s': "
                         "0 model tokens, %d context anchors",
