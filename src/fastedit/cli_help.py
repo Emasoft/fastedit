@@ -503,6 +503,8 @@ _EDIT_MODES = Section(
         "  in C-family) means \"keep the untouched lines that belong here\". A marker is honored",
         "  only when an anchor line in the snippet matches the original body: markers must",
         "  match real lines, and a marker with no matching anchor is refused, never guessed.",
+        "  A new line that sets a variable replaces the one kept line that sets it. If it",
+        "  reads the variable (x = clean(x)), it is added after that line instead.",
         "  Validation & retries: every merged result is parse-checked relative to the original",
         "  and content-checked byte-exact for untouched lines. A rejected attempt is retried",
         "  with its failure reason appended (FASTEDIT_MAX_RETRIES, default 8); on exhaustion",

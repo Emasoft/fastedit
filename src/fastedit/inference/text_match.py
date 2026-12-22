@@ -26,7 +26,11 @@ license deletion. Unmentioned original lines always survive.
     replaces an original line when it restates it exactly (same
     normalized content AND indent, exactly one candidate), or — inside a
     mid marker-bearing section only — when it is uniquely identified by
-    ``(replacement_key, indent)`` (the v0.2.3 contract).
+    ``(replacement_key, indent)`` (the v0.2.3 contract) and does not read
+    the variable it assigns (issue #101). ``x = clean(x)`` needs the
+    preserved ``x = load(a)``, so it is added after it; when both lines
+    read the variable, or the new line is declared before the marker, the
+    intent is unclear and the editor declines.
   - AMBIGUOUS-REWRITE DECLINE: in a marker-free section a new line that
     looks like a rewrite of a preserved line (same assignment LHS key or
     same leading token, without restating it exactly) is ambiguous — the
@@ -48,6 +52,8 @@ silently.
 from __future__ import annotations
 
 import logging
+import re
+from collections.abc import Iterator
 
 _log = logging.getLogger("fastedit.text_match")
 
@@ -133,6 +139,16 @@ def _marker_snippet_placement_refusal(original_func: str, snippet: str) -> str:
             repeated_line, repeated_count = stripped, count
 
     if unique_matches >= 2:
+        conflict = _rebinding_conflict(split_lines(original_func), split_lines(snippet))
+        if conflict is not None:
+            new_line, old_line = conflict
+            return (
+                f"the new line {new_line!r} reads the variable that "
+                f"{old_line!r} sets, so it could follow that line or replace "
+                f"it — to add it, restate {old_line!r} directly above it; to "
+                f"replace it, pass the full replacement body instead of a "
+                f"marker"
+            )
         return (
             "the snippet matched the original body, but the deterministic "
             "editor still declined the merge — pass the full replacement "
@@ -156,6 +172,27 @@ def _marker_snippet_placement_refusal(original_func: str, snippet: str) -> str:
         f"surrounding unique lines in the snippet (or pass the full "
         f"replacement body instead of a marker)"
     )
+
+
+def _rebinding_conflict(
+    orig_lines: list[str], snip_lines: list[str],
+) -> tuple[str, str] | None:
+    """The ``(new line, original line)`` pair that made the editor decline a
+    marker section over a variable both assign (issue #101), or ``None``."""
+    stated = {line.strip() for line in orig_lines}
+    orig_keys = [_replacement_key(line) for line in orig_lines]
+    for si, line in enumerate(snip_lines):
+        key = _replacement_key(line)
+        if key is None or line.strip() in stated or is_marker_line(line):
+            continue
+        matches = [i for i, orig_key in enumerate(orig_keys) if orig_key == key]
+        if len(matches) != 1:
+            continue
+        relation = _rebinding(snip_lines, si, orig_lines, matches[0])
+        before_marker = any(is_marker_line(later) for later in snip_lines[si + 1:])
+        if relation == "unclear" or (relation == "keep" and before_marker):
+            return line.strip(), orig_lines[matches[0]].strip()
+    return None
 
 
 def snippet_has_keep_marker(
@@ -326,6 +363,16 @@ def _replacement_key(line: str) -> str | None:
     as assignments — they indicate the line is a condition, not a binding,
     and should never trigger replacement matching.
     """
+    split = _split_assignment(line)
+    return split[0] if split is not None else None
+
+
+def _split_assignment(line: str) -> tuple[str, str, str] | None:
+    """``(target, operator, value)`` of an assignment-like line, or ``None``.
+
+    The operator is ``=`` or a two-character form (``+=``, ``:=``). See
+    :func:`_replacement_key` for what counts as an assignment.
+    """
     stripped = line.strip()
     if not stripped:
         return None
@@ -354,7 +401,200 @@ def _replacement_key(line: str) -> str | None:
     lhs = stripped[:eq_idx].strip()
     if not lhs:
         return None
-    return lhs
+    return lhs, stripped[eq_idx:i + 1], stripped[i + 1:]
+
+
+# Statement heads whose ``=`` binds inside a condition or a loop header.
+_HEADER_TOKENS = frozenset({
+    "if", "elif", "else", "while", "for", "switch", "match", "case", "with",
+    "return",
+})
+
+
+def _scan_line(line: str) -> Iterator[tuple[str, bool]]:
+    """``(character, inside a string)`` for one line, up to its comment.
+
+    Quote state is line-local; ``#`` and ``//`` start a comment outside a
+    string. An escape pair inside a string is yielded as one item.
+    """
+    quote: str | None = None
+    i = 0
+    while i < len(line):
+        ch = line[i]
+        if quote is not None:
+            if ch == "\\":
+                yield line[i:i + 2], True
+                i += 2
+                continue
+            if ch == quote:
+                quote = None
+            yield ch, True
+        elif ch in "\"'`":
+            quote = ch
+            yield ch, True
+        elif ch == "#" or line.startswith("//", i):
+            return
+        else:
+            yield ch, False
+        i += 1
+
+
+def _last_open_bracket(line: str) -> str:
+    """The innermost bracket *line* leaves open, or an empty string."""
+    stack: list[str] = []
+    for ch, quoted in _scan_line(line):
+        if quoted:
+            continue
+        if ch in "([{":
+            stack.append(ch)
+        elif ch in ")]}" and stack:
+            stack.pop()
+    return stack[-1] if stack else ""
+
+
+def _assigned_names(target: str) -> list[str]:
+    """The names an assignment target binds: ``let mut x`` → ``x``,
+    ``[a, setA]`` → ``a``, ``setA``, ``self.n`` → ``self.n``."""
+    names = []
+    for part in target.split(","):
+        words = part.split()
+        if not words:
+            continue
+        name = words[-1].lstrip("([{*&")
+        if "[" not in name:
+            name = name.rstrip(")]}")
+        if name:
+            names.append(name)
+    return names
+
+
+def _statement_value(lines: list[str], index: int, value: str) -> list[str]:
+    """*value* and the following lines that continue the same statement: an
+    open bracket, a trailing backslash or a deeper indentation."""
+    parts = [value]
+    balance = _bracket_balance(value)
+    width = _indent_of(lines[index])
+    for line in lines[index + 1:]:
+        if is_marker_line(line) or not (
+            balance > 0
+            or parts[-1].rstrip().endswith("\\")
+            or _indent_of(line) > width
+        ):
+            break
+        parts.append(line)
+        balance += _bracket_balance(line)
+    return parts
+
+
+def _value_reads(value_lines: list[str], name: str) -> bool:
+    """True when *name* is used in the value: as code, or interpolated in a
+    string (``f"{x}"``, ``"$x"``, ``"\\(x)"``)."""
+    if any(quote in name for quote in "\"'`"):
+        # ``d["k"]``: the name itself holds a string, so compare the raw text.
+        return any(name in line for line in value_lines)
+    code: list[str] = []
+    strings: list[str] = []
+    depth = 0
+    ended = False
+    for line in value_lines:
+        for ch, quoted in _scan_line(line):
+            if not quoted:
+                depth += (ch in "([{") - (ch in ")]}")
+                if ch == ";" and depth <= 0:
+                    ended = True  # ``if err := f(); err != nil``
+                    break
+            code.append(" " if quoted else ch)
+            strings.append(ch if quoted else " ")
+        if ended:
+            break
+        code.append("\n")
+        strings.append("\n")
+    # Not a read: ``obj.x``, ``p->x``, ``ns::x`` and the keyword in ``f(x=1)``.
+    # A spread (``[...x]``) is one, so its dots go first.
+    read = re.compile(
+        rf"(?<![\w.])(?<!->)(?<!::){re.escape(name)}(?!\w)(?!\s*=(?!=))"
+    )
+    if read.search(re.sub(r"\.{2,}", " ", "".join(code))):
+        return True
+    text = "".join(strings)
+    if re.search(rf"\${re.escape(name.lstrip('$'))}(?!\w)", text):
+        return True
+    return any(
+        read.search(span.group()[1:-1])
+        for span in re.finditer(r"\{[^{}]*\}|(?<=\\)\([^()]*\)", text)
+    )
+
+
+def _reads_own_target(lines: list[str], index: int) -> bool:
+    """True when the assignment at ``lines[index]`` uses the value it
+    overwrites: ``x += 1``, ``x = clean(x)``, ``msg = f"{msg}!"``.
+
+    ``//`` counts as a comment, so ``x = 10 // x`` is not recognised.
+    """
+    split = _split_assignment(lines[index])
+    if split is None:
+        return False
+    target, operator, value = split
+    if _leading_token(target) in _HEADER_TOKENS or _bracket_balance(target):
+        return False
+    # Drop a type annotation: ``x: int`` → ``x``.
+    target = re.split(r"(?<!:):(?!:)", target, maxsplit=1)[0].rstrip()
+    if not target:
+        return False
+    # ``x ??= 1`` and ``x .= "s"`` leave a character of the operator behind.
+    if operator not in ("=", ":=") or target[-1] in "?.@~":
+        return True
+    value_lines = _statement_value(lines, index, value)
+    return any(_value_reads(value_lines, name) for name in _assigned_names(target))
+
+
+def _is_argument(lines: list[str], index: int, fragment: bool) -> bool:
+    """True when ``lines[index]`` is a call argument, a field or a tag
+    attribute (``retries=retries,``, ``value={value}``) and not a statement:
+    its value comes from the enclosing scope, never from the line it replaces.
+
+    *fragment* says that *lines* is a slice without indentation, so the line
+    that opens the call may be missing. There, an ``=`` without spaces counts.
+    """
+    line = lines[index]
+    code = "".join(ch for ch, _ in _scan_line(line)).strip()
+    balance = _bracket_balance(line)
+    if balance < 0 or (balance == 0 and code.endswith(",")):
+        return True
+    if re.match(r"[\w:.-]+=\{", code):
+        return True
+    if fragment:
+        return re.match(r"[\w.]+=\S", code) is not None
+    width = _indent_of(line)
+    for previous in reversed(lines[:index]):
+        if previous.strip() and _indent_of(previous) < width:
+            return _last_open_bracket(previous) in ("(", "[")
+    return False
+
+
+def _rebinding(
+    new_lines: list[str],
+    new_index: int,
+    orig_lines: list[str],
+    orig_index: int,
+    fragment: bool = False,
+) -> str:
+    """What a new assignment means for the preserved one with the same target.
+
+    * ``"replace"`` — the new line does not read the variable, or the lines
+      are arguments: it stands in for the preserved line;
+    * ``"keep"`` — it reads the value the preserved line sets (issue #101:
+      ``x = clean(x)`` after ``x = load(a)``), so that line must stay;
+    * ``"unclear"`` — both read the variable (``data = validate(data)`` and
+      ``data = normalize(data)``): one more step, or a changed step.
+    """
+    if (
+        not _reads_own_target(new_lines, new_index)
+        or _is_argument(new_lines, new_index, fragment)
+        or _is_argument(orig_lines, orig_index, fragment)
+    ):
+        return "replace"
+    return "unclear" if _reads_own_target(orig_lines, orig_index) else "keep"
 
 
 def _is_ambiguous_anchor(stripped: str) -> bool:
@@ -498,30 +738,13 @@ def _bracket_balance(text: str) -> int:
     """
     balance = 0
     for line in split_lines(text):
-        quote: str | None = None
-        i = 0
-        n = len(line)
-        while i < n:
-            ch = line[i]
-            if quote is not None:
-                if ch == "\\":
-                    i += 2
-                    continue
-                if ch == quote:
-                    quote = None
-                i += 1
+        for ch, quoted in _scan_line(line):
+            if quoted:
                 continue
-            if ch in "\"'`":
-                quote = ch
-                i += 1
-                continue
-            if ch == "#" or (ch == "/" and i + 1 < n and line[i + 1] == "/"):
-                break  # comment runs to end of line
             if ch in "([{":
                 balance += 1
             elif ch in ")]}":
                 balance -= 1
-            i += 1
     return balance
 
 
@@ -1655,8 +1878,8 @@ def deterministic_edit(
                 indent_delta > 0 and marker_snip_indent > ctx_snip_indent
             )
 
-            # Build a map from replacement key → snippet indent for "new"
-            # lines in this section. A gap line is considered REPLACED by
+            # Map each (replacement key, indent) of the section's "new" lines to
+            # its first snippet line. A gap line is considered REPLACED by
             # a new line only when all of:
             #   (1) the LHS matches,
             #   (2) the original gap indent matches the new-line indent, AND
@@ -1666,37 +1889,46 @@ def deterministic_edit(
             # a marker would wrongly delete both ``data = validate(data)``
             # and ``data = transform(data)`` — the author's intent there is
             # to APPEND, not replace, because the LHS alone doesn't pin
-            # down which line they meant. Without (2), wrap_block snippets
+            # down which line they meant. A single match has a further
+            # condition, checked below: a new line that reads the variable
+            # depends on the gap line (issue #101). Without (2), wrap_block snippets
             # that rebind the same name inside a new scope (``cleaned =
             # None`` inside an ``except:`` at indent 8, vs ``cleaned =
             # clean(data)`` at indent 4 inside the preserved ``try:``
             # body) would wrongly drop the preserved line. Both guards
             # are load-bearing — see regression tests.
-            new_line_key_indents: dict[str, set[int]] = {}
+            # The FIRST new line for a (key, indent) decides: in ``x = 5`` /
+            # ``x += a`` the second one reads the value the first one set.
+            first_new: dict[tuple[str, int], int] = {}
             for entry in section:
-                if entry[0] == "new":
-                    sl = entry[3]
-                    key = _replacement_key(sl)
-                    if key is not None:
-                        new_line_key_indents.setdefault(key, set()).add(
-                            len(sl) - len(sl.lstrip())
-                        )
+                key = _replacement_key(entry[3]) if entry[0] == "new" else None
+                if key is not None:
+                    first_new.setdefault((key, _indent_of(entry[3])), entry[1])
 
-            # Count gap-line matches per (key, indent) so we can enforce
-            # the exactly-one rule.
-            gap_match_counts: dict[tuple[str, int], int] = {}
+            # Gap lines per (key, indent), for the exactly-one rule.
+            gap_matches: dict[tuple[str, int], list[int]] = {}
             for i in range(ctx_orig + 1, next_ctx_orig):
-                gap_line = orig_lines[i]
-                if not gap_line.strip():
+                key = _replacement_key(orig_lines[i])
+                if key is not None and (key, _indent_of(orig_lines[i])) in first_new:
+                    gap_matches.setdefault(
+                        (key, _indent_of(orig_lines[i])), [],
+                    ).append(i)
+
+            replaced: set[int] = set()
+            for identity, matches in gap_matches.items():
+                if len(matches) != 1:
                     continue
-                gap_key = _replacement_key(gap_line)
-                if gap_key is None or gap_key not in new_line_key_indents:
-                    continue
-                gap_indent = len(gap_line) - len(gap_line.lstrip())
-                if gap_indent not in new_line_key_indents[gap_key]:
-                    continue
-                k = (gap_key, gap_indent)
-                gap_match_counts[k] = gap_match_counts.get(k, 0) + 1
+                new_si = first_new[identity]
+                relation = _rebinding(snip_raw, new_si, orig_lines, matches[0])
+                if relation == "replace":
+                    replaced.add(matches[0])
+                elif relation == "unclear" or new_si < marker_entry[1]:
+                    _log.info(
+                        "Text-match declined: new line %r reads the variable "
+                        "that preserved line %r sets — falling back to model",
+                        snip_raw[new_si].strip(), orig_lines[matches[0]].strip(),
+                    )
+                    return None
 
             gap_emitted = False
             for entry in section:
@@ -1709,18 +1941,8 @@ def deterministic_edit(
                             continue
                         # Skip gap lines that are uniquely identified as
                         # being replaced by a "new" line in this section.
-                        gap_key = _replacement_key(gap_line)
-                        if gap_key is not None and gap_key in new_line_key_indents:
-                            gap_indent = (
-                                len(gap_line) - len(gap_line.lstrip())
-                            )
-                            if (
-                                gap_indent in new_line_key_indents[gap_key]
-                                and gap_match_counts.get(
-                                    (gap_key, gap_indent), 0
-                                ) == 1
-                            ):
-                                continue
+                        if i in replaced:
+                            continue
                         if wrapper_shift:
                             result.append(indent_char * indent_delta + gap_line)
                         else:

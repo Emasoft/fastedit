@@ -100,6 +100,7 @@ from .symbols import (  # noqa: F401
 from .text_match import (  # noqa: F401 -- deterministic_edit re-exported
     _bracket_balance,
     _indent_width,
+    _rebinding,
     _replacement_key,
     deterministic_edit,
 )
@@ -1856,10 +1857,12 @@ def _unjustified_deletion_reason(
         if k is not None:
             orig_key_count[k] = orig_key_count.get(k, 0) + 1
     new_key_count: dict[str, int] = {}
-    for line in new_all:
+    new_key_index: dict[str, int] = {}
+    for j, line in enumerate(new_all):
         k = _replacement_key(line)
         if k is not None:
             new_key_count[k] = new_key_count.get(k, 0) + 1
+            new_key_index[k] = j
 
     positional: list[int] = []
     for i in deleted:
@@ -1867,6 +1870,15 @@ def _unjustified_deletion_reason(
         if k is not None:
             # Keyed deletion: require a unique shared identity on both sides.
             if orig_key_count.get(k, 0) == 1 and new_key_count.get(k, 0) == 1:
+                new_line = new_all[new_key_index[k]]
+                # Issue #101: `x = clean(x)` needs the `x = load(a)` it follows.
+                if _rebinding(
+                    new_all, new_key_index[k], orig_seg, i, fragment=True,
+                ) == "keep":
+                    return (
+                        f"original line {orig_seg[i]!r} dropped, but the new "
+                        f"line {new_line!r} reads the variable it sets"
+                    )
                 continue
             return (
                 f"original line {orig_seg[i]!r} dropped without a unique "
@@ -2461,15 +2473,20 @@ def _snippet_justifiable_removals(
             if key is not None:
                 orig_key_count[key] = orig_key_count.get(key, 0) + 1
         new_key_count: dict[str, int] = {}
-        for line in seg_new:
+        new_key_index: dict[str, int] = {}
+        for j, line in enumerate(seg_new):
             key = _replacement_key(line)
             if key is not None:
                 new_key_count[key] = new_key_count.get(key, 0) + 1
+                new_key_index[key] = j
         for offset, key in enumerate(orig_keys):
             if (
                 key is not None
                 and orig_key_count[key] == 1
                 and new_key_count.get(key, 0) == 1
+                and _rebinding(
+                    seg_new, new_key_index[key], orig[lo:hi], offset, fragment=True,
+                ) != "keep"
             ):
                 removable.add(lo + offset)
 
