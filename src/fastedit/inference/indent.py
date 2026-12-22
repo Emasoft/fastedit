@@ -146,7 +146,8 @@ def _align_snippet_to_symbol_indent(
         return line[: len(line) - len(stripped)] if stripped else ""
 
     desired = _head_indent(target_head_line)
-    if explicit_columns is not None and explicit_columns > 0:
+    # Issue 98: 0 is a real level (column 0), not "no override".
+    if explicit_columns is not None:
         desired = _indent_prefix(
             explicit_columns,
             _indent_char_of(context_text or target_head_line),

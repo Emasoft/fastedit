@@ -762,6 +762,8 @@ def _try_deterministic_replace(path, original_code, original_lines, snippet, rep
             original_code, snippet, replace_sym, target_node,
         )
         if json_fast is not None:
+            if indent_override is not None:
+                raise ValueError(_INDENT_NEEDS_WHOLE_SYMBOL)
             json_merged = _normalize_merged_eol(json_fast[0], original_code)
             return ChunkedMergeResult(
                 merged_code=json_merged, parse_valid=json_fast[1],
@@ -839,6 +841,11 @@ def _try_deterministic_replace(path, original_code, original_lines, snippet, rep
             return None
         edited = normalize_line_endings(edited, line_ending)
         edited_lines = split_lines_keepends(edited)
+        if indent_override is not None:
+            from .inference.text_match import _indent_width
+            head = next((ln for ln in edited_lines if ln.strip()), "")
+            if _indent_width(head) != indent_override:
+                raise ValueError(_INDENT_NEEDS_WHOLE_SYMBOL)
         if edited_lines and not edited_lines[-1].endswith(("\n", "\r")):
             edited_lines[-1] += line_ending
         result_lines = list(original_lines)
@@ -1328,6 +1335,14 @@ def _warn_dropped_pre_symbol_lines(
 # mode, B37 lost-update guard — exactly like every other edit verb).
 # ---------------------------------------------------------------------------
 
+_INDENT_NEEDS_WHOLE_SYMBOL = (
+    "--indent applies to --replace only when the snippet is the whole new "
+    "symbol. This snippet was merged into the existing text, which keeps its "
+    "own indentation. Drop --indent, pass the complete symbol, or use --lines "
+    "FROM:TO --snippet ... --indent N."
+)
+
+
 def _check_line_mode_conflicts(args, has_snippet: bool) -> None:
     """Refuse flag combinations the hermetic line primitives cannot mean.
 
@@ -1369,6 +1384,18 @@ def _check_line_mode_conflicts(args, has_snippet: bool) -> None:
             "--replace-literal, which were not passed; address a repeated "
             "line with the literal flag's '#N' ordinal suffix instead "
             "(e.g. --snippet '...' --replace-literal 'line;#2')."
+        )
+        sys.exit(1)
+    if args.indent is not None and (
+        after_sym or wants_delete
+        or not (insert_after or insert_before or replace_literal
+                or lines_spec is not None or replace_sym)
+    ):
+        _print_edit_refusal(
+            "--indent sets the level of a snippet that --replace, --lines "
+            "FROM:TO, --replace-literal, --insert-after or --insert-before "
+            "places; it has no effect here (--after inserts the snippet as "
+            "given and --delete takes none). Drop it and retry."
         )
         sys.exit(1)
     if replace_literal:
@@ -1648,6 +1675,45 @@ def _inherit_literal_indent(
     )
 
 
+def _place_literal_snippet(
+    snippet_lines: list[str],
+    anchor_line: str,
+    line_ending: str,
+    indent: int | None,
+    file_text: str,
+) -> tuple[list[str], bool]:
+    """Indent a line-mode snippet: ``--indent N`` when given, else inherited.
+
+    Issue 98: without an explicit level a column-0 snippet always takes the
+    anchor line's indentation, so no line mode could remove one. *indent*
+    puts the first non-blank snippet line at that column and shifts the rest
+    with it, in the file's own indentation character. Returns ``(lines,
+    inherited)``.
+    """
+    if indent is None:
+        return _inherit_literal_indent(snippet_lines, anchor_line, line_ending)
+    from .inference.indent import _align_snippet_to_symbol_indent, _indent_char_of
+
+    if indent % 4 and _indent_char_of(file_text) == "\t":
+        _print_edit_refusal(
+            f"the file is indented with tabs (4 columns each), so an indent of "
+            f"{indent} columns cannot be written; use a multiple of 4."
+        )
+        sys.exit(1)
+    placed = _align_snippet_to_symbol_indent(
+        "".join(snippet_lines), anchor_line, file_text, explicit_columns=indent,
+    )
+    return split_lines_keepends(placed), False
+
+
+# Issue 98: "matches the current content" hid that the snippet had been
+# re-indented first, which is why it matched.
+_INHERITED_NOOP_HINT = (
+    " The snippet took the indentation of the line it replaces; set the level "
+    "with --indent N (--indent 0 for column 0)."
+)
+
+
 def _split_literal_snippet(
     snippet: str, line_ending: str,
 ) -> tuple[list[str], bool] | None:
@@ -1730,6 +1796,7 @@ def _apply_insert_after_before(
     *,
     occurrence: int | None = None,
     before: bool,
+    indent: int | None = None,
     backups,
     encoding: str,
     read_stat,
@@ -1759,8 +1826,8 @@ def _apply_insert_after_before(
         )
         sys.exit(1)
     snippet_lines, terminated = split
-    snippet_lines, reindented = _inherit_literal_indent(
-        snippet_lines, original_lines[anchor_idx], line_ending,
+    snippet_lines, reindented = _place_literal_snippet(
+        snippet_lines, original_lines[anchor_idx], line_ending, indent, original_code,
     )
     insert_at = anchor_idx if before else anchor_idx + 1
     head = list(original_lines[:insert_at])
@@ -1904,6 +1971,7 @@ def _apply_replace_literal(
     backups,
     encoding: str,
     read_stat,
+    indent: int | None = None,
 ) -> None:
     """Issues #17/#18: guarded literal LINE REPLACEMENT. Hermetic, no model.
 
@@ -1932,8 +2000,8 @@ def _apply_replace_literal(
         )
         sys.exit(1)
     snippet_lines, terminated = split
-    snippet_lines, reindented = _inherit_literal_indent(
-        snippet_lines, original_lines[anchor_idx], line_ending,
+    snippet_lines, reindented = _place_literal_snippet(
+        snippet_lines, original_lines[anchor_idx], line_ending, indent, original_code,
     )
     result_lines = (
         original_lines[:anchor_idx] + snippet_lines + original_lines[anchor_idx + 1:]
@@ -1944,6 +2012,8 @@ def _apply_replace_literal(
     )
     refusal = _hermetic_write_gate(path, original_code, merged, language)
     if refusal is not None:
+        if merged == original_code and reindented:
+            refusal += _INHERITED_NOOP_HINT
         _print_edit_refusal(refusal)
         sys.exit(1)
     _atomic_write(
@@ -1968,6 +2038,7 @@ def _apply_lines_replace(
     backups,
     encoding: str,
     read_stat,
+    indent: int | None = None,
 ) -> None:
     """Issue #18: guarded --lines FROM:TO --snippet LINE-RANGE REPLACEMENT.
 
@@ -1994,8 +2065,8 @@ def _apply_lines_replace(
         )
         sys.exit(1)
     snippet_lines, terminated = split
-    snippet_lines, reindented = _inherit_literal_indent(
-        snippet_lines, original_lines[start - 1], line_ending,
+    snippet_lines, reindented = _place_literal_snippet(
+        snippet_lines, original_lines[start - 1], line_ending, indent, original_code,
     )
     result_lines = (
         original_lines[: start - 1] + snippet_lines + original_lines[end:]
@@ -2012,6 +2083,8 @@ def _apply_lines_replace(
     )
     refusal = _hermetic_write_gate(path, original_code, merged, language)
     if refusal is not None:
+        if merged == original_code and reindented:
+            refusal += _INHERITED_NOOP_HINT
         _print_edit_refusal(
             f"{refusal}\nThe edit targeted:\n"
             + _describe_target_lines(original_lines, [(start, end)])
@@ -2136,7 +2209,7 @@ def _cmd_edit_locked(args):
             path, original_code, original_lines, snippet,
             insert_after_lit or insert_before_lit,
             before=insert_before_lit is not None,
-            occurrence=occurrence,
+            occurrence=occurrence, indent=args.indent,
             backups=backups, encoding=encoding, read_stat=read_stat,
         )
         return
@@ -2145,6 +2218,7 @@ def _cmd_edit_locked(args):
             path, original_code, original_lines, snippet,
             replace_literal_lit, occurrence, language,
             backups=backups, encoding=encoding, read_stat=read_stat,
+            indent=args.indent,
         )
         return
     if lines_spec is not None and not wants_delete:
@@ -2152,6 +2226,7 @@ def _cmd_edit_locked(args):
             path, original_code, original_lines, lines_spec, snippet,
             language,
             backups=backups, encoding=encoding, read_stat=read_stat,
+            indent=args.indent,
         )
         return
     if snippet_free_delete:
@@ -2249,6 +2324,12 @@ def _cmd_edit_locked(args):
                 f"latency: 0ms, 0 tok/s, 0 tokens{note}"
             )
             return
+
+    # Issue 98: the merge below keeps the symbol's own indentation and never
+    # reads --indent; ignoring an explicit level would look like success.
+    if args.indent is not None:
+        _print_edit_refusal(_INDENT_NEEDS_WHOLE_SYMBOL)
+        sys.exit(1)
 
     # Lazy backend, wrapped in the GLOBAL model-slot window: only loaded
     # when merge_fn is actually called (deterministic paths — after=,
@@ -2373,8 +2454,8 @@ def cmd_lines_edit(args):
         _cmd_lines_edit_locked(args)
 
 
-def _parse_lines_edits(edits_json: str) -> list[tuple[str, str | None]]:
-    """Validate the --edits JSON of lines-edit; return (range spec, snippet or None).
+def _parse_lines_edits(edits_json: str) -> list[tuple[str, str | None, int | None]]:
+    """Validate the --edits JSON of lines-edit; return (range spec, snippet or None, indent or None).
 
     A None snippet means delete. Shape errors are knowable from argv alone,
     so they refuse before the file is read.
@@ -2393,7 +2474,7 @@ def _parse_lines_edits(edits_json: str) -> list[tuple[str, str | None]]:
             "\"delete\": true."
         )
         sys.exit(1)
-    parsed: list[tuple[str, str | None]] = []
+    parsed: list[tuple[str, str | None, int | None]] = []
     for index, item in enumerate(items):
         if not isinstance(item, dict) or not isinstance(item.get("lines"), str):
             _print_edit_refusal(
@@ -2403,18 +2484,29 @@ def _parse_lines_edits(edits_json: str) -> list[tuple[str, str | None]]:
             sys.exit(1)
         has_snippet = "snippet" in item
         wants_delete = item.get("delete") is True
-        if has_snippet == wants_delete or not set(item) <= {"lines", "snippet", "delete"}:
+        if has_snippet == wants_delete or not set(item) <= {
+            "lines", "snippet", "delete", "indent",
+        }:
             _print_edit_refusal(
                 f"edit {index}: give exactly one of \"snippet\": \"...\" "
                 "(replace the range) or \"delete\": true (remove the range), "
-                "plus \"lines\"; no other keys."
+                "plus \"lines\" and an optional \"indent\"; no other keys."
             )
             sys.exit(1)
         snippet = item["snippet"] if has_snippet else None
         if has_snippet and not isinstance(snippet, str):
             _print_edit_refusal(f"edit {index}: \"snippet\" must be a string.")
             sys.exit(1)
-        parsed.append((item["lines"], snippet))
+        indent = item.get("indent")
+        if indent is not None and (
+            not has_snippet or type(indent) is not int or indent < 0
+        ):
+            _print_edit_refusal(
+                f"edit {index}: \"indent\" must be a whole number of columns, 0 "
+                "or more, and only goes with \"snippet\"."
+            )
+            sys.exit(1)
+        parsed.append((item["lines"], snippet, indent))
     return parsed
 
 
@@ -2448,16 +2540,16 @@ def _cmd_lines_edit_locked(args):
     original_lines = split_lines_keepends(original_code)
     line_ending = detect_line_ending(original_code)
 
-    spans: list[tuple[int, int, str | None]] = []
-    for spec, snippet in parsed:
+    spans: list[tuple[int, int, str | None, int | None]] = []
+    for spec, snippet, indent in parsed:
         try:
             start, end = _parse_lines_range(spec, len(original_lines))
         except ValueError as e:
             _print_edit_refusal(str(e))
             sys.exit(1)
-        spans.append((start, end, snippet))
+        spans.append((start, end, snippet, indent))
     spans.sort(key=lambda s: s[0])
-    for (_, prev_end, _), (next_start, _, _) in pairwise(spans):
+    for (_, prev_end, *_), (next_start, *_) in pairwise(spans):
         if next_start <= prev_end:
             _print_edit_refusal(
                 f"the line ranges overlap (a range ends at line {prev_end}, "
@@ -2472,7 +2564,8 @@ def _cmd_lines_edit_locked(args):
     # explicit terminator and no original line follows it: a later deletion
     # of the rest of the file keeps it, kept original lines clear it.
     tail_terminated = False
-    for start, end, snippet in spans:
+    inherited = False
+    for start, end, snippet, indent in spans:
         between = original_lines[cursor : start - 1]
         if between:
             tail_terminated = False
@@ -2488,9 +2581,10 @@ def _cmd_lines_edit_locked(args):
             )
             sys.exit(1)
         snippet_lines, terminated = split
-        snippet_lines, _reindented = _inherit_literal_indent(
-            snippet_lines, original_lines[start - 1], line_ending,
+        snippet_lines, reindented = _place_literal_snippet(
+            snippet_lines, original_lines[start - 1], line_ending, indent, original_code,
         )
+        inherited = inherited or reindented
         result_lines.extend(snippet_lines)
         tail_terminated = terminated
     kept_tail = original_lines[cursor:]
@@ -2504,8 +2598,10 @@ def _cmd_lines_edit_locked(args):
         result_lines, original_code, line_ending, tail_terminated,
     )
     refusal = _hermetic_write_gate(path, original_code, merged, language)
-    targets = [(start, end) for start, end, _ in spans]
+    targets = [(start, end) for start, end, *_ in spans]
     if refusal is not None:
+        if merged == original_code and inherited:
+            refusal += _INHERITED_NOOP_HINT.replace("--indent N (--indent 0", '"indent": N ("indent": 0')
         _print_edit_refusal(
             f"{refusal}\nThe edit targeted:\n"
             + _describe_target_lines(original_lines, targets)
@@ -4151,6 +4247,14 @@ def _symbol_name(value: str) -> str:
     return value
 
 
+def _indent_columns(value: str) -> int:
+    """argparse type for --indent: a column count, never negative."""
+    columns = int(value)
+    if columns < 0:
+        raise argparse.ArgumentTypeError("must be 0 or more")
+    return columns
+
+
 def main():
     parser = argparse.ArgumentParser(
         prog="fastedit",
@@ -4309,9 +4413,13 @@ def main():
         "--replace", default=None, type=_symbol_name, help="Replace this symbol with the snippet",
     )
     edit_p.add_argument(
-        "--indent", type=int, default=None, dest="indent",
-        help="Issue #23: explicit replacement indentation in spaces for "
-             "--replace splices. By default the direct-swap replacement is "
+        "--indent", type=_indent_columns, default=None, dest="indent",
+        help="Column of the snippet's first line, for --replace of a whole "
+             "symbol, --lines FROM:TO, --replace-literal, --insert-after and "
+             "--insert-before; the other lines move with it. Refused where it "
+             "cannot apply. In the line modes a column-0 snippet otherwise "
+             "takes the indentation of its anchor line, so --indent 0 is how "
+             "to remove one. For --replace, by default the direct-swap replacement is "
              "auto-re-indented to the REPLACED SYMBOL's own level (relative "
              "body structure preserved, blank/string-interior lines "
              "untouched); --indent N overrides that level with N leading "
@@ -4570,6 +4678,12 @@ def main():
     )
 
     args = parser.parse_args()
+
+    # Every other command writes first and reports afterwards: a path or name
+    # the output cannot encode must not turn a finished write into a failed
+    # exit. The three readers are left alone, their output is file content.
+    if args.command not in {"read", "search", "diff"} and hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(errors="backslashreplace")
 
     if args.command in {"append", "prepend"}:
         args._handler(args)
