@@ -1121,6 +1121,14 @@ def _try_deterministic_replace(path, original_code, original_lines, snippet, rep
             merged_code=merged, parse_valid=True,
             chunks_used=0, chunk_regions=[], model_tokens=0, latency_ms=0.0,
         )
+    if indent_override is not None:
+        # The whole symbol WAS passed; the chosen level is the likely cause,
+        # and the merge path below cannot honour one.
+        raise ValueError(
+            f"replacing '{replace_sym}' at --indent {indent_override} gives a "
+            f"file that does not parse as {language}. Choose another level, or "
+            f"drop --indent to keep the symbol's own."
+        )
     # Parse invalid: fall through to model-based chunked_merge
     return None
 
@@ -1692,17 +1700,15 @@ def _place_literal_snippet(
     """
     if indent is None:
         return _inherit_literal_indent(snippet_lines, anchor_line, line_ending)
-    from .inference.indent import _align_snippet_to_symbol_indent, _indent_char_of
+    from .inference.indent import _align_snippet_to_symbol_indent
 
-    if indent % 4 and _indent_char_of(file_text) == "\t":
-        _print_edit_refusal(
-            f"the file is indented with tabs (4 columns each), so an indent of "
-            f"{indent} columns cannot be written; use a multiple of 4."
+    try:
+        placed = _align_snippet_to_symbol_indent(
+            "".join(snippet_lines), anchor_line, file_text, explicit_columns=indent,
         )
+    except ValueError as e:
+        _print_edit_refusal(str(e))
         sys.exit(1)
-    placed = _align_snippet_to_symbol_indent(
-        "".join(snippet_lines), anchor_line, file_text, explicit_columns=indent,
-    )
     return split_lines_keepends(placed), False
 
 
@@ -4459,7 +4465,10 @@ def main():
             "or {\"lines\": \"FROM:TO\", \"delete\": true} to remove it. Every "
             "range is numbered in the file as it is now; ranges may not overlap. "
             "The merged result is parse-checked once, so a paired open and "
-            "close line can change together. Use '-' for stdin."
+            "close line can change together. An optional \"indent\": N beside "
+            "a snippet sets the column of its first line (0 dedents); without "
+            "it a column-0 snippet takes the indentation of the line it "
+            "replaces. Use '-' for stdin."
         ),
     )
 

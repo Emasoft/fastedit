@@ -167,7 +167,8 @@ COMMANDS: tuple[Command, ...] = (
                     "Each item is {\"lines\": \"FROM:TO\", \"snippet\"} to replace the range or",
                     "{\"lines\": \"FROM:TO\", \"delete\": true} to remove it. Ranges are numbered in",
                     "the file as it is now and may not overlap. The result is parse-checked once,",
-                    "so a paired open and close line can change together.",
+                    "so a paired open and close line can change together. \"indent\": N beside a",
+                    "snippet sets the column of its first line.",
                 ),
             ),
             Example(

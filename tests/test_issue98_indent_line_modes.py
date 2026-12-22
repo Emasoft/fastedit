@@ -180,3 +180,46 @@ def test_indent_is_refused_for_a_json_value_swap(tmp_path, monkeypatch):
     assert r.returncode == 1
     assert "only when the snippet is the whole new symbol" in r.stderr
     assert path.read_text(encoding="utf-8") == '{\n  "a": 1\n}\n'
+
+
+def test_a_level_that_breaks_the_parse_is_named_as_the_cause(source):
+    # Column 0 for a method in the middle of a class leaves the next one
+    # over-indented; the caller did pass the whole symbol.
+    text = KLASS + "\n    def c(self):\n        return 3\n"
+    source.write_text(text, encoding="utf-8")
+    r = _run(
+        "edit", str(source), "--replace", "b", "--indent", "0",
+        "--snippet", "def b(arg):\n    y = 3\n    return y",
+    )
+    assert r.returncode == 1
+    assert "at --indent 0 gives a file that does not parse" in r.stderr
+    assert source.read_text(encoding="utf-8") == text
+
+
+def test_replace_in_a_tab_file_refuses_a_partial_level(source):
+    text = "class K:\n\tn = 1\n\n\tdef b(self):\n\t\tx = 2\n\t\treturn x\n"
+    source.write_text(text, encoding="utf-8")
+    r = _run(
+        "edit", str(source), "--replace", "b", "--indent", "2",
+        "--snippet", "def b(arg):\n\ty = 3\n\treturn y",
+    )
+    assert r.returncode == 1
+    assert "multiple of 4" in r.stderr
+    assert source.read_text(encoding="utf-8") == text
+
+
+@pytest.mark.parametrize("args", [
+    ["create", "{p}", "--content", "a", "--force"],
+    ["append", "{p}", "--content", "b"],
+    ["edit", "{p}", "--replace", "f", "--snippet", "def f():\n    y = 5\n    return y"],
+    ["delete", "{p}", "f"],
+])
+def test_writing_commands_survive_an_ascii_output(tmp_path, monkeypatch, args):
+    monkeypatch.setenv("FASTEDIT_BACKUP_DIR", str(tmp_path / "backups"))
+    monkeypatch.setenv("PYTHONIOENCODING", "ascii")
+    path = tmp_path / "not\u00e9.py"
+    before = "def f():\n    x = 1\n    return x\n\n\ndef g():\n    return 2\n"
+    path.write_text(before, encoding="utf-8")
+    r = _run(*[a.replace("{p}", str(path)) for a in args])
+    assert r.returncode == 0, r.stderr
+    assert path.read_text(encoding="utf-8") != before

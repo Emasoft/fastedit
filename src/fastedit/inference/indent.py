@@ -148,10 +148,15 @@ def _align_snippet_to_symbol_indent(
     desired = _head_indent(target_head_line)
     # Issue 98: 0 is a real level (column 0), not "no override".
     if explicit_columns is not None:
-        desired = _indent_prefix(
-            explicit_columns,
-            _indent_char_of(context_text or target_head_line),
-        )
+        indent_char = _indent_char_of(context_text or target_head_line)
+        if indent_char == "\t" and explicit_columns % 4:
+            # _indent_prefix rounds down to whole tabs: 2 would become 0.
+            raise ValueError(
+                f"the text is indented with tabs (4 columns each), so an indent "
+                f"of {explicit_columns} columns cannot be written; use a "
+                f"multiple of 4."
+            )
+        desired = _indent_prefix(explicit_columns, indent_char)
     # _align_snippet_indent takes the chunk's FIRST non-blank line as its
     # base indent, so a probe head carrying the desired level is the
     # delta; ``context_text`` rides along only to make the indent-char
