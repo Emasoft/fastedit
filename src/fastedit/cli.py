@@ -844,11 +844,18 @@ def _try_deterministic_replace(path, original_code, original_lines, snippet, rep
         edited is not None
         and target_node.kind in _SNIPPET_HEAD_KINDS - {"function", "method"}
         and not snippet_has_keep_marker(snippet, original_func, language)
-        and _deterministic_result_unfaithful_reason(original_func, edited, snippet)
     ):
-        # Issue #106: a complete new class. chunked_merge refuses every class
-        # snippet that holds methods, so the swap below has to write it.
-        edited = None
+        reason = _deterministic_result_unfaithful_reason(original_func, edited, snippet)
+        if reason is not None:
+            # Issue #106: a complete new class. chunked_merge refuses every class
+            # snippet that holds methods, so the swap below has to write it. The
+            # reason can be the only sign of a single dropped line.
+            print(
+                f"Deterministic text-match for '{replace_sym}' failed the "
+                f"content-faithfulness check ({reason}); replacing it whole.",
+                file=sys.stderr,
+            )
+            edited = None
     if edited is not None:
         # Issue #1 (hole 1): the CLI text-match path used to return the
         # editor's output with only a parse check. A parse cannot see
