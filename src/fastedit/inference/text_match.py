@@ -449,7 +449,11 @@ def _assigned_names(target: str) -> set[str]:
         names = set(re.findall(r"[$@]?\w+", target)) - _DECLARATION_WORDS
     else:
         names = set()
-    for part in re.sub(r"(?<=\w)\[.*", "[", target).split(","):
+    # Empty the indexes first, innermost out: they may hold commas and spaces.
+    bare, emptied = "", target
+    while emptied != bare:
+        bare, emptied = emptied, re.sub(r"(?<=\w)\[[^\[\]]*\]", "", emptied)
+    for part in bare.split(","):
         words = part.split()
         if words:
             name = words[-1].lstrip("([{*&")
@@ -471,8 +475,15 @@ def _string_end(value: str, following: list[str]) -> str | None:
 
 
 def _has_unpaired_quote(line: str) -> bool:
-    """True for ``"text`` and also for ``it's`` or a Rust lifetime."""
-    return any(line.count(quote) % 2 for quote in "\"'`")
+    """True for ``"text`` and also for a Rust lifetime (``foo::<'a>(x)``), but
+    not for an apostrophe in a comment."""
+    quote = ""
+    for ch, quoted in _scan_line(line):
+        if quoted and not quote:
+            quote = ch
+        elif quoted and ch == quote:
+            quote = ""
+    return quote != ""
 
 
 def _statement_value(

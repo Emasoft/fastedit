@@ -176,6 +176,7 @@ def test_an_edit_that_may_need_the_old_line_is_declined(original, snippet):
 @pytest.mark.parametrize("new_line", [
     "timeout = 30",
     "timeout = 30  # seconds",
+    "timeout = 30  # don't change",
     "timeout = 'the timeout'",
     "timeout = f'{a}'",
     "timeout = 1 << a",
@@ -307,6 +308,10 @@ def test_every_target_still_takes_a_value_that_does_not_name_it(target, value):
     # The value spells the variable differently from the target.
     ('d["n"]', 'd.get("n", 0) + 1'), ('d["n"]', "d['n'] + 1"), ("x[0]", "go(x)"),
     ('d["my key"]', "go(d)"), ("self.d[k]", "go(self.d)"),
+    # An element next to a plain name: both count.
+    ('d["n"], x', "0, x + 1"), ("x, d[a[0], 1]", "x + 1, 0"), ("d[a[0]], x", "0, x + 1"),
+    # Another element of the same container may alias this one.
+    ('d["n"]', 'd["m"]'),
     # A plain string that runs over several lines.
     ("x", '"first\n$x last"'), ("x", "'first\n' + x"),
 ])
@@ -319,7 +324,7 @@ def test_other_spellings_and_long_strings_are_declined(target, value):
 
 @pytest.mark.parametrize(("target", "value"), [
     ("const h", "() => { const y = 1; return y; }"), ("let x", "{ let q = 1; q }"),
-    ("a[i]", "b[i]"), ("self.n", "n"), ("self.n", "self.m + 1"),
+    ("a[i]", "b[i]"), ("self.n", "n"), ("self.n", "self.m + 1"), ('d["n"], x', "0, 1"),
 ])
 def test_shared_words_that_are_not_the_variable_still_replace(target, value):
     template = "def f(a):\n    go(a)\n{}    return done\n"
