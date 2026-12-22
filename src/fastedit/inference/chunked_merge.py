@@ -100,7 +100,7 @@ from .symbols import (  # noqa: F401
 from .text_match import (  # noqa: F401 -- deterministic_edit re-exported
     _bracket_balance,
     _indent_width,
-    _may_need_old_value,
+    _reads_own_target,
     _replacement_key,
     deterministic_edit,
 )
@@ -1875,9 +1875,7 @@ def _unjustified_deletion_reason(
             # Keyed deletion: require a unique shared identity on both sides.
             if orig_key_count.get(k, 0) == 1 and new_key_count.get(k, 0) == 1:
                 j = new_key_index[k]
-                if not has_marker or not _may_need_old_value(
-                    new_all, j, orig_seg, i, fragment=True,
-                ):
+                if not has_marker or not _reads_own_target(new_all, j):
                     continue
                 return (
                     f"original line {orig_seg[i]!r} dropped, but the new line "
@@ -2488,12 +2486,8 @@ def _snippet_justifiable_removals(
                 key is not None
                 and orig_key_count[key] == 1
                 and new_key_count.get(key, 0) == 1
-                and (
-                    not has_marker
-                    or not _may_need_old_value(
-                        seg_new, new_key_index[key], orig[lo:hi], offset,
-                        fragment=True,
-                    )
+                and not (
+                    has_marker and _reads_own_target(seg_new, new_key_index[key])
                 )
             ):
                 removable.add(lo + offset)

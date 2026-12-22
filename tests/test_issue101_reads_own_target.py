@@ -13,6 +13,8 @@ from fastedit.inference.text_match import deterministic_edit
     "x = clean(x)",
     "x += a",
     "x = 10 // x",
+    "x = a // max(x, 1)",
+    "x = a // len(x)",
     "x = fn(x) or {}",
     "x = a | x | b",
     "x = x if x else 1",
@@ -103,6 +105,36 @@ def test_a_new_line_with_no_single_counterpart_is_added(kept, new_line):
         id="wrapped-condition",
     ),
     pytest.param(
+        "def f(l) do\n  Enum.map(l, fn a ->\n    x = load(a)\n    send(x)\n  end)\nend\n",
+        "def f(l) do\n  Enum.map(l, fn a ->\n    #...\n    x = clean(x)\n    send(x)\n  end)\nend\n",
+        id="elixir-block",
+    ),
+    pytest.param(
+        "pcall(function()\n  x=load(a)\n  send(x)\nend)\n",
+        "pcall(function()\n  //...\n  x=clean(x)\n  send(x)\nend)\n",
+        id="lua-block-no-spaces",
+    ),
+    pytest.param(
+        "function A({value}) {\n  return <Foo\n    value={old}\n    onChange={go}\n  />;\n}\n",
+        "function A({value}) {\n  return <Foo\n    //...\n    value={value}\n    onChange={go}\n  />;\n}\n",
+        id="jsx-attribute",
+    ),
+    pytest.param(
+        "def f(a):\n    return Client(\n        host=a,\n        port=1,\n        retries=3\n    )\n",
+        "def f(a):\n    return Client(\n        host=a,\n        #...\n        retries=retries\n    )\n",
+        id="last-keyword-argument",
+    ),
+    pytest.param(
+        "def f(a):\n    return Client(\n        host=a,\n        retries=3,\n        log=log,\n    )\n",
+        "def f(a):\n    return Client(\n        #...\n        retries=retries,\n        log=log,\n    )\n",
+        id="keyword-argument",
+    ),
+    pytest.param(
+        "def f(a):\n    c = Client(host=a,\n               retries=3)\n    return c\n",
+        "def f(a):\n    c = Client(host=a,\n               #...\n               retries=retries)\n    return c\n",
+        id="aligned-keyword-argument",
+    ),
+    pytest.param(
         "function f(a) {\n  var y = 1,\n    x = load(a),\n    z = 2;\n  send(x);\n}\n",
         "function f(a) {\n  var y = 1,\n    //...\n    x = clean(x),\n    z = 2;\n  send(x);\n}\n",
         id="declaration-list",
@@ -126,6 +158,7 @@ def test_an_edit_that_may_need_the_old_line_is_declined(original, snippet):
     "timeout = 30",
     "timeout = 30  # timeout in seconds",
     "timeout = 'the timeout'",
+    "timeout = 'http://timeout'",
     "timeout = self.timeout",
     "timeout = read(timeout=30)",
     "timeout = timeout_for(a)",
@@ -138,13 +171,16 @@ def test_a_new_line_that_does_not_read_the_variable_still_replaces(new_line):
     )
 
 
-@pytest.mark.parametrize("comment", ["n is the limit", "the limit, see n"])
-def test_a_slash_comment_that_names_the_variable_still_replaces(comment):
+@pytest.mark.parametrize(("comment", "declined"), [
+    ("the limit", False),
+    # `//` divides in Python, so a comment that names the variable is refused.
+    ("n is the limit", True),
+])
+def test_a_slash_comment(comment, declined):
     original = "func f() int {\n\tn := 3\n\treturn n\n}\n"
-    snippet = f"func f() int {{\n\t//...\n\tn := 5 // {comment}\n\treturn n\n}}\n"
-    assert deterministic_edit(original, snippet) == (
-        f"func f() int {{\n\tn := 5 // {comment}\n\treturn n\n}}\n"
-    )
+    merged = f"func f() int {{\n\tn := 5 // {comment}\n\treturn n\n}}\n"
+    snippet = merged.replace("{\n", "{\n\t//...\n", 1)
+    assert deterministic_edit(original, snippet) == (None if declined else merged)
 
 
 def test_the_first_new_line_for_a_variable_decides():
@@ -158,21 +194,6 @@ def test_the_first_new_line_for_a_variable_decides():
 
 @pytest.mark.parametrize(("original", "snippet"), [
     pytest.param(
-        "def f(a):\n    return Client(\n        host=a,\n        port=1,\n        retries=3\n    )\n",
-        "def f(a):\n    return Client(\n        host=a,\n        #...\n        retries=retries\n    )\n",
-        id="last-keyword-argument",
-    ),
-    pytest.param(
-        "def f(a):\n    return Client(\n        host=a,\n        retries=3,\n        log=log,\n    )\n",
-        "def f(a):\n    return Client(\n        #...\n        retries=retries,\n        log=log,\n    )\n",
-        id="keyword-argument",
-    ),
-    pytest.param(
-        "def f(a):\n    c = Client(host=a,\n               retries=3)\n    return c\n",
-        "def f(a):\n    c = Client(host=a,\n               #...\n               retries=retries)\n    return c\n",
-        id="aligned-keyword-argument",
-    ),
-    pytest.param(
         "def f(s):\n    prep(s)\n    if m := one(s):\n        use(m)\n    return s\n",
         "def f(s):\n    prep(s)\n    #...\n    if m := two(s):\n        use(m)\n    return s\n",
         id="condition",
@@ -183,9 +204,7 @@ def test_the_first_new_line_for_a_variable_decides():
         id="optional-type",
     ),
 ])
-def test_arguments_and_headers_still_replace(original, snippet):
-    # The name on the right comes from the enclosing scope or the line's own
-    # body, so nothing depends on the replaced line.
+def test_headers_and_optional_types_still_replace(original, snippet):
     merged = deterministic_edit(original, snippet)
     assert merged is not None
     assert len(merged.splitlines()) == len(original.splitlines())
@@ -196,6 +215,13 @@ ORIGINAL = "def f(a):\n    x = load(a)\n    return x\n"
 SNIPPET = "def f(a):\n    #...\n    x = clean(x)\n    return x\n"
 ADDED = "def f(a):\n    x = load(a)\n    x = clean(x)\n    return x\n"
 REPLACED = "def f(a):\n    x = clean(x)\n    return x\n"
+
+
+def test_validator_refuses_it_without_spaces_too():
+    snippet = "def f(a):\n    #...\n    x=clean(x)\n    return x\n"
+    dropped = "def f(a):\n    x=clean(x)\n    return x\n"
+    original = "def f(a):\n    x=load(a)\n    return x\n"
+    assert "uses the name it sets" in _hallucination_reason(original, dropped, snippet)
 
 
 def test_validator_refuses_a_marker_merge_that_dropped_the_line():

@@ -184,9 +184,7 @@ def _rebinding_conflict(
         if key is None or line.strip() in stated or is_marker_line(line):
             continue
         matches = [i for i, orig_key in enumerate(orig_keys) if orig_key == key]
-        if len(matches) == 1 and _may_need_old_value(
-            snip_lines, si, orig_lines, matches[0],
-        ):
+        if len(matches) == 1 and _reads_own_target(snip_lines, si):
             return line.strip(), orig_lines[matches[0]].strip()
     return None
 
@@ -435,27 +433,6 @@ def _scan_line(line: str) -> Iterator[tuple[str, bool]]:
         i += 1
 
 
-def _open_bracket(lines: list[str]) -> str:
-    """The innermost bracket the first line opens, or one opened inside it,
-    that is still open after the last line. Empty when there is none.
-
-    Stops when the first line's brackets are all closed: brackets in the prose
-    of a docstring further down say nothing about the code.
-    """
-    stack: list[str] = []
-    for line in lines:
-        for ch, quoted in _scan_line(line):
-            if quoted:
-                continue
-            if ch in "([{":
-                stack.append(ch)
-            elif ch in ")]}" and stack:
-                stack.pop()
-        if not stack:
-            return ""
-    return stack[-1] if stack else ""
-
-
 def _assigned_names(target: str) -> list[str]:
     """The names an assignment target binds: ``let mut x`` → ``x``,
     ``[a, setA]`` → ``a``, ``setA``, ``self.n`` → ``self.n``."""
@@ -515,12 +492,11 @@ def _value_reads(value_lines: list[str], name: str) -> bool:
             strings.append(ch if quoted else " ")
         if ended:
             break
-        # ``10 // x`` divides in Python and is a comment elsewhere. A word
-        # after the name (``// x is the limit``) makes it a comment.
-        if re.search(
-            rf"(?<!:)//\s*\(*{re.escape(name)}\s*(?:$|[-+*/%)\].\[,;<>&|^#]|(?:if|or|and)\b)",
-            line,
-        ):
+        # ``a // max(x, 1)`` divides in Python; elsewhere ``//`` starts a
+        # comment. The language is unknown here, so a comment that names the
+        # variable counts as well.
+        _, slashes, rest = re.sub(r"\w+://", "", line).partition("//")
+        if slashes and re.search(rf"(?<![\w.]){re.escape(name)}(?!\w)", rest):
             return True
         code.append("\n")
         strings.append("\n")
@@ -542,7 +518,14 @@ def _value_reads(value_lines: list[str], name: str) -> bool:
 
 def _reads_own_target(lines: list[str], index: int) -> bool:
     """True when the assignment at ``lines[index]`` names its own variable in
-    its value: ``x += 1``, ``x = clean(x)``, ``msg = f"{msg}!"``."""
+    its value: ``x += 1``, ``x = clean(x)``, ``msg = f"{msg}!"``.
+
+    Such a line may depend on the preserved line that sets the variable
+    (issue #101). It could follow that line or replace it, and the snippet does
+    not say which. A call argument (``retries=retries``) does not depend on it,
+    but telling an argument from a statement takes a parser per language, and a
+    wrong guess deletes a line. So arguments count too: the cost is a refusal.
+    """
     split = _split_assignment(lines[index])
     if split is None:
         return False
@@ -558,55 +541,6 @@ def _reads_own_target(lines: list[str], index: int) -> bool:
         return True
     value_lines = _statement_value(lines, index, value)
     return any(_value_reads(value_lines, name) for name in _assigned_names(target))
-
-
-def _is_argument(lines: list[str], index: int, fragment: bool) -> bool:
-    """True when ``lines[index]`` is a call argument (``retries=retries,``) and
-    not a statement: its value comes from the enclosing scope, never from the
-    line it replaces. Only an open ``(`` or ``[`` around the line proves it.
-
-    *fragment* says that *lines* is a slice without indentation, so the line
-    that opens the call may be missing. There the shape of the line decides: a
-    trailing comma, a closing bracket or an ``=`` without spaces.
-    """
-    line = lines[index]
-    if fragment:
-        code = "".join(ch for ch, _ in _scan_line(line)).strip()
-        balance = _bracket_balance(line)
-        return (
-            balance < 0
-            or (balance == 0 and code.endswith(","))
-            or re.match(r"[\w:.-]+=\S", code) is not None
-        )
-    width = _indent_of(line)
-    for i in range(index - 1, -1, -1):
-        if lines[i].strip() and _indent_of(lines[i]) < width:
-            # Read on to the line itself: a wrapped signature opens a bracket
-            # here and closes it before the body starts.
-            return _open_bracket(lines[i:index]) in ("(", "[")
-    return False
-
-
-def _may_need_old_value(
-    new_lines: list[str],
-    new_index: int,
-    orig_lines: list[str],
-    orig_index: int,
-    fragment: bool = False,
-) -> bool:
-    """True when the new assignment may depend on the preserved one with the
-    same target (issue #101): ``x = clean(x)`` needs ``x = load(a)``.
-
-    It could follow that line or replace it, and the snippet does not say
-    which. A call argument (``retries=retries``) reads the enclosing scope, so
-    it never depends on the line it replaces.
-    """
-    return (
-        _reads_own_target(new_lines, new_index)
-        # The opening line of the call may be behind the snippet's marker, but
-        # it is always in the original.
-        and not _is_argument(orig_lines, orig_index, fragment)
-    )
 
 
 def _is_ambiguous_anchor(stripped: str) -> bool:
@@ -1931,7 +1865,7 @@ def deterministic_edit(
                 if len(matches) != 1:
                     continue
                 new_si = first_new[identity]
-                if _may_need_old_value(snip_raw, new_si, orig_lines, matches[0]):
+                if _reads_own_target(snip_raw, new_si):
                     _log.info(
                         "Text-match declined: new line %r reads the variable "
                         "that preserved line %r sets — falling back to model",
