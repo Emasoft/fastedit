@@ -1,10 +1,10 @@
 ---
 trdd-id: TOWC1ZSI
 title: Issue 105 whole-function replace keeps the old first line beside the new ones
-column: todo
+column: dev
 status: tasked
 created: 2026-12-22T20:23:46+0100
-updated: 2026-12-22T20:23:46+0100
+updated: 2026-12-22T20:34:07+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix
@@ -30,3 +30,4 @@ GitHub issue 105, reported by another project. A snippet without a marker restat
 ## Approval log
 
 - 2026-12-22T20:23:46+0100 — MANDATE issued by main-agent@fastedit (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
+- 2026-12-22T20:34:07+0100 — column → dev by main-agent@fastedit.
