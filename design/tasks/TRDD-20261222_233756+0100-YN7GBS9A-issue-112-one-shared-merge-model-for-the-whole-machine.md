@@ -4,7 +4,7 @@ title: Issue 112 one shared merge model for the whole machine
 column: todo
 status: tasked
 created: 2026-12-22T23:37:56+0100
-updated: 2026-12-22T23:37:56+0100
+updated: 2026-12-22T23:53:15+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: feature
@@ -24,3 +24,8 @@ GitHub issue 112. User, 2026-12-22, verbatim: "And have you optimized fastedit t
 ## Approval log
 
 - 2026-12-22T23:37:56+0100 — MANDATE issued by main-agent@fastedit (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
+
+## STATE — 2026-12-22
+
+- Stuck request: the shared process has a watchdog. After FASTEDIT_MODEL_REQUEST_TIMEOUT_S (default 300) it answers that client with an error and exits, because a running generation cannot be stopped from inside. Waiting clients see the connection close, start a new process and send their request again. A client tries this at most twice, then reports the error; the file is unchanged.
+- Cost of the fallback: an MCP server without the shared process loads the model again for every edit that needs it, because it unloads before it gives up its slot. This is slower than today and only applies when the shared process cannot run.
