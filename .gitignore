@@ -40,3 +40,6 @@ id_rsa*
 node_modules/
 *.log
 /.trashcan/
+/.trashcan/*
+!/.trashcan/.gitkeep
+!/.trashcan/README.txt
