@@ -538,3 +538,30 @@ def test_issue105_mcp_tools_name_the_removed_lines(tmp_path, monkeypatch):
         message = tool(path, swapped)
         assert path.read_text(encoding="utf-8") == swapped, message
         assert "2 original lines are not in the snippet, so they were changed or removed" in message
+
+
+# ---------------------------------------------------------------------------
+# Issue 106: a class edit through the MCP tools
+# ---------------------------------------------------------------------------
+
+_CLASS = "class go {\n  a() {\n    return 1\n  }\n  b() {\n    return 2\n  }\n}\n"
+
+
+def test_issue106_mcp_tools_refuse_to_delete_a_method(tmp_path, monkeypatch):
+    _install_fake_mcp(monkeypatch)
+    path = tmp_path / "a.ts"
+    path.write_text(_CLASS, encoding="utf-8")
+    snippet = "class go {\n  x = 1\n  b() {\n    return 2\n  }\n}\n"
+    for tool in (_fast_edit, _fast_batch_edit, _fast_multi_edit):
+        message = tool(path, snippet)
+        assert "drop members" in message
+        assert path.read_text(encoding="utf-8") == _CLASS
+
+
+def test_issue106_mcp_tools_place_a_field_at_the_end_of_the_class(tmp_path, monkeypatch):
+    _install_fake_mcp(monkeypatch)
+    path = tmp_path / "a.ts"
+    for tool in (_fast_edit, _fast_batch_edit, _fast_multi_edit):
+        path.write_text(_CLASS, encoding="utf-8")
+        message = tool(path, "class go {\n  x = 1\n}\n")
+        assert path.read_text(encoding="utf-8") == _CLASS[:-2] + "  x = 1\n}\n", message

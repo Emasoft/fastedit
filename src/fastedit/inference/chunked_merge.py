@@ -621,13 +621,16 @@ def _removed_lines_note(name: str, kind: str, original: str, snippet: str) -> st
 
     The caller may have meant "add these lines", and a success message alone
     hides the loss. Edited lines are not separated from removed ones here, so
-    the text claims neither. One such line is an ordinary replacement and is not
-    reported, nor is the definition line. Lines are compared without their
-    indentation, so a moved or re-indented line counts as kept.
+    the text claims neither. One line with a new one in its place is an ordinary
+    replacement and is not reported, nor is the definition line. Lines are
+    compared without their indentation, so a moved or re-indented line counts
+    as kept.
     """
     body = _raw_content_lines(original)[0][1:]
-    removed = Counter(body) - Counter(_raw_content_lines(snippet)[0])
-    if removed.total() < 2:
+    new_body = _raw_content_lines(snippet)[0][1:]
+    removed = Counter(body) - Counter(new_body)
+    count = removed.total()
+    if not count or (count == 1 and Counter(new_body) - Counter(body)):
         return ""
     first = next(line for line in body if line in removed)
     # A marker followed by a repeated later member is refused for a class.
@@ -636,11 +639,16 @@ def _removed_lines_note(name: str, kind: str, original: str, snippet: str) -> st
         if kind in ("function", "method", "constant", "call")
         else "only the new lines and a keep-marker"
     )
+    lost = (
+        f"1 original line is not in the snippet and was removed: {first!r}"
+        if count == 1
+        else f"{count} original lines are not in the snippet, so they were changed "
+        f"or removed, starting with {first!r}"
+    )
     return (
-        f"\nnote: '{name}' was replaced whole; {removed.total()} original lines are "
-        f"not in the snippet, so they were changed or removed, starting with "
-        f"{first!r}. If you meant to keep them, undo this edit (for a batch, that "
-        f"undoes all its edits to the file), then send {again}."
+        f"\nnote: '{name}' was replaced whole; {lost}. If you meant to keep what "
+        f"is gone, undo this edit (for a batch, that undoes all its edits to the "
+        f"file), then send {again}."
     )
 
 

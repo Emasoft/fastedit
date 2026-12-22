@@ -133,3 +133,16 @@ def test_a_single_dropped_field_is_named(tmp_path):
     assert done.returncode == 0, done.stderr
     assert path.read_text(encoding="utf-8") == snippet
     assert "'a: u8,'" in done.stderr
+
+
+def test_a_field_left_out_with_nothing_in_its_place_is_named(tmp_path):
+    path = tmp_path / "a.rs"
+    path.write_text("struct S {\n    a: u8,\n    b: u8,\n    c: u8,\n}\n", encoding="utf-8")
+    snippet = "struct S {\n    b: u8,\n    c: u8,\n}\n"
+    done = subprocess.run(
+        [sys.executable, "-m", "fastedit", "edit", str(path), "--replace", "S", "--snippet", "-"],
+        input=snippet, capture_output=True, text=True, timeout=120, check=False,
+    )
+    assert done.returncode == 0, done.stderr
+    assert path.read_text(encoding="utf-8") == snippet
+    assert "1 original line is not in the snippet and was removed: 'a: u8,'" in done.stdout
