@@ -582,8 +582,8 @@ def _removed_lines_note(name: str, original: str, snippet: str) -> str:
     """Say which original lines a whole-symbol swap did not keep (issue #105).
 
     The caller may have meant "add these lines", and a success message alone
-    hides the loss. An edited line cannot be told from a removed one, so the
-    text claims neither. One such line is an ordinary replacement and is not
+    hides the loss. Edited lines are not separated from removed ones here, so
+    the text claims neither. One such line is an ordinary replacement and is not
     reported, nor is the definition line. Lines are compared without their
     indentation, so a moved or re-indented line counts as kept.
     """
