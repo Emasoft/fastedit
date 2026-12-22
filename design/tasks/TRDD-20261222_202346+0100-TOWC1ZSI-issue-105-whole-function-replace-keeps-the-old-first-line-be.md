@@ -4,7 +4,7 @@ title: Issue 105 whole-function replace keeps the old first line beside the new 
 column: dev
 status: tasked
 created: 2026-12-22T20:23:46+0100
-updated: 2026-12-22T22:32:47+0100
+updated: 2026-12-22T22:56:34+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix
@@ -15,7 +15,7 @@ mandated-by: none
 approved: true
 approval-judge: main-agent@fastedit
 approval-datetime: 2026-12-22T20:23:46+0100
-implementation-commits: [5739cf9, 4ed3825, 083254b, fa675de]
+implementation-commits: [5739cf9, 4ed3825, 083254b, fa675de, 9e6285e, 2212448]
 ---
 
 # Issue 105 whole-function replace keeps the old first line beside the new ones
@@ -43,3 +43,4 @@ GitHub issue 105, reported by another project. A snippet without a marker restat
 - Later commits: 4ed3825 (note in the success message: how many original lines are not in the snippet, and the first one), 083254b (undo in a batch), fa675de (the note says changed or removed). This replaces the line above that says the message names them.
 - Known limit of the note: for a class, a keep-marker followed by a repeated later member is refused. A new field plus a marker alone works. Handled with issue 106.
 - Suite on fa675de: 3860 passed in six parts. One 1000-file job test hit its 60-second limit at load 240 and passed on rerun; the job code is the same as on main.
+- PR 109. Its review found two cases, fixed after cf821f3: a whole function with --indent was refused, and a function in a wrapping call that closes on a later line was not recognised. The suite runs again before the merge.
