@@ -5,6 +5,7 @@ import sys
 import pytest
 
 from fastedit.inference.chunked_merge import _hallucination_reason, chunked_merge
+from fastedit.inference.merge import MergeResult
 from fastedit.inference.text_match import deterministic_edit
 
 
@@ -22,6 +23,11 @@ from fastedit.inference.text_match import deterministic_edit
     "x = a | x | b",
     "x = x if x else 1",
     'x = f"{x}!"',
+    'x = f"{x:>{w}}"',
+    'x = f"""\n{x}\n"""',
+    "x = `\n${x}\n`",
+    "x = <<~EOS\n#{x}\nEOS",
+    'x = "%(x)s" % locals()',
     'x = "$x:b"',
     "x = [*x, a]",
     "x = merge(\n        a,\n        x,\n    )",
@@ -171,6 +177,8 @@ def test_an_edit_that_may_need_the_old_line_is_declined(original, snippet):
     "timeout = 30",
     "timeout = 30  # seconds",
     "timeout = 'the timeout'",
+    "timeout = f'{a}'",
+    "timeout = 1 << a",
     "timeout = 'http://timeout'",
     "timeout = self.timeout",
     "timeout = read(timeout=30)",
@@ -334,3 +342,19 @@ def test_cli_accepts_both_edits_the_refusal_suggests(source, snippet, expected):
     r = _edit(source, snippet)
     assert r.returncode == 0, r.stderr
     assert source.read_text(encoding="utf-8") == expected
+
+
+def test_mcp_path_without_a_symbol_rejects_a_model_merge_that_dropped_the_line(tmp_path):
+    # No symbol is named, so the merge model places the edit and the validator
+    # is what protects the line.
+    def model(*_args, **_kwargs):
+        return MergeResult(
+            merged_code=REPLACED, tokens_generated=1, latency_ms=0.0,
+            tokens_per_second=0.0, parse_valid=True,
+        )
+
+    merged = chunked_merge(
+        original_code=ORIGINAL, snippet=SNIPPET, file_path=str(tmp_path / "a.py"),
+        merge_fn=model, language="python",
+    ).merged_code
+    assert merged == ORIGINAL

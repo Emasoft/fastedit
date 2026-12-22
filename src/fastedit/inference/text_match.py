@@ -434,14 +434,32 @@ def _assigned_names(target: str) -> list[str]:
     return names
 
 
+def _open_string_end(value: str) -> str | None:
+    """What closes the multi-line string *value* opens, or ``None``: a triple
+    quote, a backtick or the word of a heredoc (``<<~EOS``)."""
+    for quote in ('"""', "'''", "`"):
+        if value.count(quote) % 2:
+            return quote
+    heredoc = re.search(
+        r"<<[-~][\"']?(\w+)|<<<?\s*[\"'](\w+)|<<<?([A-Z_]{2,}\w*)", value,
+    )
+    return next(filter(None, heredoc.groups())) if heredoc else None
+
+
 def _statement_value(lines: list[str], index: int, value: str) -> list[str]:
     """*value* and the following lines that continue the same statement: an
-    open bracket, a trailing backslash or operator, a deeper indentation or a line that
-    starts with an operator (``.merge(x)``)."""
+    open string or bracket, a trailing backslash or operator, a deeper
+    indentation or a line that starts with an operator (``.merge(x)``)."""
     parts = [value]
     balance = _bracket_balance(value)
     width = _indent_of(lines[index])
+    string_end = _open_string_end(value)
     for line in lines[index + 1:]:
+        if string_end is not None:
+            parts.append(line)
+            if string_end in line:
+                string_end = None
+            continue
         if is_marker_line(line) or not (
             balance > 0
             or parts[-1].rstrip()[-1:] in tuple("\\+-*/%&|^=<>?:.")
@@ -505,13 +523,12 @@ def _value_reads(value_lines: list[str], name: str, inner: bool) -> bool:
     )
     if read.search(re.sub(r"\.{2,}", " ", "".join(code))):
         return True
+    # ``f"{x:>{w}}"``, ``"$x"``, ``"\\(x)"``, ``"%(x)s"``: where the expression
+    # starts and ends differs per language, so any mention counts.
     text = "".join(strings)
-    if re.search(rf"\${re.escape(name.lstrip('$'))}(?!\w)", text):
-        return True
-    return any(
-        read.search(span.group()[1:-1])
-        for span in re.finditer(r"\{[^{}]*\}|(?<=\\)\([^()]*\)", text)
-    )
+    return re.search(r"[{$%]|\\\(", text) is not None and re.search(
+        rf"(?<![\w.]){re.escape(name.lstrip('$'))}(?!\w)", text,
+    ) is not None
 
 
 def _reads_own_target(lines: list[str], index: int) -> bool:
