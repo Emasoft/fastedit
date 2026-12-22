@@ -162,7 +162,36 @@ def _align_snippet_to_symbol_indent(
     # delta; ``context_text`` rides along only to make the indent-char
     # vote (and any tab/space tie-break) file-convention aware.
     probe = desired + "__fastedit_symbol_head__\n"
-    return _align_snippet_indent(snippet_text, probe + context_text)
+    placed = _align_snippet_indent(snippet_text, probe + context_text)
+    if explicit_columns is not None:
+        _check_exact_shift(snippet_text, placed, explicit_columns)
+    return placed
+
+
+def _check_exact_shift(before: str, after: str, columns: int) -> None:
+    """Refuse an explicit level the file's indent character cannot express.
+
+    Shifts are written in whole tabs in a tab-indented file, so a snippet
+    indented with 2 spaces cannot move to column 4 there: the shift rounds to
+    nothing and the line would land at the wrong column with exit 0.
+    """
+    rows = [
+        (old, new)
+        for old, new, interior in zip(
+            split_lines(before), split_lines(after), _string_interior_flags(before),
+        )
+        if old.strip() and not interior
+    ]
+    if not rows:
+        return
+    delta = columns - _indent_width(rows[0][0])
+    for old, new in rows:
+        if _indent_width(new) != max(0, _indent_width(old) + delta):
+            raise ValueError(
+                f"the snippet cannot be moved to column {columns}: the line "
+                f"{old.strip()!r} would need a part of a tab. Indent the "
+                f"snippet with the file's own characters and retry."
+            )
 
 
 def _string_interior_flags(text: str) -> list[bool]:

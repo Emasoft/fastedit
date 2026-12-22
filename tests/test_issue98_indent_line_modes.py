@@ -223,3 +223,46 @@ def test_writing_commands_survive_an_ascii_output(tmp_path, monkeypatch, args):
     r = _run(*[a.replace("{p}", str(path)) for a in args])
     assert r.returncode == 0, r.stderr
     assert path.read_text(encoding="utf-8") != before
+
+
+@pytest.mark.parametrize("snippet", [
+    "    def b(self):\n        x = 2\n        return x",
+    "def b(self):\n    x = 2\n    return x",
+])
+def test_an_unchanged_whole_symbol_can_be_moved(source, snippet):
+    # The text-match recognised every line and kept the old indentation.
+    source.write_text(KLASS.replace("K:\n", "K:\n    n = 1\n\n"), encoding="utf-8")
+    r = _run("edit", str(source), "--replace", "b", "--indent", "0", "--snippet", snippet)
+    assert r.returncode == 0, r.stderr
+    assert source.read_text(encoding="utf-8") == (
+        "class K:\n    n = 1\n\ndef b(self):\n    x = 2\n    return x\n"
+    )
+
+
+@pytest.mark.parametrize(("snippet", "indent"), [
+    ("  new", "4"),
+    ("  new\n\t  more", "0"),
+    ("  new\n\tmore", "0"),
+])
+def test_a_shift_that_needs_part_of_a_tab_is_exact_or_refused(source, snippet, indent):
+    text = "a\n\told\n\tz\n"
+    path = source.with_suffix(".txt")
+    path.write_text(text, encoding="utf-8")
+    r = _run("edit", str(path), "--lines", "2:2", "--indent", indent, "--snippet", snippet)
+    after = path.read_text(encoding="utf-8")
+    if r.returncode == 0:
+        first = after.split("\n")[1]
+        assert len(first[: len(first) - len(first.lstrip())].expandtabs(4)) == int(indent)
+    else:
+        assert "part of a tab" in r.stderr
+        assert after == text
+
+
+def test_a_space_snippet_is_not_rounded_in_a_tab_file(source):
+    # Reported on PR 99: exit 0 with the line at column 2.
+    path = source.with_suffix(".txt")
+    path.write_text("a\n\told\n", encoding="utf-8")
+    r = _run("edit", str(path), "--lines", "2:2", "--indent", "4", "--snippet", "  new")
+    assert r.returncode == 1
+    assert "part of a tab" in r.stderr
+    assert path.read_text(encoding="utf-8") == "a\n\told\n"

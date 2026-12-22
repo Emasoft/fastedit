@@ -819,6 +819,18 @@ def _try_deterministic_replace(path, original_code, original_lines, snippet, rep
         None if multi_definition_snippet
         else deterministic_edit(original_func, snippet)
     )
+    if edited is not None and indent_override is not None:
+        # The text-match keeps the original indentation of every line it
+        # matches, so it cannot honour another level. When it took nothing
+        # from the original (its lines are exactly the snippet's), the snippet
+        # is the whole symbol and the direct swap below can place it.
+        from .inference.text_match import _indent_width
+        edited_content = [ln.strip() for ln in split_lines(edited) if ln.strip()]
+        head = next((ln for ln in split_lines(edited) if ln.strip()), "")
+        if _indent_width(head) != indent_override:
+            if edited_content != [ln.strip() for ln in split_lines(snippet) if ln.strip()]:
+                raise ValueError(_INDENT_NEEDS_WHOLE_SYMBOL)
+            edited = None
     if edited is not None:
         # Issue #1 (hole 1): the CLI text-match path used to return the
         # editor's output with only a parse check. A parse cannot see
@@ -841,11 +853,6 @@ def _try_deterministic_replace(path, original_code, original_lines, snippet, rep
             return None
         edited = normalize_line_endings(edited, line_ending)
         edited_lines = split_lines_keepends(edited)
-        if indent_override is not None:
-            from .inference.text_match import _indent_width
-            head = next((ln for ln in edited_lines if ln.strip()), "")
-            if _indent_width(head) != indent_override:
-                raise ValueError(_INDENT_NEEDS_WHOLE_SYMBOL)
         if edited_lines and not edited_lines[-1].endswith(("\n", "\r")):
             edited_lines[-1] += line_ending
         result_lines = list(original_lines)
