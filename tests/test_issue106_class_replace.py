@@ -146,3 +146,21 @@ def test_a_field_left_out_with_nothing_in_its_place_is_named(tmp_path):
     assert done.returncode == 0, done.stderr
     assert path.read_text(encoding="utf-8") == snippet
     assert "1 original line is not in the snippet and was removed: 'a: u8,'" in done.stdout
+
+
+def test_methods_of_another_class_with_the_same_name_do_not_count(tmp_path):
+    def outer(name, method, value):
+        return (
+            f"class {name}:\n    class Inner:\n"
+            f"        def {method}(self):\n            return {value}\n"
+        )
+
+    path = tmp_path / "a.py"
+    path.write_text(outer("A", "a", 1) + "\n\n" + outer("B", "b", 2), encoding="utf-8")
+    done = subprocess.run(
+        [sys.executable, "-m", "fastedit", "edit", str(path), "--replace", "A.Inner", "--snippet", "-"],
+        input="class Inner:\n    def a(self):\n        return 9\n",
+        capture_output=True, text=True, timeout=120, check=False,
+    )
+    assert done.returncode == 0, done.stderr
+    assert path.read_text(encoding="utf-8") == outer("A", "a", 9) + "\n\n" + outer("B", "b", 2)

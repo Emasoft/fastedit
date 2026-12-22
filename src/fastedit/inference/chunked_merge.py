@@ -598,7 +598,12 @@ def _refuse_lost_methods(
             n.name for n in symbols if n.parent == parent and n.kind == "method"
         ))
 
-    old = methods(nodes, target.name)
+    # Another class can hold a nested class of the same name.
+    inside = [
+        n for n in nodes
+        if target.line_start <= n.line_start and n.line_end <= target.line_end
+    ]
+    old = methods(inside, target.name)
     if not old:
         return
     new_nodes = get_ast_map_from_source(snippet, file_path, language) or []
