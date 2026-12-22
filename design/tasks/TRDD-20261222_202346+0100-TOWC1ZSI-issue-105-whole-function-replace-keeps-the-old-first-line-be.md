@@ -4,7 +4,7 @@ title: Issue 105 whole-function replace keeps the old first line beside the new 
 column: dev
 status: tasked
 created: 2026-12-22T20:23:46+0100
-updated: 2026-12-22T21:43:50+0100
+updated: 2026-12-22T22:32:47+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix
@@ -15,6 +15,7 @@ mandated-by: none
 approved: true
 approval-judge: main-agent@fastedit
 approval-datetime: 2026-12-22T20:23:46+0100
+implementation-commits: [5739cf9, 4ed3825, 083254b, fa675de]
 ---
 
 # Issue 105 whole-function replace keeps the old first line beside the new ones
@@ -25,7 +26,7 @@ GitHub issue 105, reported by another project. A snippet without a marker restat
 
 ## Acceptance checklist
 
-- [ ] the reproducer gives exactly the snippet or a refusal, in the CLI and the MCP tools, with a test for one, two and more new lines; full suite passes
+- [x] the reproducer gives exactly the snippet or a refusal, in the CLI and the MCP tools, with a test for one, two and more new lines; full suite passes
 
 ## Approval log
 
@@ -39,3 +40,6 @@ GitHub issue 105, reported by another project. A snippet without a marker restat
 - Measured on 467 random whole-function rewrites, old code against new: 401 correct before and after, 41 mixed then correct, 1 mixed then refused, 24 still mixed (Python, last line changed too, issue 107).
 - Accepted risk, decided by the main agent: a snippet with as many new lines as it leaves out removes the left-out lines. The success message now names them in the CLI and the MCP tools.
 - Found on the way: issue 106 (class loses a method), 107, 108 (PHP goes to the model).
+- Later commits: 4ed3825 (note in the success message: how many original lines are not in the snippet, and the first one), 083254b (undo in a batch), fa675de (the note says changed or removed). This replaces the line above that says the message names them.
+- Known limit of the note: for a class, a keep-marker followed by a repeated later member is refused. A new field plus a marker alone works. Handled with issue 106.
+- Suite on fa675de: 3860 passed in six parts. One 1000-file job test hit its 60-second limit at load 240 and passed on rerun; the job code is the same as on main.
