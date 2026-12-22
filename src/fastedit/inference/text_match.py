@@ -435,16 +435,24 @@ def _scan_line(line: str) -> Iterator[tuple[str, bool]]:
         i += 1
 
 
-def _last_open_bracket(line: str) -> str:
-    """The innermost bracket *line* leaves open, or an empty string."""
+def _open_bracket(lines: list[str]) -> str:
+    """The innermost bracket the first line opens, or one opened inside it,
+    that is still open after the last line. Empty when there is none.
+
+    Stops when the first line's brackets are all closed: brackets in the prose
+    of a docstring further down say nothing about the code.
+    """
     stack: list[str] = []
-    for ch, quoted in _scan_line(line):
-        if quoted:
-            continue
-        if ch in "([{":
-            stack.append(ch)
-        elif ch in ")]}" and stack:
-            stack.pop()
+    for line in lines:
+        for ch, quoted in _scan_line(line):
+            if quoted:
+                continue
+            if ch in "([{":
+                stack.append(ch)
+            elif ch in ")]}" and stack:
+                stack.pop()
+        if not stack:
+            return ""
     return stack[-1] if stack else ""
 
 
@@ -507,8 +515,12 @@ def _value_reads(value_lines: list[str], name: str) -> bool:
             strings.append(ch if quoted else " ")
         if ended:
             break
-        # ``10 // x``: a division in Python, a comment elsewhere.
-        if re.search(rf"(?<!:)//\s*\(*{re.escape(name)}(?!\w)", line):
+        # ``10 // x`` divides in Python and is a comment elsewhere. A word
+        # after the name (``// x is the limit``) makes it a comment.
+        if re.search(
+            rf"(?<!:)//\s*\(*{re.escape(name)}\s*(?:$|[-+*/%)\].\[,;<>&|^#]|(?:if|or|and)\b)",
+            line,
+        ):
             return True
         code.append("\n")
         strings.append("\n")
@@ -549,26 +561,29 @@ def _reads_own_target(lines: list[str], index: int) -> bool:
 
 
 def _is_argument(lines: list[str], index: int, fragment: bool) -> bool:
-    """True when ``lines[index]`` is a call argument, a field or a tag
-    attribute (``retries=retries,``, ``value={value}``) and not a statement:
-    its value comes from the enclosing scope, never from the line it replaces.
+    """True when ``lines[index]`` is a call argument (``retries=retries,``) and
+    not a statement: its value comes from the enclosing scope, never from the
+    line it replaces. Only an open ``(`` or ``[`` around the line proves it.
 
     *fragment* says that *lines* is a slice without indentation, so the line
-    that opens the call may be missing. There, an ``=`` without spaces counts.
+    that opens the call may be missing. There the shape of the line decides: a
+    trailing comma, a closing bracket or an ``=`` without spaces.
     """
     line = lines[index]
-    code = "".join(ch for ch, _ in _scan_line(line)).strip()
-    balance = _bracket_balance(line)
-    if balance < 0 or (balance == 0 and code.endswith(",")):
-        return True
-    if re.match(r"[\w:.-]+=\{", code):
-        return True
     if fragment:
-        return re.match(r"[\w.]+=\S", code) is not None
+        code = "".join(ch for ch, _ in _scan_line(line)).strip()
+        balance = _bracket_balance(line)
+        return (
+            balance < 0
+            or (balance == 0 and code.endswith(","))
+            or re.match(r"[\w:.-]+=\S", code) is not None
+        )
     width = _indent_of(line)
-    for previous in reversed(lines[:index]):
-        if previous.strip() and _indent_of(previous) < width:
-            return _last_open_bracket(previous) in ("(", "[")
+    for i in range(index - 1, -1, -1):
+        if lines[i].strip() and _indent_of(lines[i]) < width:
+            # Read on to the line itself: a wrapped signature opens a bracket
+            # here and closes it before the body starts.
+            return _open_bracket(lines[i:index]) in ("(", "[")
     return False
 
 
@@ -588,7 +603,8 @@ def _may_need_old_value(
     """
     return (
         _reads_own_target(new_lines, new_index)
-        and not _is_argument(new_lines, new_index, fragment)
+        # The opening line of the call may be behind the snippet's marker, but
+        # it is always in the original.
         and not _is_argument(orig_lines, orig_index, fragment)
     )
 

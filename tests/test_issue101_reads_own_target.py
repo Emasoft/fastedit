@@ -12,7 +12,6 @@ from fastedit.inference.text_match import deterministic_edit
 @pytest.mark.parametrize("new_line", [
     "x = clean(x)",
     "x += a",
-    "x **= 2",
     "x = 10 // x",
     "x = fn(x) or {}",
     "x = a | x | b",
@@ -27,11 +26,24 @@ from fastedit.inference.text_match import deterministic_edit
     "x = a.map(x => x + 1)",
 ])
 @pytest.mark.parametrize("old_line", ["x = load(a)", "x = check(x)"])
-def test_a_new_line_that_names_its_variable_never_deletes(old_line, new_line):
+def test_a_new_line_that_names_its_variable_is_declined(old_line, new_line):
     original = f"def f(a):\n    {old_line}\n    return x\n"
     snippet = f"def f(a):\n    #...\n    {new_line}\n    return x\n"
-    merged = deterministic_edit(original, snippet)
-    assert merged is None or f"    {old_line}" in merged.splitlines()
+    assert deterministic_edit(original, snippet) is None
+
+
+@pytest.mark.parametrize(("kept", "new_line"), [
+    # Several lines set the variable, so no single one can be replaced.
+    ("    x = load(a)\n    x = check(x)\n", "x = clean(x)"),
+    # The operator is not read as an assignment to `x`.
+    ("    x = load(a)\n", "x **= 2"),
+])
+def test_a_new_line_with_no_single_counterpart_is_added(kept, new_line):
+    original = f"def f(a):\n{kept}    return x\n"
+    snippet = f"def f(a):\n    #...\n    {new_line}\n    return x\n"
+    assert deterministic_edit(original, snippet) == (
+        f"def f(a):\n{kept}    {new_line}\n    return x\n"
+    )
 
 
 @pytest.mark.parametrize(("original", "snippet"), [
@@ -75,6 +87,36 @@ def test_a_new_line_that_names_its_variable_never_deletes(old_line, new_line):
         "def f(a):\n    x = clean(x)\n    #...\n    return x\n",
         id="new-line-above-the-marker",
     ),
+    pytest.param(
+        "def f(alpha,\n      bravo):\n    x = load(alpha)\n    return x\n",
+        "def f(alpha,\n      bravo):\n    #...\n    x = clean(x)\n    return x\n",
+        id="wrapped-signature",
+    ),
+    pytest.param(
+        "def f(alpha,\n      bravo):\n    x=load(alpha)\n    return x\n",
+        "def f(alpha,\n      bravo):\n    #...\n    x=clean(x)\n    return x\n",
+        id="wrapped-signature-no-spaces",
+    ),
+    pytest.param(
+        "function f(a) {\n  if (a.ready &&\n      a.open) {\n    x = load(a);\n    send(x);\n  }\n}\n",
+        "function f(a) {\n  if (a.ready &&\n      a.open) {\n    //...\n    x = clean(x);\n    send(x);\n  }\n}\n",
+        id="wrapped-condition",
+    ),
+    pytest.param(
+        "function f(a) {\n  var y = 1,\n    x = load(a),\n    z = 2;\n  send(x);\n}\n",
+        "function f(a) {\n  var y = 1,\n    //...\n    x = clean(x),\n    z = 2;\n  send(x);\n}\n",
+        id="declaration-list",
+    ),
+    pytest.param(
+        "def f(a):\n    x={}\n    return x\n",
+        "def f(a):\n    #...\n    x={**x, 'k': a}\n    return x\n",
+        id="dict-without-spaces",
+    ),
+    pytest.param(
+        "run(a,\n    function () {\n      x = load(a);\n      send(x);\n    });\n",
+        "run(a,\n    function () {\n      //...\n      x = clean(x);\n      send(x);\n    });\n",
+        id="callback-on-a-wrapped-line",
+    ),
 ])
 def test_an_edit_that_may_need_the_old_line_is_declined(original, snippet):
     assert deterministic_edit(original, snippet) is None
@@ -93,6 +135,15 @@ def test_a_new_line_that_does_not_read_the_variable_still_replaces(new_line):
     snippet = f"def f(a):\n    #...\n    {new_line}\n    return timeout\n"
     assert deterministic_edit(original, snippet) == (
         f"def f(a):\n    {new_line}\n    return timeout\n"
+    )
+
+
+@pytest.mark.parametrize("comment", ["n is the limit", "the limit, see n"])
+def test_a_slash_comment_that_names_the_variable_still_replaces(comment):
+    original = "func f() int {\n\tn := 3\n\treturn n\n}\n"
+    snippet = f"func f() int {{\n\t//...\n\tn := 5 // {comment}\n\treturn n\n}}\n"
+    assert deterministic_edit(original, snippet) == (
+        f"func f() int {{\n\tn := 5 // {comment}\n\treturn n\n}}\n"
     )
 
 
@@ -115,6 +166,11 @@ def test_the_first_new_line_for_a_variable_decides():
         "def f(a):\n    return Client(\n        host=a,\n        retries=3,\n        log=log,\n    )\n",
         "def f(a):\n    return Client(\n        #...\n        retries=retries,\n        log=log,\n    )\n",
         id="keyword-argument",
+    ),
+    pytest.param(
+        "def f(a):\n    c = Client(host=a,\n               retries=3)\n    return c\n",
+        "def f(a):\n    c = Client(host=a,\n               #...\n               retries=retries)\n    return c\n",
+        id="aligned-keyword-argument",
     ),
     pytest.param(
         "def f(s):\n    prep(s)\n    if m := one(s):\n        use(m)\n    return s\n",
