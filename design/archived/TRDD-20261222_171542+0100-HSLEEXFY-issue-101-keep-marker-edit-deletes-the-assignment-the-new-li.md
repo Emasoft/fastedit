@@ -1,10 +1,10 @@
 ---
 trdd-id: HSLEEXFY
 title: Issue 101 keep-marker edit deletes the assignment the new line reads
-column: testing
-status: tasked
+column: complete
+status: archived
 created: 2026-12-22T17:15:42+0100
-updated: 2026-12-22T17:39:53+0100
+updated: 2026-12-22T20:34:00+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix
@@ -33,8 +33,9 @@ Upstream issue 7: its four snippet shapes are correct or refused on the fork. Up
 
 ## Acceptance checklist
 
-- [ ] final rule, simpler than the plan above: a marker edit whose new line names its own variable is refused, with the same message in the CLI and the MCP tools and without asking the model; the merge validator rejects a merge that drops such a line. The message shows how to replace (--lines or the whole definition) and how to add. Call arguments, tag attributes, headers and comments that name the variable are refused too, listed in the changelog. The v0.2.3 replacement tests and the full suite pass
+- [x] final rule, simpler than the plan above: a marker edit whose new line names its own variable is refused, with the same message in the CLI and the MCP tools and without asking the model; the merge validator rejects a merge that drops such a line. The message shows how to replace (--lines or the whole definition) and how to add. Call arguments, tag attributes, headers and comments that name the variable are refused too, listed in the changelog. The v0.2.3 replacement tests and the full suite pass (PR 104; full suite 3826 passed, 0 failed; what is left is in issue 102, card TRDD-P9L8KB89)
 
 ## Approval log
 
 - 2026-12-22T17:15:42+0100 — MANDATE issued by main-agent@fastedit (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
+- 2026-12-22T20:34:00+0100 — COMPLETE by main-agent@fastedit. archived as complete (from column testing).

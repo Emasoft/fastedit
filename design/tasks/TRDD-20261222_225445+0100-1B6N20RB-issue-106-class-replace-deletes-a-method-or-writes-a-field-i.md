@@ -1,0 +1,26 @@
+---
+trdd-id: 1B6N20RB
+title: Issue 106 class replace deletes a method or writes a field inside one
+column: todo
+status: tasked
+created: 2026-12-22T22:54:45+0100
+updated: 2026-12-22T22:54:45+0100
+current-owner: main-agent@fastedit
+created-by: main-agent@fastedit
+task-type: bugfix
+min-approval-requirement: none
+assignee: main-agent@fastedit
+mandate: true
+mandated-by: none
+approved: true
+approval-judge: main-agent@fastedit
+approval-datetime: 2026-12-22T22:54:45+0100
+---
+
+# Issue 106 class replace deletes a method or writes a field inside one
+
+GitHub issue 106. The CLI swaps a class before the lost-member check that the library has, so a method the snippet leaves out is deleted. The editor binds the closing brace of the snippet to the first closing brace in the original, so a new field lands inside a method. Prototype for the second case in the main agent's notes: bind the closing line by indentation. Done when both cases give the right class or a refusal in the CLI and the MCP tools, with tests, and the advice in the swap note works for a class.
+
+## Approval log
+
+- 2026-12-22T22:54:45+0100 — MANDATE issued by main-agent@fastedit (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.

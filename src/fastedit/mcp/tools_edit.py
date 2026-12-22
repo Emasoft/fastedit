@@ -466,7 +466,7 @@ async def fast_edit(
                 impact_suffix = ""
 
         return await _maybe_append_update_notice(
-            f"Applied edit to {file_path}. {metrics}{impact_suffix}"
+            f"Applied edit to {file_path}. {metrics}{impact_suffix}{result.note}"
         )
 
 
@@ -641,7 +641,7 @@ async def fast_batch_edit(
         except ConcurrentModificationError:
             return _concurrent_modification_error()
         return await _maybe_append_update_notice(
-            f"Applied {len(batch)} edits to {file_path}. {metrics}"
+            f"Applied {len(batch)} edits to {file_path}. {metrics}{result.note}"
         )
 
 
@@ -839,7 +839,7 @@ async def fast_multi_edit(
                             f"force=True despite parse errors in {language}."
                         )
                     else:
-                        results.append(f"{fp}: {len(batch)} edit(s), ok")
+                        results.append(f"{fp}: {len(batch)} edit(s), ok{result.note}")
             # The merge ran either way — its cost stays in the totals.
             total_tokens += result.model_tokens
             total_latency += result.latency_ms

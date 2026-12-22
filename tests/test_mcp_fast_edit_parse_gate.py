@@ -483,3 +483,58 @@ def test_issue101_fast_batch_edit_returns_the_refusal(tmp_path, monkeypatch):
         str(path), json.dumps([{"snippet": _CLEAN, "replace": "f"}]),
     ))
     _assert_own_variable_refusal(message, path)
+
+
+# ---------------------------------------------------------------------------
+# Issue 105: a whole new function, through the real merge
+# ---------------------------------------------------------------------------
+
+_OLD_GO = "function go(h) {\n  drop(h)\n  log(h)\n  return h\n}\n"
+_NEW_GO = "function go(h) {\n  one(h)\n  two(h)\n  log(h)\n  return h\n}\n"
+_SHORT_GO = "function go(h) {\n  one(h)\n  return h\n}\n"
+
+
+def _fast_edit(path, snippet):
+    return asyncio.run(tools_edit.fast_edit(str(path), snippet, replace="go"))
+
+
+def _fast_batch_edit(path, snippet):
+    return asyncio.run(tools_edit.fast_batch_edit(
+        str(path), json.dumps([{"snippet": snippet, "replace": "go"}]),
+    ))
+
+
+def test_issue105_mcp_tools_write_the_whole_function(tmp_path, monkeypatch):
+    _install_fake_mcp(monkeypatch)
+    path = tmp_path / "a.mjs"
+    for tool in (_fast_edit, _fast_batch_edit):
+        path.write_text(_OLD_GO, encoding="utf-8")
+        message = tool(path, _NEW_GO)
+        assert path.read_text(encoding="utf-8") == _NEW_GO, message
+
+
+def test_issue105_mcp_tools_refuse_to_guess_what_is_dropped(tmp_path, monkeypatch):
+    _install_fake_mcp(monkeypatch)
+    path = tmp_path / "a.mjs"
+    path.write_text(_OLD_GO, encoding="utf-8")
+    for tool in (_fast_edit, _fast_batch_edit):
+        message = tool(path, _SHORT_GO)
+        assert "leaves out 2 lines, starting with 'drop(h)'" in message
+        assert path.read_text(encoding="utf-8") == _OLD_GO
+
+
+def _fast_multi_edit(path, snippet):
+    return asyncio.run(tools_edit.fast_multi_edit(json.dumps([
+        {"file_path": str(path), "edits": [{"snippet": snippet, "replace": "go"}]},
+    ])))
+
+
+def test_issue105_mcp_tools_name_the_removed_lines(tmp_path, monkeypatch):
+    _install_fake_mcp(monkeypatch)
+    path = tmp_path / "a.mjs"
+    swapped = "function go(h) {\n  one(h)\n  two(h)\n  return h\n}\n"
+    for tool in (_fast_edit, _fast_batch_edit, _fast_multi_edit):
+        path.write_text(_OLD_GO, encoding="utf-8")
+        message = tool(path, swapped)
+        assert path.read_text(encoding="utf-8") == swapped, message
+        assert "2 original lines are not in the snippet, so they were changed or removed" in message

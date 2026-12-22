@@ -13,7 +13,7 @@ ORIGINAL = "a = 1\nb = 2\n"
 def _entry(merged: str, rejected: int):
     return SimpleNamespace(
         merged_code=merged, model_tokens=1, latency_ms=1.0, chunks_rejected=rejected,
-        retries=0, chunk_regions=[(1, 1)],
+        retries=0, note="", chunk_regions=[(1, 1)],
     )
 
 
@@ -39,7 +39,7 @@ def test_any_partly_rejected_edit_is_refused(tmp_path, monkeypatch, rejected_eac
     def entry(rejected):
         return SimpleNamespace(
             merged_code="a = 10\nb = 2\n", model_tokens=1, latency_ms=1.0,
-            chunks_rejected=rejected, retries=0, chunk_regions=[(1, 1), (2, 2)],
+            chunks_rejected=rejected, retries=0, note="", chunk_regions=[(1, 1), (2, 2)],
         )
 
     results = iter([entry(rejected_each[0]), entry(rejected_each[1])])
@@ -60,7 +60,7 @@ def test_any_partly_rejected_edit_is_refused(tmp_path, monkeypatch, rejected_eac
 def test_a_clean_batch_is_not_refused(tmp_path, monkeypatch):
     clean = SimpleNamespace(
         merged_code="a = 10\nb = 2\n", model_tokens=1, latency_ms=1.0,
-        chunks_rejected=0, retries=0, chunk_regions=[(1, 1)],
+        chunks_rejected=0, retries=0, note="", chunk_regions=[(1, 1)],
     )
     monkeypatch.setattr(chunked_merge_module, "chunked_merge", lambda *a, **kw: clean)
     target = tmp_path / "m.py"

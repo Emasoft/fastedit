@@ -664,6 +664,8 @@ def _try_deterministic_replace(path, original_code, original_lines, snippet, rep
         _deterministic_result_unfaithful_reason,
         _normalize_merged_eol,
         _qualified_symbol_names,
+        _removed_lines_note,
+        _replaces_whole_function,
         _resolve_symbol,
         _snippet_splice_covers_deleted_lines,
         get_ast_map,
@@ -829,7 +831,12 @@ def _try_deterministic_replace(path, original_code, original_lines, snippet, rep
         edited_content = [ln.strip() for ln in split_lines(edited) if ln.strip()]
         head = next((ln for ln in split_lines(edited) if ln.strip()), "")
         if _indent_width(head) != indent_override:
-            if edited_content != [ln.strip() for ln in split_lines(snippet) if ln.strip()]:
+            if (
+                edited_content != [ln.strip() for ln in split_lines(snippet) if ln.strip()]
+                and not _replaces_whole_function(
+                    replace_sym, target_node.kind, original_func, edited, snippet, language,
+                )
+            ):
                 raise ValueError(_INDENT_NEEDS_WHOLE_SYMBOL)
             edited = None
     if edited is not None:
@@ -876,10 +883,16 @@ def _try_deterministic_replace(path, original_code, original_lines, snippet, rep
             # whose replace= path declines parse-invalid splices and tries
             # the direct-swap / validated model route instead.
             return None
-        return ChunkedMergeResult(
-            merged_code=merged, parse_valid=parse_valid,
-            chunks_used=0, chunk_regions=[], model_tokens=0, latency_ms=0.0,
-        )
+        if not _replaces_whole_function(
+            replace_sym, target_node.kind, original_func, edited, snippet, language,
+        ):
+            return ChunkedMergeResult(
+                merged_code=merged, parse_valid=parse_valid,
+                chunks_used=0, chunk_regions=[], model_tokens=0, latency_ms=0.0,
+            )
+        if indent_override is None:
+            return None  # chunked_merge swaps the whole function.
+        # Only the swap below honours an explicit --indent.
 
     # STOPGAP (TRDD-CMRMA2YG). "snippet IS the new symbol" is an assumption this
     # branch never checked. A snippet carrying a keep-marker is NOT a complete
@@ -1131,6 +1144,7 @@ def _try_deterministic_replace(path, original_code, original_lines, snippet, rep
         return ChunkedMergeResult(
             merged_code=merged, parse_valid=True,
             chunks_used=0, chunk_regions=[], model_tokens=0, latency_ms=0.0,
+            note=_removed_lines_note(replace_sym, original_func, snippet_text),
         )
     if indent_override is not None:
         # The whole symbol WAS passed; the chosen level is the likely cause,
@@ -2339,7 +2353,7 @@ def _cmd_edit_locked(args):
             note = _maybe_impact_note(result.merged_code)
             print(
                 f"Applied edit to {args.file}. "
-                f"latency: 0ms, 0 tok/s, 0 tokens{note}"
+                f"latency: 0ms, 0 tok/s, 0 tokens{note}{result.note}"
             )
             return
 
@@ -2458,7 +2472,7 @@ def _cmd_edit_locked(args):
     elif language and not result.parse_valid:
         print(f"Warning: merged output has parse errors. Wrote anyway. {metrics}")
 
-    print(f"Applied edit to {args.file}. {metrics}{note}")
+    print(f"Applied edit to {args.file}. {metrics}{note}{result.note}")
 
 
 def cmd_lines_edit(args):
@@ -2794,7 +2808,7 @@ def _cmd_batch_edit_locked(args):
     print(
         f"Applied {len(batch)} edits to {args.file}. "
         f"latency: {result.latency_ms:.0f}ms, {result.model_tokens} tokens"
-        f"{_validation_retries_metric(getattr(result, 'retries', 0))}"
+        f"{_validation_retries_metric(getattr(result, 'retries', 0))}{result.note}"
     )
 
 
@@ -3094,7 +3108,7 @@ def _cmd_multi_edit_model_window(args, file_edits_list):
         print(
             f"Applied {edit_count} edits to {path}. "
             f"latency: {result.latency_ms:.0f}ms, {result.model_tokens} tokens"
-            f"{_validation_retries_metric(getattr(result, 'retries', 0))}"
+            f"{_validation_retries_metric(getattr(result, 'retries', 0))}{result.note}"
         )
     if refused_targets:
         sys.exit(1)
