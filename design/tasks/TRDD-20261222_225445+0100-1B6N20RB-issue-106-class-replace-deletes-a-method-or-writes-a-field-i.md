@@ -4,7 +4,7 @@ title: Issue 106 class replace deletes a method or writes a field inside one
 column: dev
 status: tasked
 created: 2026-12-22T22:54:45+0100
-updated: 2026-12-22T23:13:11+0100
+updated: 2026-12-22T23:29:19+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix
@@ -25,3 +25,9 @@ GitHub issue 106. The CLI swaps a class before the lost-member check that the li
 
 - 2026-12-22T22:54:45+0100 — MANDATE issued by main-agent@fastedit (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
 - 2026-12-22T23:13:11+0100 — column → dev by main-agent@fastedit.
+
+## STATE — 2026-12-22
+
+- Fix: both paths refuse a class swap when more methods are missing than new; a closing line at the indentation of the snippet's first line ends the symbol; the CLI swaps a complete class itself when the splice fails its check.
+- Random class edits in TypeScript, Java, Ruby and Python, old code against new, CLI: 200 right before and after, 77 deleted a method and are refused now, 58 wrote a field inside a method and are placed right now, 53 refused before are written now. Library: 4 deletions refused now, 58 placements fixed. No edit that was right changed.
+- Accepted: one method dropped and another added reads as a rename and is written.
