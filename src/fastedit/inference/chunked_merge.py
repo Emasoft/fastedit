@@ -585,7 +585,38 @@ def _replaces_whole_function(
     return True
 
 
-def _removed_lines_note(name: str, original: str, snippet: str) -> str:
+def _refuse_lost_methods(
+    target, nodes, snippet: str, file_path: str, language: str | None,
+) -> None:
+    """Raise when swapping a whole class would delete methods (issue #106).
+
+    As many new methods as missing ones read as a rename. Fields do not count:
+    a new field must not pass for a renamed method.
+    """
+    def methods(symbols, parent):
+        return list(dict.fromkeys(
+            n.name for n in symbols if n.parent == parent and n.kind == "method"
+        ))
+
+    old = methods(nodes, target.name)
+    if not old:
+        return
+    new_nodes = get_ast_map_from_source(snippet, file_path, language) or []
+    head = next((n.name for n in new_nodes if n.parent is None), None)
+    if head is None:
+        return
+    new = methods(new_nodes, head)
+    lost = [name for name in old if name not in new]
+    if len(lost) > len([name for name in new if name not in old]):
+        raise ValueError(
+            f"snippet for '{target.name}' leaves out method(s) {lost}, so replacing "
+            f"the class would delete them. To keep them, send only the new lines "
+            f"and a keep-marker. To remove one, use "
+            f"`fastedit delete <file> {target.name}.{lost[0]}`."
+        )
+
+
+def _removed_lines_note(name: str, kind: str, original: str, snippet: str) -> str:
     """Say which original lines a whole-symbol swap did not keep (issue #105).
 
     The caller may have meant "add these lines", and a success message alone
@@ -599,12 +630,17 @@ def _removed_lines_note(name: str, original: str, snippet: str) -> str:
     if removed.total() < 2:
         return ""
     first = next(line for line in body if line in removed)
+    # A marker followed by a repeated later member is refused for a class.
+    again = (
+        "it again with a keep-marker in their place"
+        if kind in ("function", "method", "constant", "call")
+        else "only the new lines and a keep-marker"
+    )
     return (
         f"\nnote: '{name}' was replaced whole; {removed.total()} original lines are "
         f"not in the snippet, so they were changed or removed, starting with "
         f"{first!r}. If you meant to keep them, undo this edit (for a batch, that "
-        f"undoes all its edits to the file), then send it again with a "
-        f"keep-marker in their place."
+        f"undoes all its edits to the file), then send {again}."
     )
 
 
@@ -4588,6 +4624,9 @@ def chunked_merge(
                             replace,
                         )
                     else:
+                        _refuse_lost_methods(
+                            target_node, ast_nodes, snippet, file_path, language,
+                        )
                         _log.info(
                             "Direct-swap for replace='%s' (L%d-L%d): "
                             "0 model tokens, %d snippet lines",
@@ -4601,7 +4640,7 @@ def chunked_merge(
                             model_tokens=0,
                             latency_ms=0.0,
                             note=_removed_lines_note(
-                                replace, original_func, snippet_text,
+                                replace, target_node.kind, original_func, snippet_text,
                             ),
                         )
 
