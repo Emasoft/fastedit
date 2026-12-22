@@ -521,3 +521,20 @@ def test_issue105_mcp_tools_refuse_to_guess_what_is_dropped(tmp_path, monkeypatc
         message = tool(path, _SHORT_GO)
         assert "leaves out 2 lines, starting with 'drop(h)'" in message
         assert path.read_text(encoding="utf-8") == _OLD_GO
+
+
+def _fast_multi_edit(path, snippet):
+    return asyncio.run(tools_edit.fast_multi_edit(json.dumps([
+        {"file_path": str(path), "edits": [{"snippet": snippet, "replace": "go"}]},
+    ])))
+
+
+def test_issue105_mcp_tools_name_the_removed_lines(tmp_path, monkeypatch):
+    _install_fake_mcp(monkeypatch)
+    path = tmp_path / "a.mjs"
+    swapped = "function go(h) {\n  one(h)\n  two(h)\n  return h\n}\n"
+    for tool in (_fast_edit, _fast_batch_edit, _fast_multi_edit):
+        path.write_text(_OLD_GO, encoding="utf-8")
+        message = tool(path, swapped)
+        assert path.read_text(encoding="utf-8") == swapped, message
+        assert "2 original lines are not in the snippet and were removed" in message

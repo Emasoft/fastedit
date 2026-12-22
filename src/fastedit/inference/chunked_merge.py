@@ -578,6 +578,27 @@ def _replaces_whole_function(
     return True
 
 
+def _removed_lines_note(name: str, original: str, snippet: str) -> str:
+    """Say which original lines a whole-symbol swap removed (issue #105).
+
+    The caller may have meant "add these lines", and a success message alone
+    hides the loss. One removed line is an ordinary replacement and is not
+    reported, nor is the definition line. Lines are compared without their
+    indentation, so a moved or re-indented line is not a removed one.
+    """
+    body = _raw_content_lines(original)[0][1:]
+    removed = Counter(body) - Counter(_raw_content_lines(snippet)[0])
+    if removed.total() < 2:
+        return ""
+    first = next(line for line in body if line in removed)
+    return (
+        f"\nnote: '{name}' was replaced whole; {removed.total()} original lines are "
+        f"not in the snippet and were removed, starting with {first!r}. To get "
+        f"them back, undo this edit, then send the snippet again with a "
+        f"keep-marker in their place."
+    )
+
+
 def _deterministic_result_is_faithful(
     original_func: str,
     edited: str,
@@ -4570,6 +4591,9 @@ def chunked_merge(
                             chunk_regions=[],
                             model_tokens=0,
                             latency_ms=0.0,
+                            note=_removed_lines_note(
+                                replace, original_func, snippet_text,
+                            ),
                         )
 
             _log.info(

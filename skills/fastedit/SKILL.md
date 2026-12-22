@@ -80,8 +80,8 @@ fastedit edit src/app.py --replace handle_request --snippet '
 '
 ```
 - Whole replacement — include the header and full body to replace or rename it. A body-only
-  edit preserves the signature; restating an original line makes it a partial edit. A whole function that
-  leaves out more lines in one place than it adds can be refused: mark the kept lines, or drop them in a first edit.
+  edit preserves the signature; restating an original line makes it a partial edit. A snippet with header and last line
+  is the whole symbol: lines it leaves out are removed (a note names the first) or the edit is refused. Mark kept lines.
 - `--snippet @file.py` reads a file; `--snippet -` reads piped stdin until EOF
   (`FASTEDIT_STDIN_TIMEOUT_S`, default 60 seconds). A path that names an
   existing file is auto-read. Use `--snippet-is-literal` for literal text,

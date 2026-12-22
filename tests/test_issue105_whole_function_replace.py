@@ -1,4 +1,5 @@
 """Issue 105: a snippet that writes a function up to its last line replaces all of it."""
+import json
 import subprocess
 import sys
 
@@ -147,3 +148,73 @@ def test_other_snippets_keep_the_lines_they_leave_out(
     _with_library(path, snippet, symbol)
     written = path.read_text(encoding="utf-8").splitlines()
     assert [line for line in written if line in original.splitlines()] == original.splitlines()
+
+
+REMOVED = "3 original lines are not in the snippet and were removed, starting with 'load(h)'"
+OLD = "def go(h):\n" + _body("load(h)", "drop(h)", "log(h)", "end(h)")
+AS_MANY_NEW = "def go(h):\n" + _body("one(h)", "two(h)", "three(h)", "end(h)")
+
+
+def _run(*args, stdin):
+    return subprocess.run(
+        [sys.executable, "-m", "fastedit", *args],
+        input=stdin, capture_output=True, text=True, timeout=120, check=False,
+    )
+
+
+def test_as_many_new_lines_replace_the_others_and_undo_brings_them_back(tmp_path):
+    path = tmp_path / "a.py"
+    path.write_text(OLD, encoding="utf-8")
+    done = _run("edit", str(path), "--replace", "go", "--snippet", "-", stdin=AS_MANY_NEW)
+    assert done.returncode == 0, done.stderr
+    assert REMOVED in done.stdout
+    assert path.read_text(encoding="utf-8") == AS_MANY_NEW
+    assert _run("undo", str(path), stdin="").returncode == 0
+    marked = AS_MANY_NEW.replace("    end(h)", "    # ... existing code ...\n    end(h)")
+    assert _run("edit", str(path), "--replace", "go", "--snippet", "-", stdin=marked).returncode == 0
+    assert path.read_text(encoding="utf-8") == "def go(h):\n" + _body(
+        "one(h)", "two(h)", "three(h)", "load(h)", "drop(h)", "log(h)", "end(h)",
+    )
+
+
+def test_batch_and_multi_edit_report_the_removed_lines_of_each_edit(tmp_path):
+    path = tmp_path / "a.py"
+    second = OLD.replace("go", "run")
+    edits = [
+        {"replace": "go", "snippet": AS_MANY_NEW},
+        {"replace": "run", "snippet": AS_MANY_NEW.replace("go", "run")},
+    ]
+    for args, payload in (
+        (("batch-edit", str(path), "--edits", "-"), edits),
+        (("multi-edit", "--file-edits", "-"), [{"file_path": str(path), "edits": edits}]),
+    ):
+        path.write_text(OLD + "\n\n" + second, encoding="utf-8")
+        done = _run(*args, stdin=json.dumps(payload))
+        assert done.returncode == 0, done.stderr
+        assert done.stdout.count(REMOVED) == 2
+        assert "'go' was replaced" in done.stdout
+        assert "'run' was replaced" in done.stdout
+
+
+@pytest.mark.parametrize("snippet", [
+    "def go(h, x):\n" + _body("one(h)", "drop(h)", "log(h)", "end(h)"),
+    "def go(h):\n    if h:\n" + "".join(f"        {n}(h)\n" for n in ("load", "drop", "log", "end")),
+])
+def test_no_note_for_one_replaced_line_or_a_new_indentation(tmp_path, snippet):
+    path = tmp_path / "a.py"
+    path.write_text(OLD, encoding="utf-8")
+    done = _run("edit", str(path), "--replace", "go", "--snippet", "-", stdin=snippet)
+    assert done.returncode == 0, done.stderr
+    assert path.read_text(encoding="utf-8") == snippet
+    assert "were removed" not in done.stdout
+
+
+def test_the_note_survives_a_replaced_doc_comment(tmp_path):
+    path = tmp_path / "a.mjs"
+    body = _body("load(h)", "drop(h)", "log(h)", "end(h)")
+    path.write_text("/** Old. */\nfunction go(h) {\n" + body + "}\n", encoding="utf-8")
+    snippet = "/** New. */\nfunction go(h) {\n" + _body("one(h)", "two(h)", "three(h)", "end(h)") + "}\n"
+    done = _run("edit", str(path), "--replace", "go", "--snippet", "-", stdin=snippet)
+    assert done.returncode == 0, done.stderr
+    assert path.read_text(encoding="utf-8") == snippet
+    assert REMOVED in done.stdout

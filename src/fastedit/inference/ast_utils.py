@@ -55,6 +55,9 @@ class ChunkedMergeResult:
     # faithfulness exhaustion is a content-fidelity refusal (the caller
     # should use the deterministic primitives), not a size problem.
     rejection_categories: tuple[str, ...] = ()
+    # Issue #105: what a whole-symbol swap removed, for the caller to print
+    # after its success message. Starts with a newline when not empty.
+    note: str = ""
 
 
 @dataclass

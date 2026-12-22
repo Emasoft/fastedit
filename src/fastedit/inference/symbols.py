@@ -323,6 +323,8 @@ def batch_chunked_merge(
     rejected_edits: list[int] = []
     all_regions: list[tuple[int, int]] = []
 
+    notes = ""
+
     # Temp file for AST analysis between edits
     suffix = Path(file_path).suffix
     with tempfile.NamedTemporaryFile(
@@ -351,6 +353,7 @@ def batch_chunked_merge(
             if result.chunks_rejected:
                 rejected_edits.append(i)
             total_retries += result.retries
+            notes += result.note
             all_regions.extend(result.chunk_regions)
 
             # Update temp file for next edit's AST analysis
@@ -394,4 +397,5 @@ def batch_chunked_merge(
         latency_ms=total_latency,
         chunks_rejected=total_rejected,
         retries=total_retries,
+        note=notes,
     )
