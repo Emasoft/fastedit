@@ -1394,7 +1394,7 @@ def _check_line_mode_conflicts(args, has_snippet: bool) -> None:
             "(e.g. --snippet '...' --replace-literal 'line;#2')."
         )
         sys.exit(1)
-    if args.indent is not None and (
+    if getattr(args, "indent", None) is not None and (
         after_sym or wants_delete
         or not (insert_after or insert_before or replace_literal
                 or lines_spec is not None or replace_sym)
@@ -2210,12 +2210,13 @@ def _cmd_edit_locked(args):
     insert_before_lit = getattr(args, "insert_before", None)
     replace_literal_lit = getattr(args, "replace_literal", None)
     occurrence = getattr(args, "occurrence", None)
+    indent = getattr(args, "indent", None)
     if insert_after_lit or insert_before_lit:
         _apply_insert_after_before(
             path, original_code, original_lines, snippet,
             insert_after_lit or insert_before_lit,
             before=insert_before_lit is not None,
-            occurrence=occurrence, indent=args.indent,
+            occurrence=occurrence, indent=indent,
             backups=backups, encoding=encoding, read_stat=read_stat,
         )
         return
@@ -2224,7 +2225,7 @@ def _cmd_edit_locked(args):
             path, original_code, original_lines, snippet,
             replace_literal_lit, occurrence, language,
             backups=backups, encoding=encoding, read_stat=read_stat,
-            indent=args.indent,
+            indent=indent,
         )
         return
     if lines_spec is not None and not wants_delete:
@@ -2232,7 +2233,7 @@ def _cmd_edit_locked(args):
             path, original_code, original_lines, lines_spec, snippet,
             language,
             backups=backups, encoding=encoding, read_stat=read_stat,
-            indent=args.indent,
+            indent=indent,
         )
         return
     if snippet_free_delete:
@@ -2273,7 +2274,7 @@ def _cmd_edit_locked(args):
         try:
             result = _try_deterministic_replace(
                 path, original_code, original_lines, snippet, replace_sym, language, backups,
-                indent_override=getattr(args, "indent", None),
+                indent_override=indent,
             )
         except ValueError as e:
             # TRDD-CMRMA2YG: the keep-marker guard in _try_deterministic_replace
@@ -2333,7 +2334,7 @@ def _cmd_edit_locked(args):
 
     # Issue 98: the merge below keeps the symbol's own indentation and never
     # reads --indent; ignoring an explicit level would look like success.
-    if args.indent is not None:
+    if indent is not None:
         _print_edit_refusal(_INDENT_NEEDS_WHOLE_SYMBOL)
         sys.exit(1)
 
