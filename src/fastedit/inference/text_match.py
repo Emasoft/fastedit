@@ -418,49 +418,80 @@ def _scan_line(line: str) -> Iterator[tuple[str, bool]]:
         i += 1
 
 
-def _assigned_names(target: str) -> list[str]:
-    """The names an assignment target binds: ``let mut x`` → ``x``,
-    ``[a, setA]`` → ``a``, ``setA``, ``self.n`` → ``self.n``."""
-    names = []
+def _without_annotation(target: str) -> str:
+    """*target* without a type annotation: ``x: int`` → ``x``. The colon in
+    ``{ a: x }`` or ``ns::x`` is not one."""
+    depth = 0
+    for i, ch in enumerate(target):
+        depth += (ch in "([{") - (ch in ")]}")
+        if ch == ":" and depth == 0 and ":" not in (target[i - 1:i], target[i + 1:i + 2]):
+            return target[:i].rstrip()
+    return target
+
+
+# After one of these the name comes before its type: ``var x int`` in Go.
+_NAME_FIRST = frozenset({"var", "const", "let", "declare", "dim"})
+
+
+def _assigned_names(target: str) -> set[str]:
+    """The names an assignment target may bind.
+
+    ``int x`` → ``x``, ``self.n`` → ``self.n``. In a pattern
+    (``let Some(x)``, ``{ a: x }``) and after ``var`` or ``const`` every word
+    counts, since which one is the variable depends on the language.
+    """
+    # An index (``x[i]``) is part of the name; any other bracket is a pattern.
+    pattern = re.search(r"[({]|(?<!\w)\[", target) and _bracket_balance(target) == 0
+    if pattern or _NAME_FIRST & set(target.lower().split()):
+        names = set(re.findall(r"[$@]?\w+", target))
+    else:
+        names = set()
     for part in target.split(","):
         words = part.split()
-        if not words:
-            continue
-        name = words[-1].lstrip("([{*&")
-        if "[" not in name:
-            name = name.rstrip(")]}")
-        if name:
-            names.append(name)
-    return names
+        if words:
+            name = words[-1].lstrip("([{*&")
+            names.add(name if "[" in name else name.rstrip(")]}"))
+    return names - {""}
 
 
-def _open_string_end(value: str) -> str | None:
+def _string_end(value: str, following: list[str]) -> str | None:
     """What closes the multi-line string *value* opens, or ``None``: a triple
     quote, a backtick or the word of a heredoc (``<<~EOS``)."""
     for quote in ('"""', "'''", "`"):
         if value.count(quote) % 2:
             return quote
-    heredoc = re.search(
-        r"<<[-~][\"']?(\w+)|<<<?\s*[\"'](\w+)|<<<?([A-Z_]{2,}\w*)", value,
-    )
-    return next(filter(None, heredoc.groups())) if heredoc else None
+    heredoc = re.search(r"<<[-~<]?\s*[\"']?(\w+)", value)
+    # A shift (``1 << n``) has no line that holds only the word.
+    if heredoc and any(line.strip().rstrip(";,)") == heredoc[1] for line in following):
+        return heredoc[1]
+    return None
 
 
-def _statement_value(lines: list[str], index: int, value: str) -> list[str]:
-    """*value* and the following lines that continue the same statement: an
-    open string or bracket, a trailing backslash or operator, a deeper
-    indentation or a line that starts with an operator (``.merge(x)``)."""
+def _statement_value(
+    lines: list[str], index: int, value: str,
+) -> tuple[list[str], list[str]]:
+    """*value* with the following lines that continue the same statement, and
+    the body lines of a multi-line string it opens.
+
+    A line continues the statement after an open string or bracket, a trailing
+    backslash or operator, or when it is indented deeper or starts with an
+    operator (``.merge(x)``).
+    """
     parts = [value]
+    body: list[str] = []
     balance = _bracket_balance(value)
     width = _indent_of(lines[index])
-    string_end = _open_string_end(value)
-    for line in lines[index + 1:]:
-        if string_end is not None:
-            parts.append(line)
-            if string_end in line:
-                string_end = None
-            continue
-        if is_marker_line(line) or not (
+    end = _string_end(value, lines[index + 1:])
+    for i in range(index + 1, len(lines)):
+        line = lines[i]
+        if end is not None:
+            if end not in line:
+                body.append(line)
+                continue
+            text, _, line = line.partition(end)
+            body.append(text)
+            end = None
+        elif is_marker_line(line) or not (
             balance > 0
             or parts[-1].rstrip()[-1:] in tuple("\\+-*/%&|^=<>?:.")
             or _indent_of(line) > width
@@ -470,9 +501,11 @@ def _statement_value(lines: list[str], index: int, value: str) -> list[str]:
             )
         ):
             break
+        else:
+            end = _string_end(line, lines[i + 1:])
         parts.append(line)
         balance += _bracket_balance(line)
-    return parts
+    return parts, body
 
 
 def _value_reads(value_lines: list[str], name: str, inner: bool) -> bool:
@@ -490,11 +523,16 @@ def _value_reads(value_lines: list[str], name: str, inner: bool) -> bool:
     if any(quote in name for quote in "\"'`"):
         # ``d["k"]``: the name itself holds a string, so compare the raw text.
         return any(name in line for line in value_lines)
+    word = re.compile(rf"(?<![\w.]){re.escape(name)}(?!\w)")
     code: list[str] = []
     strings: list[str] = []
     depth = 0
     ended = False
     for line in value_lines:
+        if any(line.count(quote) % 2 for quote in "\"'`") and word.search(line):
+            # An unpaired quote (``foo::<'a>(x)``, ``it's``) makes the scan
+            # below take the rest of the line for a string.
+            return True
         end = 0
         for ch, quoted in _scan_line(line):
             if not quoted:
@@ -510,7 +548,7 @@ def _value_reads(value_lines: list[str], name: str, inner: bool) -> bool:
             strings.append(ch if quoted else " ")
         if ended:
             break
-        if re.search(rf"(?<![\w.]){re.escape(name)}(?!\w)", line[end:]):
+        if word.search(line[end:]):
             return True  # in what may be a comment
         if inner and depth <= 0:
             break
@@ -546,16 +584,17 @@ def _reads_own_target(lines: list[str], index: int) -> bool:
         return False
     target, operator, value = split
     inner = _leading_token(target) in _HEADER_TOKENS or _bracket_balance(target) != 0
-    # Drop a type annotation: ``x: int`` → ``x``.
-    target = re.split(r"(?<!:):(?!:)", target, maxsplit=1)[0].rstrip()
+    target = _without_annotation(target)
     if not target:
         return False
     # ``x ??= 1`` and ``x .= "s"`` leave a character of the operator behind.
     if operator not in ("=", ":=") or target[-1] in "?.@~":
         return True
-    value_lines = _statement_value(lines, index, value)
+    value_lines, string_body = _statement_value(lines, index, value)
     return any(
-        _value_reads(value_lines, name, inner) for name in _assigned_names(target)
+        _value_reads(value_lines, name, inner)
+        or any(re.search(rf"(?<!\w){re.escape(name.lstrip('$'))}(?!\w)", ln) for ln in string_body)
+        for name in _assigned_names(target)
     )
 
 

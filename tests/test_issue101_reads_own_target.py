@@ -262,6 +262,55 @@ def test_validator_refuses_a_marker_merge_that_dropped_the_line():
     assert _hallucination_reason(ORIGINAL, ADDED, SNIPPET) is None
 
 
+# An assignment target, and how a value refers to the variable it sets.
+TARGETS = {
+    "x": "x", "let mut x": "x", "let x: T": "x", "x: dict[str, int]": "x",
+    "var x int": "x", "var x, y int": "y", "unsigned long x": "x", "std::string x": "x",
+    "self.x": "self.x", "p->x": "p->x", "x[0]": "x[0]", 'd["x"]': 'd["x"]', "*x": "*x",
+    "$x": "$x", "@x": "@x", "my ($x)": "$x", "export X": "$X",
+    "let Ok(Some(x))": "x", "let Point { x, y }": "x", "const { x }": "x",
+    "const { a: x }": "x", "const [x, y]": "x", "(y, x)": "x", "x, *y": "x",
+}
+READS = [
+    "go({0})", "{0} + 1", "a if {0} else b", "a | {0} | b", "a // len({0})", "!{0}",
+    "go(k={0})", "go(\n        a,\n        {0},\n    )", "a +\n    {0}",
+    "a\n        .merge({0})", "go({0}) else {{ return }}", "{{ let q = 1; q + {0} }}",
+    "foo::<'a>({0})", "go(\"it's\", {0})", 'f"{{{0}:>{{w}}}}"',
+    'f"""\nfoo; it\'s\n{{{0}}}\n"""', "`\n${{{0}}}; b\n`", "<<~EOS\n#{{{0}}}\nEOS",
+]
+
+
+@pytest.mark.parametrize("target", TARGETS)
+def test_no_target_and_value_lose_the_line(target):
+    template = "def f(a):\n    go(a)\n{}    return done\n"
+    old = f"    {target} = load(a)\n"
+    original = template.format(old)
+    for value in READS:
+        new = f"    {target} = {value.format(TARGETS[target])}\n"
+        snippet = template.format(f"    #...\n{new}")
+        assert deterministic_edit(original, snippet) is None, value
+        assert _hallucination_reason(original, template.format(new), snippet), value
+
+
+@pytest.mark.parametrize("target", TARGETS)
+@pytest.mark.parametrize("value", ["5", "go(q)", "'text'", "q << 2", "new Foo(1)"])
+def test_every_target_still_takes_a_value_that_does_not_name_it(target, value):
+    template = "def f(a):\n    go(a)\n{}    return done\n"
+    new = f"    {target} = {value}\n"
+    merged = deterministic_edit(
+        template.format(f"    {target} = load(a)\n"), template.format(f"    #...\n{new}"),
+    )
+    assert merged == template.format(new)
+
+
+def test_a_label_in_an_interpolating_string_is_declined():
+    # `total` is only a label here, but `"$total"` and `f"{total:>{w}}"` are
+    # uses, and where an expression starts depends on the language.
+    original = "def f(a):\n    total = 0\n    return total\n"
+    snippet = 'def f(a):\n    #...\n    total = f"total: {a}"\n    return total\n'
+    assert deterministic_edit(original, snippet) is None
+
+
 def _model_called(*_args, **_kwargs):
     raise AssertionError("the merge model must not be called")
 
@@ -347,7 +396,10 @@ def test_cli_accepts_both_edits_the_refusal_suggests(source, snippet, expected):
 def test_mcp_path_without_a_symbol_rejects_a_model_merge_that_dropped_the_line(tmp_path):
     # No symbol is named, so the merge model places the edit and the validator
     # is what protects the line.
+    calls = []
+
     def model(*_args, **_kwargs):
+        calls.append(1)
         return MergeResult(
             merged_code=REPLACED, tokens_generated=1, latency_ms=0.0,
             tokens_per_second=0.0, parse_valid=True,
@@ -357,4 +409,5 @@ def test_mcp_path_without_a_symbol_rejects_a_model_merge_that_dropped_the_line(t
         original_code=ORIGINAL, snippet=SNIPPET, file_path=str(tmp_path / "a.py"),
         merge_fn=model, language="python",
     ).merged_code
+    assert calls
     assert merged == ORIGINAL
