@@ -350,6 +350,7 @@ def test_the_value_ends_with_its_statement(value):
 
 @pytest.mark.parametrize("value", [
     '{"key": x}', "{x}", 'load(a) or {"key": x}', "(a, x)", "[x]", '{\n        "key": x,\n    }',
+    'load(b) or {\n        "key": x,\n    }', 'a if b else {\n        "key": x,\n    }',
 ])
 def test_a_header_that_reads_its_variable_is_declined(value):
     original = "def f(a):\n    go(a)\n    if x := load(a):\n        use(x)\n    return a\n"
@@ -357,10 +358,10 @@ def test_a_header_that_reads_its_variable_is_declined(value):
     assert deterministic_edit(original, snippet) is None
 
 
-def test_the_block_of_a_header_is_not_its_value():
-    original = "func f(a) {\n  go(a)\n  if let x = load(a) {\n    use(x)\n  }\n  end(a)\n}\n"
-    lines = original.replace("load(a)", "read(a)").split("\n")
-    assert not _reads_own_target(lines, 2)
+@pytest.mark.parametrize("value", ["read(a)", "read(a), x.ok", "read(a)?.y"])
+def test_the_block_of_a_header_is_not_its_value(value):
+    lines = f"if let x = {value} {{\n  use(x)\n}}".split("\n")
+    assert not _reads_own_target(lines, 0)
 
 
 def test_a_label_in_an_interpolating_string_is_declined():

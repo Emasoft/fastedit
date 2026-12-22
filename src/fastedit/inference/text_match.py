@@ -534,6 +534,15 @@ def _statement_value(
     return parts, body
 
 
+def _opens_block(before: str, after: str) -> bool:
+    """Whether a ``{`` in a header opens its block: it ends the line and
+    follows a whole value. After an operator, or first, it starts a literal."""
+    before = before.rstrip()
+    return not after.strip() and before != "" and not re.search(
+        r"[-=(,\[|&?:+*/<>!%^]$|\b(?:or|and|not|in|is|else)$", before,
+    )
+
+
 # Follows a name that is used itself, not one of its attributes.
 _WHOLE = r"(?!\w|\??\.\w|->|::)"
 
@@ -574,12 +583,12 @@ def _value_reads(
         end = 0
         for ch, quoted in _scan_line(line):
             if not quoted:
-                if (
-                    inner and depth <= 0 and ch == "{"
-                    and not line[end + 1:].strip() and "".join(code).strip()
+                if inner and depth <= 0 and (
+                    ch == "," or (
+                        ch == "{" and _opens_block("".join(code), line[end + 1:])
+                    )
                 ):
-                    # Opens the block; ``{"key": x}`` is part of the value.
-                    ended = True
+                    ended = True  # ``if let x = f(), x.ok {``
                     break
                 depth += (ch in "([{") - (ch in ")]}")
                 if (ch == ";" and depth <= 0) or (inner and depth < 0):
