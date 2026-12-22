@@ -4196,10 +4196,18 @@ def chunked_merge(
                 original_lines[func_start] if func_start < len(original_lines) else "",
                 language, file_path,
             )
+            refusals: list[str] = []
             edited = None if multi_unit is not None else deterministic_edit(
                 original_func, snippet,
                 prepend_signature_lines=prepend_signature_lines,
+                refusals=refusals,
             )
+            if refusals:
+                # The model cannot know which of the two edits was meant either.
+                raise ValueError(
+                    f"snippet for '{replace}' contains a keep-marker but the "
+                    f"edit cannot be placed deterministically: {refusals[0]}"
+                )
             if edited is not None and _deterministic_result_is_faithful(
                 original_func, edited, snippet, prepend_signature_lines,
             ):

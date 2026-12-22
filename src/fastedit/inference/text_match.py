@@ -137,16 +137,6 @@ def _marker_snippet_placement_refusal(original_func: str, snippet: str) -> str:
             repeated_line, repeated_count = stripped, count
 
     if unique_matches >= 2:
-        conflict = _rebinding_conflict(split_lines(original_func), split_lines(snippet))
-        if conflict is not None:
-            new_line, old_line = conflict
-            return (
-                f"the new line {new_line!r} uses the name that "
-                f"{old_line!r} sets, so it could follow that line or replace "
-                f"it — to add it, restate {old_line!r} directly above it; to "
-                f"replace it, pass the full replacement body instead of a "
-                f"marker"
-            )
         return (
             "the snippet matched the original body, but the deterministic "
             "editor still declined the merge — pass the full replacement "
@@ -172,21 +162,17 @@ def _marker_snippet_placement_refusal(original_func: str, snippet: str) -> str:
     )
 
 
-def _rebinding_conflict(
-    orig_lines: list[str], snip_lines: list[str],
-) -> tuple[str, str] | None:
-    """The ``(new line, original line)`` pair that made the editor decline a
-    marker section over a variable both assign (issue #101), or ``None``."""
-    stated = {line.strip() for line in orig_lines}
-    orig_keys = [_replacement_key(line) for line in orig_lines]
-    for si, line in enumerate(snip_lines):
-        key = _replacement_key(line)
-        if key is None or line.strip() in stated or is_marker_line(line):
-            continue
-        matches = [i for i, orig_key in enumerate(orig_keys) if orig_key == key]
-        if len(matches) == 1 and _reads_own_target(snip_lines, si):
-            return line.strip(), orig_lines[matches[0]].strip()
-    return None
+def _own_variable_refusal(new_line: str, old_line: str) -> str:
+    """Why a marker edit whose new line names its own variable is refused, and
+    how to write each of the two edits it could mean (issue #101)."""
+    new_line, old_line = new_line.strip(), old_line.strip()
+    return (
+        f"the new line {new_line!r} names the variable that {old_line!r} sets, "
+        f"so it could replace that line or follow it — to replace it, edit "
+        f"that line by number (--lines) or pass the whole definition without a "
+        f"marker; to add it as a second statement, restate {old_line!r} "
+        f"directly above it"
+    )
 
 
 def snippet_has_keep_marker(
@@ -451,15 +437,20 @@ def _assigned_names(target: str) -> list[str]:
 
 def _statement_value(lines: list[str], index: int, value: str) -> list[str]:
     """*value* and the following lines that continue the same statement: an
-    open bracket, a trailing backslash or a deeper indentation."""
+    open bracket, a trailing backslash or operator, a deeper indentation or a line that
+    starts with an operator (``.merge(x)``)."""
     parts = [value]
     balance = _bracket_balance(value)
     width = _indent_of(lines[index])
     for line in lines[index + 1:]:
         if is_marker_line(line) or not (
             balance > 0
-            or parts[-1].rstrip().endswith("\\")
+            or parts[-1].rstrip()[-1:] in tuple("\\+-*/%&|^=<>?:.")
             or _indent_of(line) > width
+            or (
+                line.lstrip()[:1] in tuple(".?:,+-*/%&|^<>=)]}")
+                and not line.lstrip().startswith(("//", "/*"))
+            )
         ):
             break
         parts.append(line)
@@ -467,12 +458,17 @@ def _statement_value(lines: list[str], index: int, value: str) -> list[str]:
     return parts
 
 
-def _value_reads(value_lines: list[str], name: str) -> bool:
-    """True when *name* appears in the value: as code, or interpolated in a
-    string (``f"{x}"``, ``"$x"``, ``"\\(x)"``).
+def _value_reads(value_lines: list[str], name: str, inner: bool) -> bool:
+    """True when *name* appears in the value: as code, interpolated in a string
+    (``f"{x}"``, ``"$x"``, ``"\\(x)"``) or in a comment.
 
-    A name the value declares itself (``[x for x in a]``) counts too: telling
-    the two apart needs a parser per language, and the caller only refuses.
+    A name the value declares itself (``[x for x in a]``) counts too, and so
+    does a comment: ``//`` divides in Python and ``#`` is a length in Lua.
+    Telling these apart needs the language, and the caller only refuses.
+
+    *inner* marks an assignment inside a header or a bracket (``if x := f():``,
+    ``while (x = f()) {``). Its value ends where that part ends, so the block
+    below does not count.
     """
     if any(quote in name for quote in "\"'`"):
         # ``d["k"]``: the name itself holds a string, so compare the raw text.
@@ -482,22 +478,25 @@ def _value_reads(value_lines: list[str], name: str) -> bool:
     depth = 0
     ended = False
     for line in value_lines:
+        end = 0
         for ch, quoted in _scan_line(line):
             if not quoted:
+                if inner and depth <= 0 and ch in "{,":
+                    ended = True
+                    break
                 depth += (ch in "([{") - (ch in ")]}")
-                if ch == ";" and depth <= 0:
+                if (ch == ";" and depth <= 0) or (inner and depth < 0):
                     ended = True  # ``if err := f(); err != nil``
                     break
+            end += len(ch)
             code.append(" " if quoted else ch)
             strings.append(ch if quoted else " ")
         if ended:
             break
-        # ``a // max(x, 1)`` divides in Python; elsewhere ``//`` starts a
-        # comment. The language is unknown here, so a comment that names the
-        # variable counts as well.
-        _, slashes, rest = re.sub(r"\w+://", "", line).partition("//")
-        if slashes and re.search(rf"(?<![\w.]){re.escape(name)}(?!\w)", rest):
-            return True
+        if re.search(rf"(?<![\w.]){re.escape(name)}(?!\w)", line[end:]):
+            return True  # in what may be a comment
+        if inner and depth <= 0:
+            break
         code.append("\n")
         strings.append("\n")
     # Not a read: ``obj.x``, ``p->x``, ``ns::x`` and the keyword in ``f(x=1)``.
@@ -530,8 +529,7 @@ def _reads_own_target(lines: list[str], index: int) -> bool:
     if split is None:
         return False
     target, operator, value = split
-    if _leading_token(target) in _HEADER_TOKENS or _bracket_balance(target):
-        return False
+    inner = _leading_token(target) in _HEADER_TOKENS or _bracket_balance(target) != 0
     # Drop a type annotation: ``x: int`` → ``x``.
     target = re.split(r"(?<!:):(?!:)", target, maxsplit=1)[0].rstrip()
     if not target:
@@ -540,7 +538,9 @@ def _reads_own_target(lines: list[str], index: int) -> bool:
     if operator not in ("=", ":=") or target[-1] in "?.@~":
         return True
     value_lines = _statement_value(lines, index, value)
-    return any(_value_reads(value_lines, name) for name in _assigned_names(target))
+    return any(
+        _value_reads(value_lines, name, inner) for name in _assigned_names(target)
+    )
 
 
 def _is_ambiguous_anchor(stripped: str) -> bool:
@@ -1349,6 +1349,7 @@ def deterministic_edit(
     snippet: str,
     max_drop_gap: int = 20,
     prepend_signature_lines: int = 0,
+    refusals: list[str] | None = None,
 ) -> str | None:
     """Apply an edit via pure text matching — no model needed.
 
@@ -1376,6 +1377,9 @@ def deterministic_edit(
             and the body-anchor count start after the pinned span so the
             marker-position insert path stays reachable. 0 (default) means
             no prepend happened and classification runs unchanged.
+        refusals: When given, receives the reason for a decline that no later
+            path may overrule (issue #101): the caller refuses the edit with
+            it instead of asking the model.
 
     Returns:
         The edited function text, or None if text matching can't confidently
@@ -1866,11 +1870,12 @@ def deterministic_edit(
                     continue
                 new_si = first_new[identity]
                 if _reads_own_target(snip_raw, new_si):
-                    _log.info(
-                        "Text-match declined: new line %r reads the variable "
-                        "that preserved line %r sets — falling back to model",
-                        snip_raw[new_si].strip(), orig_lines[matches[0]].strip(),
+                    reason = _own_variable_refusal(
+                        snip_raw[new_si], orig_lines[matches[0]],
                     )
+                    _log.info("Text-match declined: %s", reason)
+                    if refusals is not None:
+                        refusals.append(reason)
                     return None
                 replaced.add(matches[0])
 

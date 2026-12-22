@@ -33,7 +33,7 @@ Upstream issue 7: its four snippet shapes are correct or refused on the fork. Up
 
 ## Acceptance checklist
 
-- [ ] final rule, simpler than the plan above: a marker edit whose new line names its own variable is refused on the command line, and on the MCP path a merge that drops the old line is rejected. The refusal shows how to add or replace, and both ways are tested. Call arguments, tag attributes and comments that name the variable are refused too, listed in the changelog. Condition and loop headers still replace by design. The v0.2.3 replacement tests and the full suite pass
+- [ ] final rule, simpler than the plan above: a marker edit whose new line names its own variable is refused, with the same message in the CLI and the MCP tools and without asking the model; the merge validator rejects a merge that drops such a line. The message shows how to replace (--lines or the whole definition) and how to add. Call arguments, tag attributes, headers and comments that name the variable are refused too, listed in the changelog. The v0.2.3 replacement tests and the full suite pass
 
 ## Approval log
 
