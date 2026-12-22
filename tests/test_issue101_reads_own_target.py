@@ -5,6 +5,7 @@ import sys
 import pytest
 
 from fastedit.inference.chunked_merge import _hallucination_reason, chunked_merge
+from fastedit.inference.merge import MergeResult
 from fastedit.inference.text_match import deterministic_edit
 
 
@@ -180,8 +181,61 @@ def test_validator_refuses_a_merge_that_dropped_the_line():
     snippet = "def f(a):\n    #...\n    x = clean(x)\n    return x\n"
     dropped = "def f(a):\n    x = clean(x)\n    return x\n"
     kept = "def f(a):\n    x = load(a)\n    x = clean(x)\n    return x\n"
-    assert "reads the variable it sets" in _hallucination_reason(original, dropped, snippet)
+    assert "uses the name it sets" in _hallucination_reason(original, dropped, snippet)
     assert _hallucination_reason(original, kept, snippet) is None
+
+
+@pytest.mark.parametrize("new_line", [
+    "v = [v for v in a]",
+    "v = list(map(lambda v: v + 1, a))",
+    "v = a.map(v => v + 1)",
+    "v = a.map((k, v) => v + 1)",
+    "v = a.map(|v| v + 1)",
+])
+def test_a_name_the_value_declares_itself_is_declined(new_line):
+    # `v` may be the loop variable, so neither reading is certain.
+    original = "def f(a):\n    v = 0\n    return v\n"
+    snippet = f"def f(a):\n    #...\n    {new_line}\n    return v\n"
+    assert deterministic_edit(original, snippet) is None
+
+
+PIPELINE = "def f(data):\n    data = validate(data)\n    return data\n"
+
+
+@pytest.mark.parametrize(("answer", "expected"), [
+    pytest.param(
+        "def f(data):\n    data = normalize(data)\n    return data\n", PIPELINE,
+        id="model-drops-the-line",
+    ),
+    pytest.param(
+        "def f(data):\n    data = validate(data)\n    data = normalize(data)\n    return data\n",
+        "def f(data):\n    data = validate(data)\n    data = normalize(data)\n    return data\n",
+        id="model-keeps-the-line",
+    ),
+])
+def test_mcp_path_never_writes_a_merge_that_dropped_the_line(tmp_path, answer, expected):
+    calls = []
+
+    def model(*_args, **_kwargs):
+        calls.append(1)
+        return MergeResult(
+            merged_code=answer, tokens_generated=1, latency_ms=0.0,
+            tokens_per_second=0.0, parse_valid=True,
+        )
+
+    result = chunked_merge(
+        original_code=PIPELINE,
+        snippet="def f(data):\n    #...\n    data = normalize(data)\n    return data\n",
+        file_path=str(tmp_path / "a.py"), merge_fn=model, language="python", replace="f",
+    )
+    assert calls
+    assert result.merged_code == expected
+
+
+def test_without_a_marker_the_validator_accepts_the_replacement():
+    # Nothing says "keep the rest": the snippet restates the whole function.
+    snippet = "def f(data):\n    data = normalize(data)\n    return data\n"
+    assert _hallucination_reason(PIPELINE, snippet, snippet) is None
 
 
 def _edit(path, snippet):

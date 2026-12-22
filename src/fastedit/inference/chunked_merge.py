@@ -1553,6 +1553,7 @@ def _segment_unfaithful_reason(
         orig_seg, deleted, new_all, new_before, new_after,
         allow_positional=has_marker and not wrap_insertion_only,
         allow_complete_replacement=allow_complete_replacement,
+        has_marker=has_marker,
     )
 
 
@@ -1808,6 +1809,7 @@ def _unjustified_deletion_reason(
     new_after: list[str],
     allow_positional: bool = False,
     allow_complete_replacement: bool = False,
+    has_marker: bool = False,
 ) -> str | None:
     """Name the FIRST unjustified deleted protected original (issue #12).
 
@@ -1823,7 +1825,9 @@ def _unjustified_deletion_reason(
 
     A *keyed* original may be deleted only when exactly one original and
     exactly one declared new line share its key — a unique shared
-    identity. Any other keyed deletion fails closed. An *identity-free*
+    identity. Any other keyed deletion fails closed. With *has_marker* the
+    new line must also not read the variable (issue #101): the marker keeps
+    ``x = load(a)`` when ``x = clean(x)`` is added. An *identity-free*
     original may be deleted by positional fallback only, when it sits
     contiguously against a marker boundary that carries an identity-free
     new line (front for lines declared before the marker, back for lines
@@ -1870,16 +1874,15 @@ def _unjustified_deletion_reason(
         if k is not None:
             # Keyed deletion: require a unique shared identity on both sides.
             if orig_key_count.get(k, 0) == 1 and new_key_count.get(k, 0) == 1:
-                new_line = new_all[new_key_index[k]]
-                # Issue #101: `x = clean(x)` needs the `x = load(a)` it follows.
-                if _rebinding(
-                    new_all, new_key_index[k], orig_seg, i, fragment=True,
-                ) == "keep":
-                    return (
-                        f"original line {orig_seg[i]!r} dropped, but the new "
-                        f"line {new_line!r} reads the variable it sets"
-                    )
-                continue
+                j = new_key_index[k]
+                if not has_marker or _rebinding(
+                    new_all, j, orig_seg, i, fragment=True,
+                ) == "replace":
+                    continue
+                return (
+                    f"original line {orig_seg[i]!r} dropped, but the new line "
+                    f"{new_all[j]!r} uses the name it sets"
+                )
             return (
                 f"original line {orig_seg[i]!r} dropped without a unique "
                 f"replacement"
@@ -2467,6 +2470,7 @@ def _snippet_justifiable_removals(
         ]
 
         # Keyed capacity: unique shared identity within the segment.
+        has_marker = any(t[0] == "marker" for t in seg_tokens)
         orig_keys = [_replacement_key(orig[i]) for i in range(lo, hi)]
         orig_key_count: dict[str, int] = {}
         for key in orig_keys:
@@ -2484,15 +2488,18 @@ def _snippet_justifiable_removals(
                 key is not None
                 and orig_key_count[key] == 1
                 and new_key_count.get(key, 0) == 1
-                and _rebinding(
-                    seg_new, new_key_index[key], orig[lo:hi], offset, fragment=True,
-                ) != "keep"
+                and (
+                    not has_marker
+                    or _rebinding(
+                        seg_new, new_key_index[key], orig[lo:hi], offset,
+                        fragment=True,
+                    ) == "replace"
+                )
             ):
                 removable.add(lo + offset)
 
         # Positional capacity: marker-adjacent identity-free originals,
         # capped by the identity-free new lines declared on each side.
-        has_marker = any(t[0] == "marker" for t in seg_tokens)
         if has_marker and seg_new and not wrap_only:
             marker_positions = [
                 i for i, t in enumerate(seg_tokens) if t[0] == "marker"

@@ -143,7 +143,7 @@ def _marker_snippet_placement_refusal(original_func: str, snippet: str) -> str:
         if conflict is not None:
             new_line, old_line = conflict
             return (
-                f"the new line {new_line!r} reads the variable that "
+                f"the new line {new_line!r} uses the name that "
                 f"{old_line!r} sets, so it could follow that line or replace "
                 f"it — to add it, restate {old_line!r} directly above it; to "
                 f"replace it, pass the full replacement body instead of a "
@@ -486,12 +486,14 @@ def _statement_value(lines: list[str], index: int, value: str) -> list[str]:
     return parts
 
 
-def _value_reads(value_lines: list[str], name: str) -> bool:
-    """True when *name* is used in the value: as code, or interpolated in a
-    string (``f"{x}"``, ``"$x"``, ``"\\(x)"``)."""
+def _value_reads(value_lines: list[str], name: str) -> str:
+    """``"read"`` when *name* is used in the value: as code, or interpolated
+    in a string (``f"{x}"``, ``"$x"``, ``"\\(x)"``). ``"rebound"`` when the
+    value also declares that name (``[x for x in a]``, ``x => x + 1``), so the
+    use may not mean the assigned variable. Empty when it is not used."""
     if any(quote in name for quote in "\"'`"):
         # ``d["k"]``: the name itself holds a string, so compare the raw text.
-        return any(name in line for line in value_lines)
+        return "read" if any(name in line for line in value_lines) else ""
     code: list[str] = []
     strings: list[str] = []
     depth = 0
@@ -514,38 +516,52 @@ def _value_reads(value_lines: list[str], name: str) -> bool:
     read = re.compile(
         rf"(?<![\w.])(?<!->)(?<!::){re.escape(name)}(?!\w)(?!\s*=(?!=))"
     )
-    if read.search(re.sub(r"\.{2,}", " ", "".join(code))):
-        return True
+    code_text = re.sub(r"\.{2,}", " ", "".join(code))
+    word = rf"(?<![\w.]){re.escape(name)}(?!\w)"
+    if re.search(
+        rf"\bfor\b(?:(?!\bin\b).)*{word}"  # for x in ...
+        rf"|\blambda\b[^:]*{word}"  # lambda x: ...
+        rf"|\b(?:function|func|fun|fn)\b[^()]*\([^()]*{word}"  # function (x)
+        rf"|{word}\s*(?:=>|\s->)"  # x => ..., x -> ...
+        rf"|\([^()]*{word}[^()]*\)\s*(?:=>|->)"  # (x, y) => ...
+        rf"|\|[^|]*{word}[^|]*\|",  # |x| ...
+        code_text,
+    ):
+        return "rebound"
+    if read.search(code_text):
+        return "read"
     text = "".join(strings)
-    if re.search(rf"\${re.escape(name.lstrip('$'))}(?!\w)", text):
-        return True
-    return any(
+    if re.search(rf"\${re.escape(name.lstrip('$'))}(?!\w)", text) or any(
         read.search(span.group()[1:-1])
         for span in re.finditer(r"\{[^{}]*\}|(?<=\\)\([^()]*\)", text)
-    )
+    ):
+        return "read"
+    return ""
 
 
-def _reads_own_target(lines: list[str], index: int) -> bool:
-    """True when the assignment at ``lines[index]`` uses the value it
-    overwrites: ``x += 1``, ``x = clean(x)``, ``msg = f"{msg}!"``.
+def _reads_own_target(lines: list[str], index: int) -> str:
+    """Whether the assignment at ``lines[index]`` uses the value it
+    overwrites: ``x += 1``, ``x = clean(x)``, ``msg = f"{msg}!"``. Returns
+    what :func:`_value_reads` returns.
 
     ``//`` counts as a comment, so ``x = 10 // x`` is not recognised.
     """
     split = _split_assignment(lines[index])
     if split is None:
-        return False
+        return ""
     target, operator, value = split
     if _leading_token(target) in _HEADER_TOKENS or _bracket_balance(target):
-        return False
+        return ""
     # Drop a type annotation: ``x: int`` → ``x``.
     target = re.split(r"(?<!:):(?!:)", target, maxsplit=1)[0].rstrip()
     if not target:
-        return False
+        return ""
     # ``x ??= 1`` and ``x .= "s"`` leave a character of the operator behind.
     if operator not in ("=", ":=") or target[-1] in "?.@~":
-        return True
+        return "read"
     value_lines = _statement_value(lines, index, value)
-    return any(_value_reads(value_lines, name) for name in _assigned_names(target))
+    uses = {_value_reads(value_lines, name) for name in _assigned_names(target)}
+    return "read" if "read" in uses else "rebound" if "rebound" in uses else ""
 
 
 def _is_argument(lines: list[str], index: int, fragment: bool) -> bool:
@@ -586,15 +602,19 @@ def _rebinding(
     * ``"keep"`` — it reads the value the preserved line sets (issue #101:
       ``x = clean(x)`` after ``x = load(a)``), so that line must stay;
     * ``"unclear"`` — both read the variable (``data = validate(data)`` and
-      ``data = normalize(data)``): one more step, or a changed step.
+      ``data = normalize(data)``): one more step, or a changed step. Also
+      when the new value declares the same name itself.
     """
+    use = _reads_own_target(new_lines, new_index)
     if (
-        not _reads_own_target(new_lines, new_index)
+        not use
         or _is_argument(new_lines, new_index, fragment)
         or _is_argument(orig_lines, orig_index, fragment)
     ):
         return "replace"
-    return "unclear" if _reads_own_target(orig_lines, orig_index) else "keep"
+    if use == "rebound" or _reads_own_target(orig_lines, orig_index):
+        return "unclear"
+    return "keep"
 
 
 def _is_ambiguous_anchor(stripped: str) -> bool:
