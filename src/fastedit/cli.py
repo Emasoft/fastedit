@@ -1774,6 +1774,42 @@ def _apply_insert_after_before(
     )
 
 
+def _describe_target_lines(
+    original_lines: list[str], spans: list[tuple[int, int]],
+) -> str:
+    """Name the text each line range targeted, one row per range.
+
+    Issue 87: a caller whose numbers were off by one saw only the numbers it
+    had typed, so a block that landed inside the wrong function still read as
+    a success, and a parse refusal gave no hint that the range was wrong. The
+    first and last targeted lines make the mistake visible in the output.
+    """
+    # The rows are printed AFTER the file is written. A character the output
+    # stream cannot encode would raise there and turn a saved edit into a
+    # failed exit, and a raw control character could drive the terminal, so
+    # both are shown as escapes.
+    encoding = sys.stdout.encoding or "utf-8"
+
+    def show(number: int) -> str:
+        text = "".join(
+            ch if ch.isprintable() else ch.encode("unicode_escape").decode("ascii")
+            for ch in original_lines[number - 1].strip()
+        ).encode(encoding, "backslashreplace").decode(encoding)
+        if not text:
+            return "(blank)"
+        return text if len(text) <= 100 else text[:97] + "..."
+
+    rows = []
+    for start, end in spans:
+        if start == end:
+            rows.append(f"  line {start} was: {show(start)}")
+        else:
+            rows.append(
+                f"  lines {start}-{end} were: {show(start)} ... {show(end)}"
+            )
+    return "\n".join(rows)
+
+
 def _apply_lines_delete(
     path: Path,
     original_code: str,
@@ -1813,6 +1849,7 @@ def _apply_lines_delete(
         f"Deleted lines {start}-{end} ({end - start + 1} line(s)) from "
         f"{path}. latency: 0ms, 0 tok/s, 0 tokens"
     )
+    print(_describe_target_lines(original_lines, [(start, end)]))
 
 
 def _hermetic_write_gate(
@@ -1970,7 +2007,10 @@ def _apply_lines_replace(
     )
     refusal = _hermetic_write_gate(path, original_code, merged, language)
     if refusal is not None:
-        _print_edit_refusal(refusal)
+        _print_edit_refusal(
+            f"{refusal}\nThe edit targeted:\n"
+            + _describe_target_lines(original_lines, [(start, end)])
+        )
         sys.exit(1)
     _atomic_write(
         path, merged, backups=backups, encoding=encoding, expected_stat=read_stat,
@@ -1981,6 +2021,7 @@ def _apply_lines_replace(
         + (" (indentation inherited from the range's first line)" if reindented else "")
         + ". latency: 0ms, 0 tok/s, 0 tokens"
     )
+    print(_describe_target_lines(original_lines, [(start, end)]))
 
 
 def cmd_edit(args):
@@ -2458,8 +2499,12 @@ def _cmd_lines_edit_locked(args):
         result_lines, original_code, line_ending, tail_terminated,
     )
     refusal = _hermetic_write_gate(path, original_code, merged, language)
+    targets = [(start, end) for start, end, _ in spans]
     if refusal is not None:
-        _print_edit_refusal(refusal)
+        _print_edit_refusal(
+            f"{refusal}\nThe edit targeted:\n"
+            + _describe_target_lines(original_lines, targets)
+        )
         sys.exit(1)
     try:
         _atomic_write(
@@ -2472,6 +2517,7 @@ def _cmd_lines_edit_locked(args):
         f"Applied {len(spans)} line edit(s) to {path}. "
         "latency: 0ms, 0 tok/s, 0 tokens"
     )
+    print(_describe_target_lines(original_lines, targets))
 
 
 def cmd_batch_edit(args):
