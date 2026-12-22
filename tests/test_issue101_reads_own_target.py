@@ -351,6 +351,7 @@ def test_the_value_ends_with_its_statement(value):
 @pytest.mark.parametrize("value", [
     '{"key": x}', "{x}", 'load(a) or {"key": x}', "(a, x)", "[x]", '{\n        "key": x,\n    }',
     'load(b) or {\n        "key": x,\n    }', 'a if b else {\n        "key": x,\n    }',
+    "load(b) or \\\n            x", "(load(b) or\n            x)", "load(b) \\\n            or x",
 ])
 def test_a_header_that_reads_its_variable_is_declined(value):
     original = "def f(a):\n    go(a)\n    if x := load(a):\n        use(x)\n    return a\n"
@@ -358,10 +359,28 @@ def test_a_header_that_reads_its_variable_is_declined(value):
     assert deterministic_edit(original, snippet) is None
 
 
-@pytest.mark.parametrize("value", ["read(a)", "read(a), x.ok", "read(a)?.y"])
-def test_the_block_of_a_header_is_not_its_value(value):
-    lines = f"if let x = {value} {{\n  use(x)\n}}".split("\n")
-    assert not _reads_own_target(lines, 0)
+LOOP = "function f(a) {\n  go(a);\n  while (x = load(a)) {\n    use(x);\n  }\n  end(a);\n}\n"
+BRANCH = "func f(a) {\n  go(a)\n  if let x = load(a) {\n    use(x)\n  }\n  end(a)\n}\n"
+
+
+@pytest.mark.parametrize(("original", "old", "new", "declined"), [
+    (LOOP, "while (x = load(a)) {", "while (x = next(a) ||\n      x) {", True),
+    (LOOP, "while (x = load(a)) {", "while (x = next(a)\n      || x) {", True),
+    (LOOP, "while (x = load(a)) {", "while (x = a ? b :\n      x) {", True),
+    (LOOP, "while (x = load(a)) {", "while (x = {\n      k: x\n    }) {", True),
+    (LOOP, "while (x = load(a)) {", "while (x = next(a)) {", False),
+    (LOOP, "while (x = load(a)) {", "while (x = next(a) ||\n      b) {", False),
+    (BRANCH, "if let x = load(a) {", "if let x = clean(x) {", True),
+    (BRANCH, "if let x = load(a) {", "if let x = read(a)\n     && clean(x) {", True),
+    # Reads the new `x`, but `&&` also joins two parts of one value.
+    (BRANCH, "if let x = load(a) {", "if let x = read(a) && x.ok {", True),
+    (BRANCH, "if let x = load(a) {", "if let x = read(a) {", False),
+    (BRANCH, "if let x = load(a) {", "if let x = read(a), x.ok {", False),
+])
+def test_brace_language_headers(original, old, new, declined):
+    snippet = original.replace(f"  {old}", f"  //...\n  {new}")
+    expected = None if declined else original.replace(old, new)
+    assert deterministic_edit(original, snippet) == expected
 
 
 def test_a_label_in_an_interpolating_string_is_declined():
