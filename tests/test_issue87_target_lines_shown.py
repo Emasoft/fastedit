@@ -103,3 +103,22 @@ def test_control_characters_are_shown_as_text(tmp_path, monkeypatch):
     assert r.returncode == 0, r.stderr
     assert "\x1b" not in r.stdout
     assert "line 2 was: x\\x1b[2Jy" in r.stdout
+
+
+@pytest.mark.parametrize(("args", "expected"), [
+    (["--replace-literal", "caf\u00e9", "--snippet", "two"], "one\ntwo\nthree\n"),
+    (["--insert-after", "caf\u00e9", "--snippet", "two"], "one\ncaf\u00e9\ntwo\nthree\n"),
+    (["--insert-before", "caf\u00e9", "--snippet", "two"], "one\ntwo\ncaf\u00e9\nthree\n"),
+    (["--lines", "2:2", "--snippet", "two"], "one\ntwo\nthree\n"),
+])
+def test_an_accented_line_and_path_do_not_fail_a_saved_edit(
+    tmp_path, monkeypatch, args, expected,
+):
+    monkeypatch.setenv("FASTEDIT_BACKUP_DIR", str(tmp_path / "backups"))
+    monkeypatch.setenv("PYTHONIOENCODING", "ascii")
+    path = tmp_path / "not\u00e9s.txt"
+    path.write_text("one\ncaf\u00e9\nthree\n", encoding="utf-8")
+    r = _run("edit", str(path), *args)
+    assert r.returncode == 0, r.stderr
+    assert "\\xe9" in r.stdout
+    assert path.read_text(encoding="utf-8") == expected
