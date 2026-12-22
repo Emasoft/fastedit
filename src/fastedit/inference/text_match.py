@@ -27,10 +27,8 @@ license deletion. Unmentioned original lines always survive.
     normalized content AND indent, exactly one candidate), or — inside a
     mid marker-bearing section only — when it is uniquely identified by
     ``(replacement_key, indent)`` (the v0.2.3 contract) and does not read
-    the variable it assigns (issue #101). ``x = clean(x)`` needs the
-    preserved ``x = load(a)``, so it is added after it; when both lines
-    read the variable, or the new line is declared before the marker, the
-    intent is unclear and the editor declines.
+    the variable it assigns (issue #101). ``x = clean(x)`` could follow the
+    preserved ``x = load(a)`` or replace it, so the editor declines.
   - AMBIGUOUS-REWRITE DECLINE: in a marker-free section a new line that
     looks like a rewrite of a preserved line (same assignment LHS key or
     same leading token, without restating it exactly) is ambiguous — the
@@ -186,11 +184,9 @@ def _rebinding_conflict(
         if key is None or line.strip() in stated or is_marker_line(line):
             continue
         matches = [i for i, orig_key in enumerate(orig_keys) if orig_key == key]
-        if len(matches) != 1:
-            continue
-        relation = _rebinding(snip_lines, si, orig_lines, matches[0])
-        before_marker = any(is_marker_line(later) for later in snip_lines[si + 1:])
-        if relation == "unclear" or (relation == "keep" and before_marker):
+        if len(matches) == 1 and _may_need_old_value(
+            snip_lines, si, orig_lines, matches[0],
+        ):
             return line.strip(), orig_lines[matches[0]].strip()
     return None
 
@@ -486,14 +482,16 @@ def _statement_value(lines: list[str], index: int, value: str) -> list[str]:
     return parts
 
 
-def _value_reads(value_lines: list[str], name: str) -> str:
-    """``"read"`` when *name* is used in the value: as code, or interpolated
-    in a string (``f"{x}"``, ``"$x"``, ``"\\(x)"``). ``"rebound"`` when the
-    value also declares that name (``[x for x in a]``, ``x => x + 1``), so the
-    use may not mean the assigned variable. Empty when it is not used."""
+def _value_reads(value_lines: list[str], name: str) -> bool:
+    """True when *name* appears in the value: as code, or interpolated in a
+    string (``f"{x}"``, ``"$x"``, ``"\\(x)"``).
+
+    A name the value declares itself (``[x for x in a]``) counts too: telling
+    the two apart needs a parser per language, and the caller only refuses.
+    """
     if any(quote in name for quote in "\"'`"):
         # ``d["k"]``: the name itself holds a string, so compare the raw text.
-        return "read" if any(name in line for line in value_lines) else ""
+        return any(name in line for line in value_lines)
     code: list[str] = []
     strings: list[str] = []
     depth = 0
@@ -509,6 +507,9 @@ def _value_reads(value_lines: list[str], name: str) -> str:
             strings.append(ch if quoted else " ")
         if ended:
             break
+        # ``10 // x``: a division in Python, a comment elsewhere.
+        if re.search(rf"(?<!:)//\s*\(*{re.escape(name)}(?!\w)", line):
+            return True
         code.append("\n")
         strings.append("\n")
     # Not a read: ``obj.x``, ``p->x``, ``ns::x`` and the keyword in ``f(x=1)``.
@@ -516,53 +517,35 @@ def _value_reads(value_lines: list[str], name: str) -> str:
     read = re.compile(
         rf"(?<![\w.])(?<!->)(?<!::){re.escape(name)}(?!\w)(?!\s*=(?!=))"
     )
-    code_text = re.sub(r"\.{2,}", " ", "".join(code))
-    word = rf"(?<![\w.]){re.escape(name)}(?!\w)"
-    if re.search(
-        rf"\bfor\b(?:(?!\bin\b).)*{word}"  # for x in ...
-        rf"|\blambda\b[^:]*{word}"  # lambda x: ...
-        rf"|\b(?:function|func|fun|fn)\b[^()]*\([^()]*{word}[^()]*\)"
-        r"(?:[^()\n]*\{|\s*(?::|=>|->))"  # function (x) {, not a call fn(x)
-        rf"|{word}\s*(?:=>|\s->)"  # x => ..., x -> ...
-        rf"|\([^()]*{word}[^()]*\)\s*(?:=>|->)"  # (x, y) => ...
-        rf"|\|[^|]*{word}[^|]*\|",  # |x| ...
-        code_text,
-    ):
-        return "rebound"
-    if read.search(code_text):
-        return "read"
+    if read.search(re.sub(r"\.{2,}", " ", "".join(code))):
+        return True
     text = "".join(strings)
-    if re.search(rf"\${re.escape(name.lstrip('$'))}(?!\w)", text) or any(
+    if re.search(rf"\${re.escape(name.lstrip('$'))}(?!\w)", text):
+        return True
+    return any(
         read.search(span.group()[1:-1])
         for span in re.finditer(r"\{[^{}]*\}|(?<=\\)\([^()]*\)", text)
-    ):
-        return "read"
-    return ""
+    )
 
 
-def _reads_own_target(lines: list[str], index: int) -> str:
-    """Whether the assignment at ``lines[index]`` uses the value it
-    overwrites: ``x += 1``, ``x = clean(x)``, ``msg = f"{msg}!"``. Returns
-    what :func:`_value_reads` returns.
-
-    ``//`` counts as a comment, so ``x = 10 // x`` is not recognised.
-    """
+def _reads_own_target(lines: list[str], index: int) -> bool:
+    """True when the assignment at ``lines[index]`` names its own variable in
+    its value: ``x += 1``, ``x = clean(x)``, ``msg = f"{msg}!"``."""
     split = _split_assignment(lines[index])
     if split is None:
-        return ""
+        return False
     target, operator, value = split
     if _leading_token(target) in _HEADER_TOKENS or _bracket_balance(target):
-        return ""
+        return False
     # Drop a type annotation: ``x: int`` → ``x``.
     target = re.split(r"(?<!:):(?!:)", target, maxsplit=1)[0].rstrip()
     if not target:
-        return ""
+        return False
     # ``x ??= 1`` and ``x .= "s"`` leave a character of the operator behind.
     if operator not in ("=", ":=") or target[-1] in "?.@~":
-        return "read"
+        return True
     value_lines = _statement_value(lines, index, value)
-    uses = {_value_reads(value_lines, name) for name in _assigned_names(target)}
-    return "read" if "read" in uses else "rebound" if "rebound" in uses else ""
+    return any(_value_reads(value_lines, name) for name in _assigned_names(target))
 
 
 def _is_argument(lines: list[str], index: int, fragment: bool) -> bool:
@@ -589,33 +572,25 @@ def _is_argument(lines: list[str], index: int, fragment: bool) -> bool:
     return False
 
 
-def _rebinding(
+def _may_need_old_value(
     new_lines: list[str],
     new_index: int,
     orig_lines: list[str],
     orig_index: int,
     fragment: bool = False,
-) -> str:
-    """What a new assignment means for the preserved one with the same target.
+) -> bool:
+    """True when the new assignment may depend on the preserved one with the
+    same target (issue #101): ``x = clean(x)`` needs ``x = load(a)``.
 
-    * ``"replace"`` — the new line does not read the variable, or the lines
-      are arguments: it stands in for the preserved line;
-    * ``"keep"`` — it reads the value the preserved line sets (issue #101:
-      ``x = clean(x)`` after ``x = load(a)``), so that line must stay;
-    * ``"unclear"`` — both read the variable (``data = validate(data)`` and
-      ``data = normalize(data)``): one more step, or a changed step. Also
-      when the new value declares the same name itself.
+    It could follow that line or replace it, and the snippet does not say
+    which. A call argument (``retries=retries``) reads the enclosing scope, so
+    it never depends on the line it replaces.
     """
-    use = _reads_own_target(new_lines, new_index)
-    if (
-        not use
-        or _is_argument(new_lines, new_index, fragment)
-        or _is_argument(orig_lines, orig_index, fragment)
-    ):
-        return "replace"
-    if use == "rebound" or _reads_own_target(orig_lines, orig_index):
-        return "unclear"
-    return "keep"
+    return (
+        _reads_own_target(new_lines, new_index)
+        and not _is_argument(new_lines, new_index, fragment)
+        and not _is_argument(orig_lines, orig_index, fragment)
+    )
 
 
 def _is_ambiguous_anchor(stripped: str) -> bool:
@@ -1940,16 +1915,14 @@ def deterministic_edit(
                 if len(matches) != 1:
                     continue
                 new_si = first_new[identity]
-                relation = _rebinding(snip_raw, new_si, orig_lines, matches[0])
-                if relation == "replace":
-                    replaced.add(matches[0])
-                elif relation == "unclear" or new_si < marker_entry[1]:
+                if _may_need_old_value(snip_raw, new_si, orig_lines, matches[0]):
                     _log.info(
                         "Text-match declined: new line %r reads the variable "
                         "that preserved line %r sets — falling back to model",
                         snip_raw[new_si].strip(), orig_lines[matches[0]].strip(),
                     )
                     return None
+                replaced.add(matches[0])
 
             gap_emitted = False
             for entry in section:

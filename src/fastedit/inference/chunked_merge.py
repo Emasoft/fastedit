@@ -100,7 +100,7 @@ from .symbols import (  # noqa: F401
 from .text_match import (  # noqa: F401 -- deterministic_edit re-exported
     _bracket_balance,
     _indent_width,
-    _rebinding,
+    _may_need_old_value,
     _replacement_key,
     deterministic_edit,
 )
@@ -1826,8 +1826,8 @@ def _unjustified_deletion_reason(
     A *keyed* original may be deleted only when exactly one original and
     exactly one declared new line share its key — a unique shared
     identity. Any other keyed deletion fails closed. With *has_marker* the
-    new line must also not read the variable (issue #101): the marker keeps
-    ``x = load(a)`` when ``x = clean(x)`` is added. An *identity-free*
+    new line must also not read the variable (issue #101): ``x = clean(x)``
+    needs the ``x = load(a)`` the marker keeps. An *identity-free*
     original may be deleted by positional fallback only, when it sits
     contiguously against a marker boundary that carries an identity-free
     new line (front for lines declared before the marker, back for lines
@@ -1875,9 +1875,9 @@ def _unjustified_deletion_reason(
             # Keyed deletion: require a unique shared identity on both sides.
             if orig_key_count.get(k, 0) == 1 and new_key_count.get(k, 0) == 1:
                 j = new_key_index[k]
-                if not has_marker or _rebinding(
+                if not has_marker or not _may_need_old_value(
                     new_all, j, orig_seg, i, fragment=True,
-                ) == "replace":
+                ):
                     continue
                 return (
                     f"original line {orig_seg[i]!r} dropped, but the new line "
@@ -2490,10 +2490,10 @@ def _snippet_justifiable_removals(
                 and new_key_count.get(key, 0) == 1
                 and (
                     not has_marker
-                    or _rebinding(
+                    or not _may_need_old_value(
                         seg_new, new_key_index[key], orig[lo:hi], offset,
                         fragment=True,
-                    ) == "replace"
+                    )
                 )
             ):
                 removable.add(lo + offset)

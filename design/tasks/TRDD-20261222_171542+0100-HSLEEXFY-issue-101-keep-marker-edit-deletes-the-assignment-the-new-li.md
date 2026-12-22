@@ -33,7 +33,7 @@ Upstream issue 7: its four snippet shapes are correct or refused on the fork. Up
 
 ## Acceptance checklist
 
-- [ ] a keep-marker edit keeps the line whose value the new statement reads, or is refused (CLI), or has a merge that drops it rejected (MCP path, where an unclear edit can only add the new line). Known gaps, listed in the changelog: x = 10 // x, and model merges of assignments without spaces around =. Headers and call arguments still replace by design. The v0.2.3 replacement tests and the full suite pass
+- [ ] final rule, simpler than the plan above: a marker edit whose new statement names its own variable is refused on the command line, and on the MCP path a merge that drops the old line is rejected. The refusal shows how to add or replace, and both ways are tested. Headers and call arguments still replace by design. Known gap, listed in the changelog: model merges of assignments without spaces around =. The v0.2.3 replacement tests and the full suite pass
 
 ## Approval log
 
