@@ -150,7 +150,7 @@ def test_other_snippets_keep_the_lines_they_leave_out(
     assert [line for line in written if line in original.splitlines()] == original.splitlines()
 
 
-REMOVED = "3 original lines are not in the snippet and were removed, starting with 'load(h)'"
+REMOVED = "3 original lines are not in the snippet, so they were changed or removed, starting with 'load(h)'"
 OLD = "def go(h):\n" + _body("load(h)", "drop(h)", "log(h)", "end(h)")
 AS_MANY_NEW = "def go(h):\n" + _body("one(h)", "two(h)", "three(h)", "end(h)")
 
@@ -209,7 +209,7 @@ def test_no_note_for_one_replaced_line_or_a_new_indentation(tmp_path, snippet):
     done = _run("edit", str(path), "--replace", "go", "--snippet", "-", stdin=snippet)
     assert done.returncode == 0, done.stderr
     assert path.read_text(encoding="utf-8") == snippet
-    assert "were removed" not in done.stdout
+    assert "changed or removed" not in done.stdout
 
 
 def test_the_note_survives_a_replaced_doc_comment(tmp_path):

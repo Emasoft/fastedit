@@ -537,4 +537,4 @@ def test_issue105_mcp_tools_name_the_removed_lines(tmp_path, monkeypatch):
         path.write_text(_OLD_GO, encoding="utf-8")
         message = tool(path, swapped)
         assert path.read_text(encoding="utf-8") == swapped, message
-        assert "2 original lines are not in the snippet and were removed" in message
+        assert "2 original lines are not in the snippet, so they were changed or removed" in message

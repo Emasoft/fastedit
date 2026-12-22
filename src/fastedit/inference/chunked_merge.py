@@ -579,12 +579,13 @@ def _replaces_whole_function(
 
 
 def _removed_lines_note(name: str, original: str, snippet: str) -> str:
-    """Say which original lines a whole-symbol swap removed (issue #105).
+    """Say which original lines a whole-symbol swap did not keep (issue #105).
 
     The caller may have meant "add these lines", and a success message alone
-    hides the loss. One removed line is an ordinary replacement and is not
+    hides the loss. An edited line cannot be told from a removed one, so the
+    text claims neither. One such line is an ordinary replacement and is not
     reported, nor is the definition line. Lines are compared without their
-    indentation, so a moved or re-indented line is not a removed one.
+    indentation, so a moved or re-indented line counts as kept.
     """
     body = _raw_content_lines(original)[0][1:]
     removed = Counter(body) - Counter(_raw_content_lines(snippet)[0])
@@ -593,9 +594,10 @@ def _removed_lines_note(name: str, original: str, snippet: str) -> str:
     first = next(line for line in body if line in removed)
     return (
         f"\nnote: '{name}' was replaced whole; {removed.total()} original lines are "
-        f"not in the snippet and were removed, starting with {first!r}. To get "
-        f"them back, undo this edit (for a batch, that undoes all its edits to "
-        f"the file), then send it again with a keep-marker in their place."
+        f"not in the snippet, so they were changed or removed, starting with "
+        f"{first!r}. If you meant to keep them, undo this edit (for a batch, that "
+        f"undoes all its edits to the file), then send it again with a "
+        f"keep-marker in their place."
     )
 
 
