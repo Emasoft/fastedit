@@ -664,6 +664,7 @@ def _try_deterministic_replace(path, original_code, original_lines, snippet, rep
         _deterministic_result_unfaithful_reason,
         _normalize_merged_eol,
         _qualified_symbol_names,
+        _refuse_lost_methods,
         _removed_lines_note,
         _replaces_whole_function,
         _resolve_symbol,
@@ -838,6 +839,22 @@ def _try_deterministic_replace(path, original_code, original_lines, snippet, rep
                 )
             ):
                 raise ValueError(_INDENT_NEEDS_WHOLE_SYMBOL)
+            edited = None
+    if (
+        edited is not None
+        and target_node.kind in _SNIPPET_HEAD_KINDS - {"function", "method"}
+        and not snippet_has_keep_marker(snippet, original_func, language)
+    ):
+        reason = _deterministic_result_unfaithful_reason(original_func, edited, snippet)
+        if reason is not None:
+            # Issue #106: a complete new class. chunked_merge refuses every class
+            # snippet that holds methods, so the swap below has to write it. The
+            # reason can be the only sign of a single dropped line.
+            print(
+                f"Deterministic text-match for '{replace_sym}' failed the "
+                f"content-faithfulness check ({reason}); replacing it whole.",
+                file=sys.stderr,
+            )
             edited = None
     if edited is not None:
         # Issue #1 (hole 1): the CLI text-match path used to return the
@@ -1053,6 +1070,8 @@ def _try_deterministic_replace(path, original_code, original_lines, snippet, rep
             f"or use --after to insert."
         )
 
+    _refuse_lost_methods(target_node, ast_nodes, snippet, str(path), language)
+
     # Direct replacement: snippet IS the new symbol. Swap line ranges.
     snippet_text = normalize_line_endings(snippet, line_ending).rstrip("\r\n") + line_ending
     # Issue #20 defense-in-depth: a whole-line keep-marker the bound-side
@@ -1144,7 +1163,9 @@ def _try_deterministic_replace(path, original_code, original_lines, snippet, rep
         return ChunkedMergeResult(
             merged_code=merged, parse_valid=True,
             chunks_used=0, chunk_regions=[], model_tokens=0, latency_ms=0.0,
-            note=_removed_lines_note(replace_sym, original_func, snippet_text),
+            note=_removed_lines_note(
+                replace_sym, target_node.kind, original_func, snippet_text,
+            ),
         )
     if indent_override is not None:
         # The whole symbol WAS passed; the chosen level is the likely cause,

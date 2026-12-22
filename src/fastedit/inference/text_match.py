@@ -1396,6 +1396,32 @@ def _resolve_anchor_binding(
     return "ok", binding
 
 
+def _last_line(lines: list[str]) -> int | None:
+    """Index of the last line that is not blank."""
+    return next((i for i in range(len(lines) - 1, -1, -1) if lines[i].strip()), None)
+
+
+def _closing_line(orig_lines: list[str], snip_raw: list[str]) -> int | None:
+    """Index of the snippet line that closes the whole symbol, or None.
+
+    A lone closer such as ``}`` is repeated at every nesting level, so its text
+    does not say which block it ends; its indentation does.
+    """
+    first = next((i for i, line in enumerate(snip_raw) if line.strip()), None)
+    last, last_original = _last_line(snip_raw), _last_line(orig_lines)
+    if first is None or first == last or last_original is None:
+        return None
+    closer = snip_raw[last]
+    if (
+        _is_ambiguous_anchor(closer.strip())
+        and closer.strip() == orig_lines[last_original].strip()
+        and snip_raw[first].strip() == orig_lines[0].strip()
+        and _indent_width(closer) == _indent_width(snip_raw[first])
+    ):
+        return last
+    return None
+
+
 def _classify_edit_lines(
     orig_lines: list[str],
     snip_raw: list[str],
@@ -1442,6 +1468,9 @@ def _classify_edit_lines(
     decided: dict[int, tuple[str, int | None]] = {}
     anchors: list[tuple[int, list[int]]] = []
 
+    last_original = _last_line(orig_lines)
+    closing_line = _closing_line(orig_lines, snip_raw)
+
     for si, sl in enumerate(snip_raw):
         stripped = sl.strip()
         if si < pinned_count:
@@ -1470,6 +1499,8 @@ def _classify_edit_lines(
         if not candidates:
             decided[si] = ("new", None)
             continue
+        if si == closing_line:
+            candidates = [last_original]
         anchors.append((si, candidates))
 
     status, binding = _resolve_anchor_binding(orig_lines, snip_raw, anchors)

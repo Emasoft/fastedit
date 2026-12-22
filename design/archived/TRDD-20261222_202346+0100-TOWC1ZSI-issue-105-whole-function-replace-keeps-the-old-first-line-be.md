@@ -1,10 +1,10 @@
 ---
 trdd-id: TOWC1ZSI
 title: Issue 105 whole-function replace keeps the old first line beside the new ones
-column: dev
-status: tasked
+column: complete
+status: archived
 created: 2026-12-22T20:23:46+0100
-updated: 2026-12-22T22:56:34+0100
+updated: 2026-12-22T23:13:08+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix
@@ -32,6 +32,7 @@ GitHub issue 105, reported by another project. A snippet without a marker restat
 
 - 2026-12-22T20:23:46+0100 — MANDATE issued by main-agent@fastedit (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
 - 2026-12-22T20:34:07+0100 — column → dev by main-agent@fastedit.
+- 2026-12-22T23:13:08+0100 — COMPLETE by main-agent@fastedit. archived as complete (from column dev).
 
 ## STATE — 2026-12-22
 
@@ -44,3 +45,4 @@ GitHub issue 105, reported by another project. A snippet without a marker restat
 - Known limit of the note: for a class, a keep-marker followed by a repeated later member is refused. A new field plus a marker alone works. Handled with issue 106.
 - Suite on fa675de: 3860 passed in six parts. One 1000-file job test hit its 60-second limit at load 240 and passed on rerun; the job code is the same as on main.
 - PR 109. Its review found two cases, fixed after cf821f3: a whole function with --indent was refused, and a function in a wrapping call that closes on a later line was not recognised. The suite runs again before the merge.
+- Merged to main with PR 109. Suite on 76468d1: 3871 passed, 0 failed, 41 skipped, 64 deselected. Issue 105 closed. Done.
