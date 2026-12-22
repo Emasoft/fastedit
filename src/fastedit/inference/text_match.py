@@ -168,10 +168,9 @@ def _own_variable_refusal(new_line: str, old_line: str) -> str:
     new_line, old_line = new_line.strip(), old_line.strip()
     return (
         f"the new line {new_line!r} names the variable that {old_line!r} sets, "
-        f"so it could replace that line or follow it — to replace it, edit "
-        f"that line by number (--lines) or pass the whole definition without a "
-        f"marker; to add it as a second statement, restate {old_line!r} "
-        f"directly above it"
+        f"so it could replace that line or follow it — to replace it, pass "
+        f"the whole definition without a marker; to add it as a second "
+        f"statement, restate {old_line!r} directly above it"
     )
 
 
@@ -448,7 +447,7 @@ def _statement_value(lines: list[str], index: int, value: str) -> list[str]:
             or parts[-1].rstrip()[-1:] in tuple("\\+-*/%&|^=<>?:.")
             or _indent_of(line) > width
             or (
-                line.lstrip()[:1] in tuple(".?:,+-*/%&|^<>=)]}")
+                line.lstrip()[:1] in tuple(".?:,+-*/%&|^<>=")
                 and not line.lstrip().startswith(("//", "/*"))
             )
         ):
@@ -541,6 +540,42 @@ def _reads_own_target(lines: list[str], index: int) -> bool:
     return any(
         _value_reads(value_lines, name, inner) for name in _assigned_names(target)
     )
+
+
+def _same_target_pairs(
+    entries: list[tuple[str, int, int | None, str]],
+    orig_lines: list[str],
+    lo: int,
+    hi: int,
+) -> list[tuple[int, int]]:
+    """``(snippet index, original index)`` of each new assignment and the one
+    line of ``orig_lines[lo:hi]`` with the same target and indentation.
+
+    The FIRST new line for a (key, indent) decides: in ``x = 5`` / ``x += a``
+    the second one reads the value the first one set. A target that several
+    originals set yields no pair.
+    """
+    first_new: dict[tuple[str, int], int] = {}
+    for entry in entries:
+        key = _replacement_key(entry[3]) if entry[0] == "new" else None
+        if key is not None:
+            first_new.setdefault((key, _indent_of(entry[3])), entry[1])
+    matches: dict[tuple[str, int], list[int]] = {}
+    for i in range(lo, hi):
+        key = _replacement_key(orig_lines[i])
+        if key is not None and (key, _indent_of(orig_lines[i])) in first_new:
+            matches.setdefault((key, _indent_of(orig_lines[i])), []).append(i)
+    return [(first_new[k], found[0]) for k, found in matches.items() if len(found) == 1]
+
+
+def _own_variable_conflict(
+    pairs: list[tuple[int, int]], snip_lines: list[str], orig_lines: list[str],
+) -> str | None:
+    """The refusal for the first pair whose new line names its own variable."""
+    for si, oi in pairs:
+        if _reads_own_target(snip_lines, si):
+            return _own_variable_refusal(snip_lines[si], orig_lines[oi])
+    return None
 
 
 def _is_ambiguous_anchor(stripped: str) -> bool:
@@ -1633,6 +1668,14 @@ def deterministic_edit(
             "Text-match: only %d context anchor(s), need ≥2 — falling back to model",
             len(context_entries),
         )
+        if marker_entries and refusals is not None:
+            # The model cannot tell a replacement from an addition either.
+            reason = _own_variable_conflict(
+                _same_target_pairs(classified, orig_lines, 0, len(orig_lines)),
+                snip_raw, orig_lines,
+            )
+            if reason is not None:
+                refusals.append(reason)
         return None
 
     # NOTE: the old max_drop_gap safety loop is retired. Under
@@ -1754,6 +1797,16 @@ def deterministic_edit(
         has_marker = any(e[0] == "marker" for e in section)
         marker_count = sum(1 for e in section if e[0] == "marker")
 
+        pairs: list[tuple[int, int]] = []
+        if has_marker:
+            pairs = _same_target_pairs(section, orig_lines, ctx_orig + 1, next_ctx_orig)
+            reason = _own_variable_conflict(pairs, snip_raw, orig_lines)
+            if reason is not None:
+                _log.info("Text-match declined: %s", reason)
+                if refusals is not None:
+                    refusals.append(reason)
+                return None
+
         if marker_count >= 2:
             # Bug 2 fix — Two or more markers in one section: the position of
             # any new line between them is genuinely ambiguous (which gap does
@@ -1840,44 +1893,14 @@ def deterministic_edit(
             # and ``data = transform(data)`` — the author's intent there is
             # to APPEND, not replace, because the LHS alone doesn't pin
             # down which line they meant. A single match has a further
-            # condition, checked below: a new line that reads the variable
+            # condition, checked above: a new line that reads the variable
             # depends on the gap line (issue #101). Without (2), wrap_block snippets
             # that rebind the same name inside a new scope (``cleaned =
             # None`` inside an ``except:`` at indent 8, vs ``cleaned =
             # clean(data)`` at indent 4 inside the preserved ``try:``
             # body) would wrongly drop the preserved line. Both guards
             # are load-bearing — see regression tests.
-            # The FIRST new line for a (key, indent) decides: in ``x = 5`` /
-            # ``x += a`` the second one reads the value the first one set.
-            first_new: dict[tuple[str, int], int] = {}
-            for entry in section:
-                key = _replacement_key(entry[3]) if entry[0] == "new" else None
-                if key is not None:
-                    first_new.setdefault((key, _indent_of(entry[3])), entry[1])
-
-            # Gap lines per (key, indent), for the exactly-one rule.
-            gap_matches: dict[tuple[str, int], list[int]] = {}
-            for i in range(ctx_orig + 1, next_ctx_orig):
-                key = _replacement_key(orig_lines[i])
-                if key is not None and (key, _indent_of(orig_lines[i])) in first_new:
-                    gap_matches.setdefault(
-                        (key, _indent_of(orig_lines[i])), [],
-                    ).append(i)
-
-            replaced: set[int] = set()
-            for identity, matches in gap_matches.items():
-                if len(matches) != 1:
-                    continue
-                new_si = first_new[identity]
-                if _reads_own_target(snip_raw, new_si):
-                    reason = _own_variable_refusal(
-                        snip_raw[new_si], orig_lines[matches[0]],
-                    )
-                    _log.info("Text-match declined: %s", reason)
-                    if refusals is not None:
-                        refusals.append(reason)
-                    return None
-                replaced.add(matches[0])
+            replaced = {oi for _, oi in pairs}
 
             gap_emitted = False
             for entry in section:

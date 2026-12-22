@@ -898,7 +898,7 @@ def _try_deterministic_replace(path, original_code, original_lines, snippet, rep
         # the remedy (the text_match helper reads the same data the editor
         # used).
         reason = (
-            refusals[0] if refusals
+            f"{refusals[0]} (--lines FROM:TO also replaces it)" if refusals
             else _marker_snippet_placement_refusal(original_func, snippet)
         )
         raise ValueError(

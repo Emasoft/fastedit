@@ -197,6 +197,12 @@ def test_a_slash_comment(comment, declined):
     assert deterministic_edit(original, snippet) == (None if declined else merged)
 
 
+def test_a_closing_brace_ends_the_value():
+    original = "run(a, function () {\n  go(a)\n  x = 1\n}, x)\n"
+    snippet = "run(a, function () {\n  //...\n  x = 5\n}, x)\n"
+    assert deterministic_edit(original, snippet) == original.replace("x = 1", "x = 5")
+
+
 def test_the_first_new_line_for_a_variable_decides():
     # `x = 5` replaces `x = 0`; `x += a` then reads the 5.
     original = "def f(a):\n    x = 0\n    return x\n"
@@ -269,12 +275,21 @@ CALL = "def f(a):\n    return Client(\n        host=a,\n        retries=3,\n    
         "def f(a):\n    return Client(\n        #...\n        retries=retries,\n        log=1,\n    )\n",
         "retries=3,", id="argument",
     ),
+    pytest.param(
+        CALL,
+        "def f(a):\n    return Client(\n        host=a,\n        #...\n        retries=retries,\n        #...\n        log=1,\n    )\n",
+        "retries=3,", id="between-two-markers",
+    ),
+    pytest.param(
+        CALL, "def f(a):\n        #...\n        retries=retries,\n        #...\n",
+        "retries=3,", id="one-anchor",
+    ),
 ])
 def test_mcp_path_refuses_without_asking_the_model(tmp_path, original, snippet, old_line):
     with pytest.raises(ValueError, match="names the variable that") as refused:
         _chunked(tmp_path, original, snippet)
     assert old_line in str(refused.value)
-    assert "--lines" in str(refused.value)
+    assert "--lines" not in str(refused.value)  # the MCP tools have no such edit
 
 
 @pytest.mark.parametrize(("original", "whole"), [
@@ -305,6 +320,7 @@ def test_cli_refusal_names_both_lines_and_changes_nothing(source):
     assert r.returncode == 1
     assert "x = clean(x)" in r.stderr
     assert "restate 'x = load(a)' directly above it" in r.stderr
+    assert "--lines" in r.stderr
     assert source.read_text(encoding="utf-8") == ORIGINAL
 
 

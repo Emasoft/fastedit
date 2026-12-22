@@ -14,7 +14,7 @@ All notable changes to FastEdit are documented in this file. Format: [Keep a Cha
 - **A keep-marker edit no longer deletes the line its new line depends on (#101):** `--replace` with a marker treated any new line that sets a variable as the replacement of the one kept line that sets it. Adding `x = clean(x)` or `x += 1` therefore deleted `x = load(a)`, with exit code 0.
   - **Changed:** when the value of the new line names its own variable, and exactly one kept line at the same indentation sets that variable, the edit is refused, because the new line could follow the old one or replace it. The message shows how to write each. When several kept lines set it, the new line is added after them, as before.
   - **Edits that used to work and are now refused through a marker:** changing `x = x.strip()` to `x = x.strip().lower()`, a call argument such as `retries=3` to `retries=retries`, a tag attribute such as `value={old}` to `value={value}`, and a new line with a comment that names its variable (`n = 5  # n is the limit`). Telling these from the dangerous case needs a parser per language, and a wrong guess deletes a line.
-  - **The same everywhere:** `edit --replace` and the MCP tools give the same refusal and do not ask the merge model. The merge validator also rejects a model merge that drops such a line.
+  - **The same everywhere:** `edit --replace`, `fast_edit` and `fast_batch_edit` give the same refusal and do not ask the merge model. The merge validator also rejects a model merge that drops such a line.
   - **Unchanged:** a new line that does not name its variable replaces the old one.
 
 ### Added
