@@ -1707,6 +1707,20 @@ def _finish_hermetic_merge(
     return merged
 
 
+def _printable(text: object) -> str:
+    """*text* as the output stream can show it, everything else escaped.
+
+    Success messages are printed AFTER the file is written. A character the
+    stream cannot encode would raise there and turn a saved edit into a failed
+    exit, and a raw control character could drive the terminal.
+    """
+    encoding = sys.stdout.encoding or "utf-8"
+    return "".join(
+        ch if ch.isprintable() else ch.encode("unicode_escape").decode("ascii")
+        for ch in str(text)
+    ).encode(encoding, "backslashreplace").decode(encoding)
+
+
 def _apply_insert_after_before(
     path: Path,
     original_code: str,
@@ -1768,7 +1782,7 @@ def _apply_insert_after_before(
     print(
         f"Inserted {len(snippet_lines)} line(s) "
         f"{'before' if before else 'after'} {anchor_display} "
-        f"({literal.strip()}) in {path}"
+        f"({_printable(literal.strip())}) in {_printable(path)}"
         + (" (indentation inherited from the anchor line)" if reindented else "")
         + ". latency: 0ms, 0 tok/s, 0 tokens"
     )
@@ -1784,17 +1798,8 @@ def _describe_target_lines(
     a success, and a parse refusal gave no hint that the range was wrong. The
     first and last targeted lines make the mistake visible in the output.
     """
-    # The rows are printed AFTER the file is written. A character the output
-    # stream cannot encode would raise there and turn a saved edit into a
-    # failed exit, and a raw control character could drive the terminal, so
-    # both are shown as escapes.
-    encoding = sys.stdout.encoding or "utf-8"
-
     def show(number: int) -> str:
-        text = "".join(
-            ch if ch.isprintable() else ch.encode("unicode_escape").decode("ascii")
-            for ch in original_lines[number - 1].strip()
-        ).encode(encoding, "backslashreplace").decode(encoding)
+        text = _printable(original_lines[number - 1].strip())
         if not text:
             return "(blank)"
         return text if len(text) <= 100 else text[:97] + "..."
@@ -1847,7 +1852,7 @@ def _apply_lines_delete(
     )
     print(
         f"Deleted lines {start}-{end} ({end - start + 1} line(s)) from "
-        f"{path}. latency: 0ms, 0 tok/s, 0 tokens"
+        f"{_printable(path)}. latency: 0ms, 0 tok/s, 0 tokens"
     )
     print(_describe_target_lines(original_lines, [(start, end)]))
 
@@ -1945,9 +1950,9 @@ def _apply_replace_literal(
         path, merged, backups=backups, encoding=encoding, expected_stat=read_stat,
     )
     print(
-        f"Replaced line {anchor_idx + 1} ({literal.strip()}"
+        f"Replaced line {anchor_idx + 1} ({_printable(literal.strip())}"
         + (f"#{occurrence}" if occurrence else "") + ") with "
-        f"{len(snippet_lines)} line(s) in {path}"
+        f"{len(snippet_lines)} line(s) in {_printable(path)}"
         + (" (indentation inherited from the replaced line)" if reindented else "")
         + ". latency: 0ms, 0 tok/s, 0 tokens"
     )
@@ -2017,7 +2022,7 @@ def _apply_lines_replace(
     )
     print(
         f"Replaced lines {start}-{end} ({end - start + 1} line(s)) with "
-        f"{len(snippet_lines)} line(s) in {path}"
+        f"{len(snippet_lines)} line(s) in {_printable(path)}"
         + (" (indentation inherited from the range's first line)" if reindented else "")
         + ". latency: 0ms, 0 tok/s, 0 tokens"
     )
@@ -2514,7 +2519,7 @@ def _cmd_lines_edit_locked(args):
         print(f"Error: {e}", file=sys.stderr)
         sys.exit(1)
     print(
-        f"Applied {len(spans)} line edit(s) to {path}. "
+        f"Applied {len(spans)} line edit(s) to {_printable(path)}. "
         "latency: 0ms, 0 tok/s, 0 tokens"
     )
     print(_describe_target_lines(original_lines, targets))
