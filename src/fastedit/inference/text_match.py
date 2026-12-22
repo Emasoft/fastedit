@@ -534,6 +534,17 @@ def _statement_value(
     return parts, body
 
 
+# Follows a name that is used itself, not one of its attributes.
+_WHOLE = r"(?!\w|\??\.\w|->|::)"
+
+
+def _mentions(lines: list[str], name: str, whole: bool = False) -> bool:
+    """True when the text of a multi-line string holds *name*."""
+    tail = _WHOLE if whole else r"(?!\w)"
+    use = re.compile(rf"(?<!\w){re.escape(name.lstrip('$'))}{tail}")
+    return any(use.search(line) for line in lines)
+
+
 def _value_reads(
     value_lines: list[str], name: str, inner: bool, whole: bool = False,
 ) -> bool:
@@ -549,7 +560,7 @@ def _value_reads(
     below does not count. *whole* counts only a use of the object itself
     (``go(user)``), not of one of its attributes (``user.base``).
     """
-    tail = r"(?![\w.]|\?\.|->|::)" if whole else r"(?!\w)"
+    tail = _WHOLE if whole else r"(?!\w)"
     word = re.compile(rf"(?<![\w.]){re.escape(name)}{tail}")
     code: list[str] = []
     strings: list[str] = []
@@ -563,7 +574,11 @@ def _value_reads(
         end = 0
         for ch, quoted in _scan_line(line):
             if not quoted:
-                if inner and depth <= 0 and ch in "{,":
+                if (
+                    inner and depth <= 0 and ch == "{"
+                    and not line[end + 1:].strip() and "".join(code).strip()
+                ):
+                    # Opens the block; ``{"key": x}`` is part of the value.
                     ended = True
                     break
                 depth += (ch in "([{") - (ch in ")]}")
@@ -620,12 +635,12 @@ def _reads_own_target(lines: list[str], index: int) -> bool:
     value_lines, string_body = _statement_value(lines, index, value)
     names = _assigned_names(target)
     return any(
-        _value_reads(value_lines, name, inner)
-        or any(re.search(rf"(?<!\w){re.escape(name.lstrip('$'))}(?!\w)", ln) for ln in string_body)
+        _value_reads(value_lines, name, inner) or _mentions(string_body, name)
         for name in names
     ) or any(
         # ``user.total = add_tax(user)`` hands over the object that holds it.
         _value_reads(value_lines, owner, inner, whole=True)
+        or _mentions(string_body, owner, whole=True)
         for owner in set().union(*map(_owners, names))
     )
 

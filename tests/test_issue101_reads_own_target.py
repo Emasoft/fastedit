@@ -315,6 +315,7 @@ def test_every_target_still_takes_a_value_that_does_not_name_it(target, value):
     # The object that holds the attribute is handed over.
     ("user.total", "add_tax(user)"), ("a.b.n", "go(a)"), ("a.b.n", "go(a.b)"),
     ("p->n", "go(p)"), ("$this->n", "go($this)"), ("self.d[k]", "go(self)"),
+    ("user.total", 'f"""\n{user}\n"""'), ("user.total", 'f"""\nfor {user}.\n"""'),
     # A plain string that runs over several lines.
     ("x", '"first\n$x last"'), ("x", "'first\n' + x"),
 ])
@@ -330,6 +331,9 @@ def test_other_spellings_and_long_strings_are_declined(target, value):
     ("a[i]", "b[i]"), ("self.n", "n"), ("self.n", "self.m + 1"), ('d["n"], x', "0, 1"),
     ("const { x }", "{}"), ("let Some(x)", "go()"), ("(y, x)", "(1, 2)"),
     ("user.total", "user.base + 1"), ("a.b.n", "a.b.m"), ("p->n", "p->m"),
+    ("user.total", 'f"""\n{user.base}\n"""'),
+    # The documented limit: the text cannot show what the method reads.
+    ("user.total", "user.add_tax()"),
 ])
 def test_shared_words_that_are_not_the_variable_still_replace(target, value):
     template = "def f(a):\n    go(a)\n{}    return done\n"
@@ -342,6 +346,21 @@ def test_shared_words_that_are_not_the_variable_still_replace(target, value):
 def test_the_value_ends_with_its_statement(value):
     lines = f"x = {value}\nreturn x".split("\n")
     assert not _reads_own_target(lines, 0)
+
+
+@pytest.mark.parametrize("value", [
+    '{"key": x}', "{x}", 'load(a) or {"key": x}', "(a, x)", "[x]", '{\n        "key": x,\n    }',
+])
+def test_a_header_that_reads_its_variable_is_declined(value):
+    original = "def f(a):\n    go(a)\n    if x := load(a):\n        use(x)\n    return a\n"
+    snippet = f"def f(a):\n    go(a)\n    #...\n    if x := {value}:\n        use(x)\n    return a\n"
+    assert deterministic_edit(original, snippet) is None
+
+
+def test_the_block_of_a_header_is_not_its_value():
+    original = "func f(a) {\n  go(a)\n  if let x = load(a) {\n    use(x)\n  }\n  end(a)\n}\n"
+    lines = original.replace("load(a)", "read(a)").split("\n")
+    assert not _reads_own_target(lines, 2)
 
 
 def test_a_label_in_an_interpolating_string_is_declined():
