@@ -815,9 +815,10 @@ def _try_deterministic_replace(path, original_code, original_lines, snippet, rep
     ) is not None
 
     # Try deterministic text-match first
+    refusals: list[str] = []
     edited = (
         None if multi_definition_snippet
-        else deterministic_edit(original_func, snippet)
+        else deterministic_edit(original_func, snippet, refusals=refusals)
     )
     if edited is not None and indent_override is not None:
         # The text-match keeps the original indentation of every line it
@@ -896,10 +897,13 @@ def _try_deterministic_replace(path, original_code, original_lines, snippet, rep
         # the symbol (ambiguous). Diagnose the actual decline and spell out
         # the remedy (the text_match helper reads the same data the editor
         # used).
+        reason = (
+            f"{refusals[0]} (--lines FROM:TO also replaces it)" if refusals
+            else _marker_snippet_placement_refusal(original_func, snippet)
+        )
         raise ValueError(
             f"snippet for '{replace_sym}' contains a keep-marker but the edit "
-            f"cannot be placed deterministically: "
-            f"{_marker_snippet_placement_refusal(original_func, snippet)}"
+            f"cannot be placed deterministically: {reason}"
         )
 
     # DIRECT-SWAP PARSE GATE (exit-0 regression, Step 5 follow-up). Everything

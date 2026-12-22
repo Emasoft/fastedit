@@ -100,6 +100,7 @@ from .symbols import (  # noqa: F401
 from .text_match import (  # noqa: F401 -- deterministic_edit re-exported
     _bracket_balance,
     _indent_width,
+    _reads_own_target,
     _replacement_key,
     deterministic_edit,
 )
@@ -1552,6 +1553,7 @@ def _segment_unfaithful_reason(
         orig_seg, deleted, new_all, new_before, new_after,
         allow_positional=has_marker and not wrap_insertion_only,
         allow_complete_replacement=allow_complete_replacement,
+        has_marker=has_marker,
     )
 
 
@@ -1807,6 +1809,7 @@ def _unjustified_deletion_reason(
     new_after: list[str],
     allow_positional: bool = False,
     allow_complete_replacement: bool = False,
+    has_marker: bool = False,
 ) -> str | None:
     """Name the FIRST unjustified deleted protected original (issue #12).
 
@@ -1822,7 +1825,9 @@ def _unjustified_deletion_reason(
 
     A *keyed* original may be deleted only when exactly one original and
     exactly one declared new line share its key — a unique shared
-    identity. Any other keyed deletion fails closed. An *identity-free*
+    identity. Any other keyed deletion fails closed. With *has_marker* the
+    new line must also not read the variable (issue #101): ``x = clean(x)``
+    needs the ``x = load(a)`` the marker keeps. An *identity-free*
     original may be deleted by positional fallback only, when it sits
     contiguously against a marker boundary that carries an identity-free
     new line (front for lines declared before the marker, back for lines
@@ -1856,10 +1861,12 @@ def _unjustified_deletion_reason(
         if k is not None:
             orig_key_count[k] = orig_key_count.get(k, 0) + 1
     new_key_count: dict[str, int] = {}
-    for line in new_all:
+    new_key_index: dict[str, int] = {}
+    for j, line in enumerate(new_all):
         k = _replacement_key(line)
         if k is not None:
             new_key_count[k] = new_key_count.get(k, 0) + 1
+            new_key_index[k] = j
 
     positional: list[int] = []
     for i in deleted:
@@ -1867,7 +1874,13 @@ def _unjustified_deletion_reason(
         if k is not None:
             # Keyed deletion: require a unique shared identity on both sides.
             if orig_key_count.get(k, 0) == 1 and new_key_count.get(k, 0) == 1:
-                continue
+                j = new_key_index[k]
+                if not has_marker or not _reads_own_target(new_all, j):
+                    continue
+                return (
+                    f"original line {orig_seg[i]!r} dropped, but the new line "
+                    f"{new_all[j]!r} uses the name it sets"
+                )
             return (
                 f"original line {orig_seg[i]!r} dropped without a unique "
                 f"replacement"
@@ -2455,27 +2468,32 @@ def _snippet_justifiable_removals(
         ]
 
         # Keyed capacity: unique shared identity within the segment.
+        has_marker = any(t[0] == "marker" for t in seg_tokens)
         orig_keys = [_replacement_key(orig[i]) for i in range(lo, hi)]
         orig_key_count: dict[str, int] = {}
         for key in orig_keys:
             if key is not None:
                 orig_key_count[key] = orig_key_count.get(key, 0) + 1
         new_key_count: dict[str, int] = {}
-        for line in seg_new:
+        new_key_index: dict[str, int] = {}
+        for j, line in enumerate(seg_new):
             key = _replacement_key(line)
             if key is not None:
                 new_key_count[key] = new_key_count.get(key, 0) + 1
+                new_key_index[key] = j
         for offset, key in enumerate(orig_keys):
             if (
                 key is not None
                 and orig_key_count[key] == 1
                 and new_key_count.get(key, 0) == 1
+                and not (
+                    has_marker and _reads_own_target(seg_new, new_key_index[key])
+                )
             ):
                 removable.add(lo + offset)
 
         # Positional capacity: marker-adjacent identity-free originals,
         # capped by the identity-free new lines declared on each side.
-        has_marker = any(t[0] == "marker" for t in seg_tokens)
         if has_marker and seg_new and not wrap_only:
             marker_positions = [
                 i for i, t in enumerate(seg_tokens) if t[0] == "marker"
@@ -4178,10 +4196,18 @@ def chunked_merge(
                 original_lines[func_start] if func_start < len(original_lines) else "",
                 language, file_path,
             )
+            refusals: list[str] = []
             edited = None if multi_unit is not None else deterministic_edit(
                 original_func, snippet,
                 prepend_signature_lines=prepend_signature_lines,
+                refusals=refusals,
             )
+            if refusals:
+                # The model cannot know which of the two edits was meant either.
+                raise ValueError(
+                    f"snippet for '{replace}' contains a keep-marker but the "
+                    f"edit cannot be placed deterministically: {refusals[0]}"
+                )
             if edited is not None and _deterministic_result_is_faithful(
                 original_func, edited, snippet, prepend_signature_lines,
             ):

@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 from collections import defaultdict
 
 from fastedit.inference.ast_utils import ChunkedMergeResult
@@ -450,3 +451,35 @@ class TestRetryMetricsSuffix:
 
         assert "ok" in message, message
         assert "validation retr" not in message, message
+
+
+# ---------------------------------------------------------------------------
+# Issue 101: the real merge runs, and its refusal reaches the client
+# ---------------------------------------------------------------------------
+
+_LOAD = "def f(a):\n    x = load(a)\n    return x\n"
+_CLEAN = "def f(a):\n    #...\n    x = clean(x)\n    return x\n"
+
+
+def _assert_own_variable_refusal(message, path):
+    assert message.startswith("Error:")
+    assert "'x = clean(x)' names the variable that 'x = load(a)' sets" in message
+    assert path.read_text(encoding="utf-8") == _LOAD
+
+
+def test_issue101_fast_edit_returns_the_refusal(tmp_path, monkeypatch):
+    _install_fake_mcp(monkeypatch)
+    path = tmp_path / "a.py"
+    path.write_text(_LOAD, encoding="utf-8")
+    message = asyncio.run(tools_edit.fast_edit(str(path), _CLEAN, replace="f"))
+    _assert_own_variable_refusal(message, path)
+
+
+def test_issue101_fast_batch_edit_returns_the_refusal(tmp_path, monkeypatch):
+    _install_fake_mcp(monkeypatch)
+    path = tmp_path / "a.py"
+    path.write_text(_LOAD, encoding="utf-8")
+    message = asyncio.run(tools_edit.fast_batch_edit(
+        str(path), json.dumps([{"snippet": _CLEAN, "replace": "f"}]),
+    ))
+    _assert_own_variable_refusal(message, path)
