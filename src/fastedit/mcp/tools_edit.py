@@ -64,23 +64,6 @@ async def heavy_window_or_refusal(path: Path):
         lease.release()
 
 
-def _merge_under_model_slot(merge_callable, /, **kwargs):
-    """Run one merge under a global model slot (the non-pool backends).
-
-    The mlx backend serializes through ``ModelPool.acquire`` (which wraps
-    the hub's model slot around engine load + merge). Backend kinds with no
-    pool — vllm (an HTTP engine) and llm — bypass the pool, so their merge
-    call sites wrap THIS helper instead: the slot spans exactly the model
-    work, keeping the machine-wide instance ceiling true for every backend.
-    Runs inside a worker thread (the caller's ``asyncio.to_thread``), so the
-    hub's queue poll never blocks the event loop.
-    """
-    from ..resource_hub import acquire_slot
-
-    with acquire_slot("model"):
-        return merge_callable(**kwargs)
-
-
 async def _maybe_append_update_notice(message: str) -> str:
     """Append a one-line release update notice to the tool response, at most
     once per server session. Silent on any failure."""
@@ -342,7 +325,6 @@ async def fast_edit(
                         )
                 else:
                     result = await asyncio.to_thread(
-                        _merge_under_model_slot,
                         lambda **kw: chunked_merge(
                             merge_fn=backend.merge_auto, **kw,
                         ),
@@ -574,7 +556,6 @@ async def fast_batch_edit(
                     )
             else:
                 result = await asyncio.to_thread(
-                    _merge_under_model_slot,
                     lambda **kw: batch_chunked_merge(
                         merge_fn=backend.merge_auto, **kw,
                     ),
@@ -773,7 +754,6 @@ async def fast_multi_edit(
                         )
                 else:
                     result = await asyncio.to_thread(
-                        _merge_under_model_slot,
                         lambda **kw: batch_chunked_merge(
                             merge_fn=backend.merge_auto, **kw,
                         ),

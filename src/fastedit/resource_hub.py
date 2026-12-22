@@ -42,7 +42,7 @@ OBSERVABILITY
     otherwise linger as a ghost.
 
 LIMITS
-    Defaults: max_model_instances=2, max_heavy_jobs=2, heavy_file_bytes=
+    Defaults: max_model_instances=1, max_heavy_jobs=2, heavy_file_bytes=
     10_000_000, slot_wait_timeout_s=600. ``~/.fastedit/limits.json``
     overrides per key; ``FASTEDIT_MAX_MODEL_INSTANCES`` /
     ``FASTEDIT_MAX_HEAVY_JOBS`` / ``FASTEDIT_HEAVY_FILE_BYTES`` /
@@ -132,7 +132,7 @@ class Limits:
 
 
 _DEFAULT_LIMITS = Limits(
-    max_model_instances=2,
+    max_model_instances=1,
     max_heavy_jobs=2,
     heavy_file_bytes=10_000_000,
     slot_wait_timeout_s=600.0,

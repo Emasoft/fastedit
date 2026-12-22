@@ -1,0 +1,396 @@
+"""One merge model for the whole machine (issue #112).
+
+Every fastedit process used to load its own copy of the merge model, and an
+MCP server kept its copy for as long as it ran. Now the first merge that needs
+the model starts one background process. The CLI and all MCP servers send
+their merges to it over a private Unix socket.
+
+* One merge at a time. Clients wait in the listen queue of the socket.
+* It exits after ``FASTEDIT_MODEL_IDLE_S`` seconds without a merge (300).
+* A running generation cannot be stopped from inside. A merge that takes
+  longer than ``FASTEDIT_MODEL_REQUEST_TIMEOUT_S`` (300) gets an error and ends
+  the process. Waiting clients see the connection close and start a new one.
+* It holds a model slot of :mod:`fastedit.resource_hub` while the model is
+  loaded, so it counts in ``max_model_instances``.
+* A client whose code or model differs asks it to exit and starts its own.
+* It tells a client when its merge starts. If the process ends after that, the
+  merge is an error and is not run again anywhere, because it could end the
+  next process as well. A merge that was only waiting is sent again.
+
+When it cannot run (Windows, ``FASTEDIT_SHARED_MODEL=0``, or it fails to
+start), :class:`SharedEngine` loads the model in the calling process under a
+model slot, and unloads it before it gives the slot back.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import dataclasses
+import functools
+import hashlib
+import json
+import os
+import select
+import socket
+import struct
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+from .resource_hub import acquire_slot, hub_dir, load_limits
+
+try:
+    import fcntl
+except ImportError:  # pragma: no cover -- Windows
+    fcntl = None  # type: ignore[assignment]
+
+_LENGTH = struct.Struct(">I")
+_MAX_MESSAGE = 256 * 1024 * 1024
+_START_TIMEOUT_S = 20.0
+_READ_TIMEOUT_S = 30.0
+_ATTEMPTS = 10
+# macOS allows 104 bytes for the path of a Unix socket, the final NUL included.
+_MAX_SOCKET_PATH = 103
+# The code that turns a request into a merge. An update of any of these files
+# must not be answered by a process that still runs the old code.
+_ENGINE_FILES = (
+    "model_server.py", "inference/mlx_engine.py", "inference/merge.py",
+    "inference/cache_utils.py", "inference/prefix_cache.py", "inference/mlx_compat.py",
+)
+
+
+class ModelServerUnavailable(RuntimeError):
+    """The shared process cannot serve; the caller loads the model itself."""
+
+
+class ModelRequestError(RuntimeError):
+    """The shared process answered a merge with an error."""
+
+
+def _seconds(name: str, default: float) -> float:
+    raw = os.environ.get(name, "").strip()
+    if not raw:
+        return default
+    try:
+        value = float(raw)
+    except ValueError as e:
+        raise ValueError(f"{name} must be a number, got {raw!r}") from e
+    if value <= 0:
+        raise ValueError(f"{name} must be positive, got {raw!r}")
+    return value
+
+
+def shared_model_enabled() -> bool:
+    """Whether this machine and environment can use the shared process."""
+    return (
+        os.environ.get("FASTEDIT_SHARED_MODEL", "1").strip() != "0"
+        and fcntl is not None
+        and hasattr(socket, "AF_UNIX")
+    )
+
+
+def _run_dir() -> Path:
+    directory = hub_dir() / "run"
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    directory.chmod(0o700)
+    return directory
+
+
+def socket_path() -> Path:
+    """The socket of the shared process, in a directory only this user can enter."""
+    path = _run_dir() / "model.sock"
+    if len(os.fsencode(path)) <= _MAX_SOCKET_PATH:
+        return path
+    name = hashlib.sha256(os.fsencode(path)).hexdigest()[:16]
+    directory = Path(tempfile.gettempdir()) / f"fastedit-{os.getuid()}"
+    if len(os.fsencode(directory)) + len(name) + 6 > _MAX_SOCKET_PATH:
+        directory = Path("/tmp") / f"fastedit-{os.getuid()}"
+    directory.mkdir(mode=0o700, exist_ok=True)
+    status = directory.lstat()
+    if directory.is_symlink() or status.st_uid != os.getuid() or status.st_mode & 0o077:
+        raise ModelServerUnavailable(f"{directory} is not private to this user")
+    return directory / f"{name}.sock"
+
+
+@functools.lru_cache(maxsize=8)
+def _identity(model_path: str) -> str:
+    """Changes when the engine code or the model changes."""
+    digest = hashlib.sha256()
+    package = Path(__file__).parent
+    for name in _ENGINE_FILES:
+        digest.update((package / name).read_bytes())
+    model = Path(model_path)
+    digest.update(os.fsencode(model))
+    for file in sorted(model.glob("*")) if model.is_dir() else []:
+        status = file.stat()
+        digest.update(f"{file.name}:{status.st_size}:{status.st_mtime_ns}".encode())
+    return digest.hexdigest()
+
+
+def _send(connection: socket.socket, message: dict[str, Any]) -> None:
+    data = json.dumps(message).encode("utf-8", "surrogatepass")
+    connection.sendall(_LENGTH.pack(len(data)) + data)
+
+
+def _receive(connection: socket.socket) -> dict[str, Any]:
+    def exactly(count: int) -> bytes:
+        parts = []
+        while count:
+            part = connection.recv(min(count, 1 << 20))
+            if not part:
+                raise ConnectionResetError("the connection closed early")
+            parts.append(part)
+            count -= len(part)
+        return b"".join(parts)
+
+    (length,) = _LENGTH.unpack(exactly(_LENGTH.size))
+    if length > _MAX_MESSAGE:
+        raise ConnectionError(f"a message of {length} bytes is too large")
+    return json.loads(exactly(length).decode("utf-8", "surrogatepass"))
+
+
+# ---------------------------------------------------------------------------
+# Server
+# ---------------------------------------------------------------------------
+
+
+def _client_is_gone(connection: socket.socket) -> bool:
+    readable, _, _ = select.select([connection], [], [], 0)
+    return bool(readable) and connection.recv(1, socket.MSG_PEEK) == b""
+
+
+def _answer(connection: socket.socket, engine, request: dict[str, Any], limit: float) -> None:
+    """Run one merge. Ends the whole process when it takes longer than *limit*."""
+    finished = threading.Event()
+
+    def watch() -> None:
+        if finished.wait(limit):
+            return
+        with contextlib.suppress(OSError):
+            _send(connection, {
+                "error": f"the merge took longer than {limit:g}s and was stopped "
+                         f"(FASTEDIT_MODEL_REQUEST_TIMEOUT_S raises the limit)",
+                "type": "timeout",
+            })
+        os._exit(3)
+
+    threading.Thread(target=watch, daemon=True).start()
+    try:
+        result = engine.merge_auto(*request["args"], **request["kwargs"])
+        reply = {"result": dataclasses.asdict(result)}
+    except Exception as e:  # noqa: BLE001 -- the error belongs to the client that asked
+        reply = {"error": str(e) or type(e).__name__, "type": type(e).__name__}
+    finally:
+        finished.set()
+    _send(connection, reply)
+
+
+def serve(model_path: str, build_engine: Callable[[str], Any]) -> int:
+    """Answer merges until idle. Returns at once when another process already serves."""
+    idle = _seconds("FASTEDIT_MODEL_IDLE_S", 300.0)
+    limit = _seconds("FASTEDIT_MODEL_REQUEST_TIMEOUT_S", 300.0)
+    identity = _identity(model_path)
+    lock = os.open(_run_dir() / "model-server.lock", os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        os.close(lock)
+        return 0
+    path = socket_path()
+    listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    engine = lease = None
+    try:
+        # The lock is held, so a socket file here belongs to a dead process.
+        path.unlink(missing_ok=True)
+        listener.bind(str(path))
+        path.chmod(0o600)
+        listener.listen(128)
+        deadline = time.monotonic() + idle
+        while True:
+            listener.settimeout(max(deadline - time.monotonic(), 0.01))
+            try:
+                connection, _ = listener.accept()
+            except TimeoutError:
+                return 0
+            with connection:
+                connection.settimeout(_READ_TIMEOUT_S)
+                try:
+                    request = _receive(connection)
+                    if request.get("identity") != identity:
+                        # Not this client's model or code: make room for its own.
+                        _send(connection, {"replaced": True})
+                        return 0
+                    if _client_is_gone(connection):
+                        continue
+                    if engine is None:
+                        try:
+                            lease = acquire_slot("model")
+                            engine = build_engine(model_path)
+                        except Exception as e:  # noqa: BLE001 -- reported to the client, which falls back
+                            _send(connection, {"unavailable": str(e) or type(e).__name__})
+                            return 1
+                    _send(connection, {"started": True})
+                    _answer(connection, engine, request, limit)
+                except (OSError, ValueError, KeyError):
+                    pass  # This client is gone or sent nonsense; the others still wait.
+            deadline = time.monotonic() + idle
+    finally:
+        # Remove the name first: a client that finds no socket starts a new process.
+        path.unlink(missing_ok=True)
+        listener.close()
+        engine = None
+        if lease is not None:
+            lease.release()
+        os.close(lock)
+
+
+# ---------------------------------------------------------------------------
+# Client
+# ---------------------------------------------------------------------------
+
+
+def _start_server(model_path: str) -> subprocess.Popen:
+    with open(_run_dir() / "model-server.log", "ab") as log:
+        return subprocess.Popen(
+            [sys.executable, "-m", "fastedit.model_server", model_path],
+            stdin=subprocess.DEVNULL, stdout=log, stderr=log,
+            start_new_session=True, cwd="/",
+        )
+
+
+def _connect(model_path: str) -> socket.socket:
+    """Connect to the shared process, starting it when there is none."""
+    path = str(socket_path())
+    deadline = time.monotonic() + _START_TIMEOUT_S
+    server = None
+    while True:
+        connection = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        try:
+            connection.connect(path)
+            return connection
+        except (FileNotFoundError, ConnectionRefusedError, BlockingIOError):
+            connection.close()
+        except OSError:
+            connection.close()
+            raise
+        if server is None or server.poll() is not None:
+            if server is not None and server.returncode:
+                raise ModelServerUnavailable(
+                    f"the model process ended with exit code {server.returncode}; "
+                    f"see {_run_dir() / 'model-server.log'}"
+                )
+            server = _start_server(model_path)
+        if time.monotonic() > deadline:
+            raise ModelServerUnavailable("the model process did not start in time")
+        time.sleep(0.05)
+
+
+def _request(model_path: str, args: tuple, kwargs: dict[str, Any]) -> dict[str, Any]:
+    """Send one merge and return the answer.
+
+    ``ModelServerUnavailable`` means that the merge never ran, so the caller
+    may run it. Every other failure is a ``ModelRequestError``.
+    """
+    message = {"identity": _identity(model_path), "args": args, "kwargs": kwargs}
+    wait = load_limits().slot_wait_timeout_s + _seconds("FASTEDIT_MODEL_REQUEST_TIMEOUT_S", 300.0)
+    replaced = False
+    for _attempt in range(_ATTEMPTS):
+        started = False
+        try:
+            with _connect(model_path) as connection:
+                connection.settimeout(wait)
+                _send(connection, message)
+                reply = _receive(connection)
+                if reply.get("started"):
+                    started = True
+                    reply = _receive(connection)
+        except TimeoutError as e:
+            raise ModelRequestError(f"no answer from the shared model after {wait:g}s") from e
+        except OSError as e:
+            if started:
+                # Run again, here or there, it could end the next process too.
+                raise ModelRequestError(
+                    f"the shared model process ended while it ran this merge ({e})"
+                ) from e
+            replaced = False
+            continue  # This merge was only waiting; the next try starts a new process.
+        if not reply.get("replaced"):
+            return reply
+        replaced = True
+        time.sleep(0.05)
+    if replaced:
+        raise ModelServerUnavailable("another model or fastedit version keeps taking its place")
+    raise ModelRequestError(
+        f"the shared model process ended {_ATTEMPTS} times before this merge could run; "
+        f"see {_run_dir() / 'model-server.log'}"
+    )
+
+
+class SharedEngine:
+    """Stands in for an engine; the model is only reached when a merge needs it."""
+
+    def __init__(self, model_path: str, build_engine: Callable[[str], Any] | None = None):
+        # The shared process runs in another directory.
+        self._model_path = str(Path(model_path).expanduser().resolve())
+        self._build_engine = build_engine or _build_mlx_engine
+        self._own_engine: Any = None
+        self._lease = None
+
+    def merge_auto(self, *args, **kwargs):
+        if self._own_engine is None and shared_model_enabled():
+            try:
+                return self._merge_shared(args, kwargs)
+            except (ModelServerUnavailable, OSError) as e:
+                print(
+                    f"note: the shared model is not available ({e}); loading it in "
+                    f"this process.",
+                    file=sys.stderr,
+                )
+        if self._own_engine is None:
+            self._lease = acquire_slot("model")
+            self._own_engine = self._build_engine(self._model_path)
+        return self._own_engine.merge_auto(*args, **kwargs)
+
+    def _merge_shared(self, args: tuple, kwargs: dict[str, Any]):
+        from .inference.merge import MergeResult
+
+        reply = _request(self._model_path, args, kwargs)
+        if "unavailable" in reply:
+            raise ModelServerUnavailable(reply["unavailable"])
+        if "error" in reply:
+            error = ValueError if reply["type"] == "ValueError" else ModelRequestError
+            raise error(reply["error"])
+        return MergeResult(**reply["result"])
+
+    def close(self) -> None:
+        """Unload a model this process loaded itself, then give the slot back."""
+        lease, self._lease = self._lease, None
+        if self._own_engine is not None:
+            self._own_engine = None
+            _free_model_memory()
+        if lease is not None:
+            lease.release()
+
+
+def _build_mlx_engine(model_path: str):
+    from .inference.mlx_engine import MLXEngine
+
+    return MLXEngine(model_path)
+
+
+def _free_model_memory() -> None:
+    import gc
+
+    gc.collect()
+    mlx = sys.modules.get("mlx.core")
+    if mlx is not None:
+        mlx.clear_cache()
+
+
+if __name__ == "__main__":
+    sys.exit(serve(sys.argv[1], _build_mlx_engine))

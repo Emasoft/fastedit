@@ -1,0 +1,357 @@
+"""Issue 112: one merge model for the whole machine. No real model is loaded."""
+import contextlib
+import json
+import os
+import signal
+import subprocess
+import sys
+import textwrap
+import threading
+import time
+
+import pytest
+
+from fastedit import model_server
+from fastedit.inference.merge import MergeResult
+from fastedit.model_server import ModelRequestError, SharedEngine
+from fastedit.resource_hub import acquire_slot
+
+pytestmark = pytest.mark.skipif(
+    not hasattr(os, "getuid"), reason="the shared process needs Unix sockets",
+)
+
+# Logs every load and every merge, so a test can count models and see overlaps.
+FAKE_SERVER = textwrap.dedent('''
+    import os, sys, time
+    from fastedit.inference.merge import MergeResult
+    from fastedit.model_server import serve
+    log = os.environ["FAKE_LOG"]
+    def note(text):
+        with open(log, "a") as f:
+            f.write(f"{text} {os.getpid()}\\n")
+    class Engine:
+        def __init__(self, path):
+            if os.environ.get("FAKE_LOAD_ERROR"):
+                raise RuntimeError("no such model")
+            note("load")
+        def merge_auto(self, original, snippet, language=None):
+            note("start")
+            if snippet == "hang":
+                time.sleep(60)
+            if snippet == "crash":
+                os._exit(9)
+            if snippet == "bad":
+                raise ValueError("bad snippet")
+            time.sleep(0.05)
+            note("end")
+            return MergeResult(original + snippet + str(language), True, 1, 1.0, 1.0)
+    sys.exit(serve(sys.argv[1], Engine))
+''')
+
+
+class OwnEngine:
+    built = 0
+
+    def __init__(self, _path):
+        type(self).built += 1
+
+    def merge_auto(self, original, _snippet, _language=None):
+        return MergeResult(original + "own", True, 1, 1.0, 1.0)
+
+
+@pytest.fixture
+def shared(tmp_path, monkeypatch):
+    monkeypatch.setenv("FASTEDIT_SHARED_MODEL", "1")
+    monkeypatch.setenv("FASTEDIT_HUB_DIR", str(tmp_path / "hub"))
+    monkeypatch.setenv("FASTEDIT_MODEL_IDLE_S", "20")
+    monkeypatch.setenv("FASTEDIT_MAX_MODEL_INSTANCES", "1")
+    monkeypatch.setenv("FASTEDIT_SLOT_WAIT_TIMEOUT_S", "10")
+    monkeypatch.setenv("FAKE_LOG", str(tmp_path / "log"))
+    script = tmp_path / "server.py"
+    script.write_text(FAKE_SERVER)
+    processes = []
+
+    def start(model_path):
+        process = subprocess.Popen([sys.executable, str(script), model_path])
+        processes.append(process)
+        return process
+
+    monkeypatch.setattr(model_server, "_start_server", start)
+    OwnEngine.built = 0
+    yield tmp_path / "log"
+    for process in processes:
+        with contextlib.suppress(ProcessLookupError):
+            process.send_signal(signal.SIGKILL)
+        process.wait()
+
+
+def _engine(model="model-a"):
+    return SharedEngine(model, OwnEngine)
+
+
+def _events(log, kind):
+    return [line for line in log.read_text().splitlines() if line.startswith(kind)]
+
+
+def test_many_clients_share_one_model_and_run_one_at_a_time(shared):
+    results = {}
+
+    def client(i):
+        results[i] = _engine().merge_auto(f"file {i} ", f"snippet {i} ", language="python")
+
+    threads = [threading.Thread(target=client, args=(i,)) for i in range(12)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert {i: r.merged_code for i, r in results.items()} == {
+        i: f"file {i} snippet {i} python" for i in range(12)
+    }
+    assert len(_events(shared, "load")) == 1
+    order = [line.split()[0] for line in shared.read_text().splitlines()[1:]]
+    assert order == ["start", "end"] * 12
+    assert OwnEngine.built == 0
+
+
+def test_the_process_exits_when_idle_and_a_new_one_starts(shared, monkeypatch):
+    monkeypatch.setenv("FASTEDIT_MODEL_IDLE_S", "0.5")
+    _engine().merge_auto("a", "b")
+    deadline = time.monotonic() + 20
+    while model_server.socket_path().exists() and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert not model_server.socket_path().exists()
+    acquire_slot("model").release()  # The slot is free again.
+    assert _engine().merge_auto("a", "b").merged_code == "abNone"
+    assert len(_events(shared, "load")) == 2
+
+
+def test_another_model_replaces_the_process(shared):
+    _engine("model-a").merge_auto("a", "b")
+    _engine("model-b").merge_auto("a", "b")
+    loads = _events(shared, "load")
+    assert len(loads) == 2
+    assert loads[0] != loads[1]
+
+
+def test_an_error_reaches_only_the_client_that_caused_it(shared):
+    with pytest.raises(ValueError, match="bad snippet"):
+        _engine().merge_auto("a", "bad")
+    assert _engine().merge_auto("a", "b").merged_code == "abNone"
+    assert len(_events(shared, "load")) == 1
+
+
+def test_a_stuck_merge_is_stopped_and_the_next_client_is_served(shared, monkeypatch):
+    monkeypatch.setenv("FASTEDIT_MODEL_REQUEST_TIMEOUT_S", "1")
+    _engine().merge_auto("a", "b")
+    failed = []
+
+    def stuck():
+        try:
+            _engine().merge_auto("a", "hang")
+        except ModelRequestError as e:
+            failed.append(str(e))
+
+    thread = threading.Thread(target=stuck)
+    thread.start()
+    while len(_events(shared, "start")) < 2:
+        time.sleep(0.02)
+    assert _engine().merge_auto("a", "b").merged_code == "abNone"
+    thread.join()
+    assert len(failed) == 1
+    assert "took longer than 1s" in failed[0]
+
+
+def test_a_merge_that_kills_the_process_runs_once_and_never_here(shared):
+    with pytest.raises(ModelRequestError, match="ended while it ran this merge"):
+        _engine().merge_auto("a", "crash")
+    assert len(_events(shared, "start")) == 1
+    assert OwnEngine.built == 0
+    assert _engine().merge_auto("a", "b").merged_code == "abNone"
+
+
+def test_merges_waiting_behind_crashing_ones_still_get_their_answer(shared):
+    _engine().merge_auto("a", "b")
+    answers = {}
+
+    def client(i, snippet):
+        try:
+            answers[i] = _engine().merge_auto(str(i), snippet).merged_code
+        except ModelRequestError:
+            answers[i] = "error"
+
+    threads = [
+        threading.Thread(target=client, args=(i, "crash" if i % 3 == 0 else "!"))
+        for i in range(9)
+    ]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert answers == {i: "error" if i % 3 == 0 else f"{i}!None" for i in range(9)}
+    assert OwnEngine.built == 0
+
+
+@pytest.mark.parametrize("error", [ConnectionResetError("reset"), OSError("other")])
+def test_any_socket_error_after_the_start_is_final(shared, monkeypatch, error):
+    replies = iter([{"started": True}, error])
+
+    def receive(_connection):
+        reply = next(replies)
+        if isinstance(reply, Exception):
+            raise reply
+        return reply
+
+    monkeypatch.setattr(model_server, "_receive", receive)
+    with pytest.raises(ModelRequestError, match="ended while it ran"):
+        _engine().merge_auto("a", "b")
+    assert OwnEngine.built == 0
+
+
+def test_an_http_backend_does_not_wait_for_the_shared_model(shared, tmp_path, monkeypatch):
+    from fastedit import cli
+
+    class Http:
+        def merge_auto(self, *_args, **_kwargs):
+            raise ModelRequestError("reached the HTTP backend")
+
+    _engine().merge_auto("a", "b")  # The shared process holds the only slot now.
+    monkeypatch.setattr(cli, "_make_backend_with_overrides", lambda _args: ("vllm", Http()))
+    monkeypatch.setenv("FASTEDIT_SLOT_WAIT_TIMEOUT_S", "0.1")
+    with pytest.raises(SystemExit), cli._model_merge_window(None) as merge_fn:
+        merge_fn("a", "b")
+
+
+def test_a_model_that_does_not_load_falls_back_to_this_process(shared, monkeypatch, capsys):
+    monkeypatch.setenv("FAKE_LOAD_ERROR", "1")
+    engine = _engine()
+    assert engine.merge_auto("a", "b").merged_code == "aown"
+    assert "no such model" in capsys.readouterr().err
+    engine.close()
+    acquire_slot("model").release()
+
+
+def test_switched_off_it_loads_here_and_gives_the_slot_back(shared, monkeypatch):
+    monkeypatch.setenv("FASTEDIT_SHARED_MODEL", "0")
+    engine = _engine()
+    engine.merge_auto("a", "b")
+    engine.merge_auto("a", "b")
+    assert OwnEngine.built == 1
+    engine.close()
+    acquire_slot("model").release()
+    assert not shared.exists()
+
+
+def test_the_socket_is_private(shared):
+    _engine().merge_auto("a", "b")
+    path = model_server.socket_path()
+    assert path.stat().st_mode & 0o077 == 0
+    assert path.parent.stat().st_mode & 0o077 == 0
+
+
+def test_separate_processes_start_the_real_module_once(tmp_path, monkeypatch):
+    """The real start command, with a stand-in for the engine module only."""
+    (tmp_path / "model").mkdir()
+    stub = tmp_path / "stub"
+    stub.mkdir()
+    (stub / "sitecustomize.py").write_text(textwrap.dedent('''
+        import os, sys, types
+        from fastedit.inference.merge import MergeResult
+        class MLXEngine:
+            def __init__(self, path):
+                with open(os.environ["FAKE_LOG"], "a") as f:
+                    f.write(f"load {path}\\n")
+            def merge_auto(self, original, snippet, language=None):
+                return MergeResult(original + snippet, True, 1, 1.0, 1.0)
+        module = types.ModuleType("fastedit.inference.mlx_engine")
+        module.MLXEngine = MLXEngine
+        sys.modules[module.__name__] = module
+    '''))
+    package = os.path.dirname(os.path.dirname(model_server.__file__))
+    env = {
+        **os.environ, "PYTHONPATH": f"{stub}{os.pathsep}{package}",
+        "FASTEDIT_HUB_DIR": str(tmp_path / "hub"), "FASTEDIT_SHARED_MODEL": "1",
+        "FASTEDIT_MODEL_IDLE_S": "3", "FAKE_LOG": str(tmp_path / "log"),
+    }
+    code = (
+        "import sys; from fastedit.model_server import SharedEngine;"
+        "print(SharedEngine('model').merge_auto(sys.argv[1], '!').merged_code)"
+    )
+    clients = [
+        subprocess.Popen(
+            [sys.executable, "-c", code, str(i)], cwd=tmp_path, env=env,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+        )
+        for i in range(6)
+    ]
+    answers = [client.communicate(timeout=60) for client in clients]
+    assert [out for out, _err in answers] == [f"{i}!\n" for i in range(6)], answers
+    assert (tmp_path / "log").read_text() == f"load {(tmp_path / 'model').resolve()}\n"
+    monkeypatch.setenv("FASTEDIT_HUB_DIR", str(tmp_path / "hub"))
+    deadline = time.monotonic() + 30
+    while model_server.socket_path().exists() and time.monotonic() < deadline:
+        time.sleep(0.1)
+    assert not model_server.socket_path().exists()
+
+
+def _uses_shared_model(monkeypatch):
+    seen = []
+
+    def request(_model_path, args, kwargs):
+        # The process that holds the model needs the only slot.
+        free = []
+        waiter = threading.Thread(target=lambda: free.append(acquire_slot("model").release()))
+        waiter.start()
+        waiter.join(3)
+        assert free, "the command holds the model slot while it waits for the shared model"
+        seen.append(args or kwargs)
+        return {"error": "stand-in answer", "type": "timeout"}
+
+    monkeypatch.setattr(model_server, "_request", request)
+    return seen
+
+
+@pytest.mark.parametrize("command", ["edit", "batch-edit", "multi-edit"])
+def test_cli_commands_go_to_the_shared_model_and_hold_no_slot(
+    shared, tmp_path, monkeypatch, capsys, command,
+):
+    from fastedit import cli
+
+    path = tmp_path / "a.txt"
+    path.write_text("one\ntwo\nthree\n")
+    snippet = "one\n2\n3\n4\nthree\n"
+    arguments = {
+        "edit": [str(path), "--snippet", snippet],
+        "batch-edit": [str(path), "--edits", json.dumps([{"snippet": snippet}])],
+        "multi-edit": ["--file-edits", json.dumps(
+            [{"file_path": str(path), "edits": [{"snippet": snippet}]}],
+        )],
+    }[command]
+    seen = _uses_shared_model(monkeypatch)
+    monkeypatch.setattr(sys, "argv", ["fastedit", command, *arguments, "--model-path", str(tmp_path)])
+    with pytest.raises(SystemExit) as stopped:
+        cli.main()
+    assert stopped.value.code == 1
+    assert seen, capsys.readouterr()
+    assert path.read_text() == "one\ntwo\nthree\n"
+
+
+def test_the_mcp_pool_reaches_the_shared_model_only_for_a_merge(shared):
+    import asyncio
+
+    from fastedit.mcp.server import ModelPool
+
+    pool = ModelPool("model-a", size=3)
+
+    async def scenario():
+        async with pool.acquire():
+            pass
+        assert not shared.exists()
+        async with pool.acquire() as one, pool.acquire() as two:
+            return await asyncio.gather(
+                asyncio.to_thread(one.merge_auto, "a", "1"),
+                asyncio.to_thread(two.merge_auto, "a", "2"),
+            )
+
+    results = asyncio.run(scenario())
+    assert [r.merged_code for r in results] == ["a1None", "a2None"]
+    assert len(_events(shared, "load")) == 1

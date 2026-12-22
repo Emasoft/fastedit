@@ -72,10 +72,10 @@ def _make_backend_with_overrides(args):
             max_tokens=int(os.environ.get("FASTEDIT_VLLM_MAX_TOKENS", "16384")),
         )
     else:
-        from .inference.mlx_engine import MLXEngine
         from .model_download import get_model_path
+        from .model_server import SharedEngine
         model_path = getattr(args, "model_path", None) or get_model_path()
-        return backend_kind, MLXEngine(model_path)
+        return backend_kind, SharedEngine(model_path)
 
 
 @contextlib.contextmanager
@@ -137,37 +137,32 @@ def _global_edit_windows(paths: list[Path]):
 
 @contextlib.contextmanager
 def _model_merge_window(args):
-    """Yield a ``merge_fn`` that runs under ONE global model slot.
+    """Yield a ``merge_fn`` that reaches the model only when a merge calls it.
 
-    The slot is acquired lazily — only when a merge actually invokes the
-    model (the deterministic paths never call ``merge_fn``, so they never
-    take a slot or build an engine). The lease spans the ENGINE LOAD and
-    every merge call the site makes, so at most ``max_model_instances``
-    engines are loaded machine-wide across ALL fastedit processes.
-    Deterministic results therefore never queue; model work does.
+    The mlx backend is the shared model process (issue #112), which holds the
+    machine's model slot itself. An HTTP backend loads no model here, so it
+    takes no slot. Deterministic results never wait; model work does.
     """
-    from .resource_hub import SlotWaitTimeout, acquire_slot
+    from .model_server import ModelRequestError
+    from .resource_hub import SlotWaitTimeout
 
     state: dict = {}
 
     def merge_fn(*a, **kw):
-        if "merge_fn" not in state:
-            try:
-                lease = acquire_slot("model")
-            except SlotWaitTimeout as e:
-                print(f"Error: {e}", file=sys.stderr)
-                sys.exit(1)
-            state["lease"] = lease
-            _, engine = _make_backend_with_overrides(args)
-            state["engine"] = engine
-        return state["engine"].merge_auto(*a, **kw)
+        try:
+            if "engine" not in state:
+                _, state["engine"] = _make_backend_with_overrides(args)
+            return state["engine"].merge_auto(*a, **kw)
+        except (SlotWaitTimeout, ModelRequestError) as e:
+            print(f"Error: {e}", file=sys.stderr)
+            sys.exit(1)
 
     try:
         yield merge_fn
     finally:
-        lease = state.get("lease")
-        if lease is not None:
-            lease.release()
+        close = getattr(state.get("engine"), "close", None)
+        if close is not None:
+            close()
 
 
 # ---------------------------------------------------------------------------
@@ -2384,12 +2379,9 @@ def _cmd_edit_locked(args):
         _print_edit_refusal(_INDENT_NEEDS_WHOLE_SYMBOL)
         sys.exit(1)
 
-    # Lazy backend, wrapped in the GLOBAL model-slot window: only loaded
-    # when merge_fn is actually called (deterministic paths — after=,
-    # replace= with text-match — never call it, so they never queue, never
-    # load an engine, never take a slot). When the model DOES run, the
-    # lease spans engine load + every merge attempt of the validation loop,
-    # so at most max_model_instances engines are loaded machine-wide.
+    # Lazy backend: the model is reached only when merge_fn is called. The
+    # deterministic paths (after=, replace= with text-match) never call it,
+    # so they never wait and never start the shared model process.
     with _model_merge_window(args) as merge_fn:
         try:
             result = chunked_merge(
@@ -2881,22 +2873,13 @@ def _cmd_multi_edit_locked(args, file_edits_list):
     """cmd_multi_edit's phases, under every target's cross-process edit lock."""
 
 
-    # ONE global model slot spans the WHOLE multi-file run (backend load +
-    # every target's merges): multi-edit never loads more than the
-    # machine-wide model-instance ceiling allows, and its merges queue like
-    # every other fastedit process's.
-    from .resource_hub import SlotWaitTimeout, acquire_slot
-
-    try:
-        with acquire_slot("model"):
-            _cmd_multi_edit_model_window(args, file_edits_list)
-    except SlotWaitTimeout as e:
-        print(f"Error: {e}", file=sys.stderr)
-        sys.exit(1)
+    # No model slot is held here: the shared model process needs it (issue #112).
+    with _model_merge_window(args) as backend_merge_fn:
+        _cmd_multi_edit_model_window(args, file_edits_list, backend_merge_fn)
 
 
-def _cmd_multi_edit_model_window(args, file_edits_list):
-    """_cmd_multi_edit_locked's body, under the global model slot."""
+def _cmd_multi_edit_model_window(args, file_edits_list, backend_merge_fn):
+    """_cmd_multi_edit_locked's body; *backend_merge_fn* reaches the model lazily."""
     import hashlib
     import os
 
@@ -2913,19 +2896,6 @@ def _cmd_multi_edit_model_window(args, file_edits_list):
         _atomic_write,
     )
     from .write_gates import _all_chunks_rejected, _rejection_refusal
-
-    # LAZY backend (the same contract cmd_edit's _model_merge_window gives
-    # batch-edit): the engine is built on the FIRST merge_fn call only. A
-    # fully deterministic multi-file batch (--after inserts, 0 model tokens)
-    # used to pay the eager MLX import + engine load (~17-28s) before any
-    # merge ran. The slot above is the whole-run lease, so a lazily-built
-    # engine still runs inside it.
-    _backend_state: dict = {}
-
-    def backend_merge_fn(*a, **kw):
-        if "engine" not in _backend_state:
-            _backend_state["engine"] = _make_backend_with_overrides(args)[1]
-        return _backend_state["engine"].merge_auto(*a, **kw)
 
     backups = BackupStore()
 

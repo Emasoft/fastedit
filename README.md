@@ -405,6 +405,9 @@ FASTEDIT_RUN_STRESS=1 uv run pytest -m "llm and stress" -q  # stress tier: adds 
 |----------|---------|-------------|
 | `FASTEDIT_MODEL_PATH` | `~/.cache/fastedit/models/...` | Path to model |
 | `FASTEDIT_BACKEND` | `mlx` | Backend: `mlx` or `vllm` |
+| `FASTEDIT_SHARED_MODEL` | `1` | One background process holds the MLX model for all CLI commands and MCP servers of this user. `0` loads it in each process that needs it, one at a time. Always off on Windows. |
+| `FASTEDIT_MODEL_IDLE_S` | `300` | Idle seconds after which the shared model process exits and frees its memory |
+| `FASTEDIT_MODEL_REQUEST_TIMEOUT_S` | `300` | Longest time for one merge in the shared process. A merge that takes longer is stopped with an error, and the process restarts for the next one. |
 | `FASTEDIT_VLLM_API_BASE` | `http://127.0.0.1:8000/v1` | vLLM server URL (any OpenAI-compatible) |
 | `FASTEDIT_VLLM_MODEL` | `/root/fastedit-merged` | Model name to send in API requests |
 | `FASTEDIT_VLLM_API_KEY` | `not-needed` | API key (if server requires one) |
