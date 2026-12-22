@@ -1,10 +1,10 @@
 ---
 trdd-id: HSLEEXFY
 title: Issue 101 keep-marker edit deletes the assignment the new line reads
-column: dev
+column: testing
 status: tasked
 created: 2026-12-22T17:15:42+0100
-updated: 2026-12-22T17:15:42+0100
+updated: 2026-12-22T17:39:53+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix
