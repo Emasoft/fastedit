@@ -240,29 +240,41 @@ def test_an_unchanged_whole_symbol_can_be_moved(source, snippet):
 
 
 @pytest.mark.parametrize(("snippet", "indent"), [
-    ("  new", "4"),
+    ("  new", "4"),  # reported on PR 99: exit 0 with the line at column 2
     ("  new\n\t  more", "0"),
     ("  new\n\tmore", "0"),
 ])
-def test_a_shift_that_needs_part_of_a_tab_is_exact_or_refused(source, snippet, indent):
+def test_a_shift_that_needs_part_of_a_tab_is_refused(source, snippet, indent):
     text = "a\n\told\n\tz\n"
     path = source.with_suffix(".txt")
     path.write_text(text, encoding="utf-8")
     r = _run("edit", str(path), "--lines", "2:2", "--indent", indent, "--snippet", snippet)
-    after = path.read_text(encoding="utf-8")
-    if r.returncode == 0:
-        first = after.split("\n")[1]
-        assert len(first[: len(first) - len(first.lstrip())].expandtabs(4)) == int(indent)
-    else:
-        assert "part of a tab" in r.stderr
-        assert after == text
-
-
-def test_a_space_snippet_is_not_rounded_in_a_tab_file(source):
-    # Reported on PR 99: exit 0 with the line at column 2.
-    path = source.with_suffix(".txt")
-    path.write_text("a\n\told\n", encoding="utf-8")
-    r = _run("edit", str(path), "--lines", "2:2", "--indent", "4", "--snippet", "  new")
     assert r.returncode == 1
     assert "part of a tab" in r.stderr
-    assert path.read_text(encoding="utf-8") == "a\n\told\n"
+    assert path.read_text(encoding="utf-8") == text
+
+
+def test_a_shift_left_of_column_0_is_refused(source):
+    # Both lines landed at column 0 with exit 0: the structure was lost.
+    text = "a\n    b\nc\n"
+    path = source.with_suffix(".txt")
+    path.write_text(text, encoding="utf-8")
+    r = _run("edit", str(path), "--lines", "2:2", "--indent", "0", "--snippet", "        x\n    y")
+    assert r.returncode == 1
+    assert "left of column 0" in r.stderr
+    assert path.read_text(encoding="utf-8") == text
+
+
+def test_a_symbol_can_lose_a_line_and_move(source):
+    source.write_text(
+        "class K:\n    n = 1\n\n    def b(self):\n        x = 2\n        log(x)\n        return x\n",
+        encoding="utf-8",
+    )
+    r = _run(
+        "edit", str(source), "--replace", "b", "--indent", "0",
+        "--snippet", "def b(self):\n    x = 2\n    return x",
+    )
+    assert r.returncode == 0, r.stderr
+    assert source.read_text(encoding="utf-8") == (
+        "class K:\n    n = 1\n\ndef b(self):\n    x = 2\n    return x\n"
+    )

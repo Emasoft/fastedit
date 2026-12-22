@@ -186,7 +186,14 @@ def _check_exact_shift(before: str, after: str, columns: int) -> None:
         return
     delta = columns - _indent_width(rows[0][0])
     for old, new in rows:
-        if _indent_width(new) != max(0, _indent_width(old) + delta):
+        wanted = _indent_width(old) + delta
+        if wanted < 0:
+            raise ValueError(
+                f"the snippet cannot be moved to column {columns}: the line "
+                f"{old.strip()!r} is indented less than the first one and would "
+                f"land left of column 0."
+            )
+        if _indent_width(new) != wanted:
             raise ValueError(
                 f"the snippet cannot be moved to column {columns}: the line "
                 f"{old.strip()!r} would need a part of a tab. Indent the "
