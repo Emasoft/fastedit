@@ -1,10 +1,10 @@
 ---
 trdd-id: HS2WIFK5
 title: Issue 98 edit --lines cannot dedent and ignores --indent
-column: dev
+column: testing
 status: tasked
 created: 2026-12-22T14:59:04+0100
-updated: 2026-12-22T14:59:14+0100
+updated: 2026-12-22T15:12:40+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix
@@ -22,6 +22,7 @@ approval-datetime: 2026-12-22T14:59:04+0100
 ## Approval log
 
 - 2026-12-22T14:59:04+0100 — MANDATE issued by main-agent@fastedit (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
+- 2026-12-22T15:12:40+0100 — column → testing by main-agent@fastedit.
 
 ## Plan
 
