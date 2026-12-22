@@ -25,7 +25,7 @@ GitHub issue 102, left over from issue 101 (PR 104). A header whose value starts
 
 ## Acceptance checklist
 
-- [ ] the wrapped header is refused; each false refusal replaces again or is documented as a limit; tests for each; full suite passes
+- [ ] the wrapped header is refused, and the merge validator rejects a merge that drops a line when the new statement breaks right after =; each false refusal replaces again or is documented as a limit; tests for each; the random comparison of old and new code moves from the local scripts into the repository and includes wrapped and brace-language headers; full suite passes
 
 ## Approval log
 
