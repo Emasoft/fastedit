@@ -5,7 +5,7 @@ import sys
 
 import pytest
 
-from fastedit.inference.chunked_merge import chunked_merge
+from fastedit.inference.chunked_merge import _holds_function, chunked_merge
 
 FUNCTIONS = {
     "python": ("a.py", "go", "def go(h):\n", ""),
@@ -221,3 +221,39 @@ def test_the_note_survives_a_replaced_doc_comment(tmp_path):
     assert done.returncode == 0, done.stderr
     assert path.read_text(encoding="utf-8") == snippet
     assert REMOVED in done.stdout
+
+
+@pytest.mark.parametrize("indent", ["0", "2"])
+def test_an_explicit_indent_does_not_block_the_replacement(tmp_path, indent):
+    path = tmp_path / "a.mjs"
+    pad = " " * int(indent)
+    old = "function go(h) {\n  drop(h)\n  log(h)\n}\n"
+    new = "function go(h) {\n  one(h)\n  two(h)\n  log(h)\n}\n"
+    path.write_text(old, encoding="utf-8")
+    done = _run("edit", str(path), "--replace", "go", "--indent", indent, "--snippet", "-", stdin=new)
+    assert done.returncode == 0, done.stderr
+    assert path.read_text(encoding="utf-8") == "".join(pad + line for line in new.splitlines(True))
+
+
+@pytest.mark.parametrize(("head", "tail"), [
+    ("const go = memo((h) => {\n", "}, null\n)\n"),
+    ("const go = memo((h) => {\n", "} as F\n)\n"),
+    ("const go = memo(\n  (h) => {\n", "  }\n)\n"),
+])
+def test_a_wrapped_function_is_replaced_whole(tmp_path, head, tail):
+    path = tmp_path / "a.ts"
+    path.write_text(head + _body("drop(h)", "log(h)", "end(h)") + tail, encoding="utf-8")
+    snippet = head + _body("one(h)", "two(h)", "log(h)", "end(h)") + tail
+    _with_library(path, snippet, "go")
+    assert path.read_text(encoding="utf-8") == snippet
+
+
+@pytest.mark.parametrize("original", [
+    "const X = {\n  a: () => {\n    b()\n  },\n}\n",
+    "const X = {\n  a() {\n    b()\n  },\n}\n",
+    "const X = [\n  () => {\n    b()\n  },\n]\n",
+    "const X = class {\n  a() {\n    b()\n  }\n}\n",
+    "const X = make({\n  a: () => {\n    b()\n  },\n})\n",
+])
+def test_a_member_list_with_one_function_is_not_a_function(original):
+    assert not _holds_function("constant", original, "javascript")

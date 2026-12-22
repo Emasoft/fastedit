@@ -502,24 +502,31 @@ def _editor_tokens(
     return tokens
 
 
+# Nodes that list members or items. A function inside one is a member of it.
+_MEMBER_LIST_NODE_TYPES = frozenset({"object", "array", "class"})
+
+
 def _holds_function(kind: str, source: str, language: str | None) -> bool:
-    """Whether a symbol is a function, or a constant or call around one."""
+    """Whether a symbol is a function, or a constant or call around one.
+
+    Calls may wrap the function and close on lines of their own, as in
+    ``memo((h) => {...}\\n)``. The function is then the only part of the symbol
+    that spans several lines at each level.
+    """
     if kind in ("function", "method"):
         return True
     if kind not in ("constant", "call") or not language:
         return False
     from ..data_gen.ast_analyzer import _FUNCTION_NODE_TYPES, parse_code
 
-    source = source.rstrip()
-    last_row = len(split_lines(source)) - 1
-    nodes = [parse_code(source, language).root_node]
-    while nodes:
-        node = nodes.pop()
-        if (node.start_point[0], node.end_point[0]) != (0, last_row):
-            continue
+    node = parse_code(source.strip(), language).root_node
+    while node.type not in _MEMBER_LIST_NODE_TYPES:
         if node.type in _FUNCTION_NODE_TYPES.get(language, ()):
             return True
-        nodes.extend(node.children)
+        parts = [c for c in node.children if c.start_point[0] != c.end_point[0]]
+        if len(parts) != 1:
+            return False
+        node = parts[0]
     return False
 
 

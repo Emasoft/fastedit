@@ -831,7 +831,12 @@ def _try_deterministic_replace(path, original_code, original_lines, snippet, rep
         edited_content = [ln.strip() for ln in split_lines(edited) if ln.strip()]
         head = next((ln for ln in split_lines(edited) if ln.strip()), "")
         if _indent_width(head) != indent_override:
-            if edited_content != [ln.strip() for ln in split_lines(snippet) if ln.strip()]:
+            if (
+                edited_content != [ln.strip() for ln in split_lines(snippet) if ln.strip()]
+                and not _replaces_whole_function(
+                    replace_sym, target_node.kind, original_func, edited, snippet, language,
+                )
+            ):
                 raise ValueError(_INDENT_NEEDS_WHOLE_SYMBOL)
             edited = None
     if edited is not None:
@@ -878,14 +883,16 @@ def _try_deterministic_replace(path, original_code, original_lines, snippet, rep
             # whose replace= path declines parse-invalid splices and tries
             # the direct-swap / validated model route instead.
             return None
-        if _replaces_whole_function(
+        if not _replaces_whole_function(
             replace_sym, target_node.kind, original_func, edited, snippet, language,
         ):
+            return ChunkedMergeResult(
+                merged_code=merged, parse_valid=parse_valid,
+                chunks_used=0, chunk_regions=[], model_tokens=0, latency_ms=0.0,
+            )
+        if indent_override is None:
             return None  # chunked_merge swaps the whole function.
-        return ChunkedMergeResult(
-            merged_code=merged, parse_valid=parse_valid,
-            chunks_used=0, chunk_regions=[], model_tokens=0, latency_ms=0.0,
-        )
+        # Only the swap below honours an explicit --indent.
 
     # STOPGAP (TRDD-CMRMA2YG). "snippet IS the new symbol" is an assumption this
     # branch never checked. A snippet carrying a keep-marker is NOT a complete
