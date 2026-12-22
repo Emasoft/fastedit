@@ -456,9 +456,13 @@ def _assigned_names(target: str) -> set[str]:
     for part in bare.split(","):
         words = part.split()
         if words:
-            name = words[-1].lstrip("([{*&")
-            names.add(name.partition("[")[0] or name.rstrip(")]}"))
+            names.add(words[-1].strip("([{*&)]}").partition("[")[0])
     return names - {""}
+
+
+def _owners(name: str) -> set[str]:
+    """The objects an attribute belongs to: ``a.b.n`` → ``a.b``, ``a``."""
+    return {name[:m.start()] for m in re.finditer(r"\??\.|->|::", name) if m.start()}
 
 
 def _string_end(value: str, following: list[str]) -> str | None:
@@ -530,7 +534,9 @@ def _statement_value(
     return parts, body
 
 
-def _value_reads(value_lines: list[str], name: str, inner: bool) -> bool:
+def _value_reads(
+    value_lines: list[str], name: str, inner: bool, whole: bool = False,
+) -> bool:
     """True when *name* appears in the value: as code, interpolated in a string
     (``f"{x}"``, ``"$x"``, ``"\\(x)"``) or in a comment.
 
@@ -540,9 +546,11 @@ def _value_reads(value_lines: list[str], name: str, inner: bool) -> bool:
 
     *inner* marks an assignment inside a header or a bracket (``if x := f():``,
     ``while (x = f()) {``). Its value ends where that part ends, so the block
-    below does not count.
+    below does not count. *whole* counts only a use of the object itself
+    (``go(user)``), not of one of its attributes (``user.base``).
     """
-    word = re.compile(rf"(?<![\w.]){re.escape(name)}(?!\w)")
+    tail = r"(?![\w.]|\?\.|->|::)" if whole else r"(?!\w)"
+    word = re.compile(rf"(?<![\w.]){re.escape(name)}{tail}")
     code: list[str] = []
     strings: list[str] = []
     depth = 0
@@ -576,7 +584,7 @@ def _value_reads(value_lines: list[str], name: str, inner: bool) -> bool:
     # Not a read: ``obj.x``, ``p->x``, ``ns::x`` and the keyword in ``f(x=1)``.
     # A spread (``[...x]``) is one, so its dots go first.
     read = re.compile(
-        rf"(?<![\w.])(?<!->)(?<!::){re.escape(name)}(?!\w)(?!\s*=(?!=))"
+        rf"(?<![\w.])(?<!->)(?<!::){re.escape(name)}{tail}(?!\s*=(?!=))"
     )
     if read.search(re.sub(r"\.{2,}", " ", "".join(code))):
         return True
@@ -584,7 +592,7 @@ def _value_reads(value_lines: list[str], name: str, inner: bool) -> bool:
     # starts and ends differs per language, so any mention counts.
     text = "".join(strings)
     return re.search(r"[{$%]|\\\(", text) is not None and re.search(
-        rf"(?<![\w.]){re.escape(name.lstrip('$'))}(?!\w)", text,
+        rf"(?<![\w.]){re.escape(name.lstrip('$'))}{tail}", text,
     ) is not None
 
 
@@ -610,10 +618,15 @@ def _reads_own_target(lines: list[str], index: int) -> bool:
     if operator not in ("=", ":=") or target[-1] in "?.@~":
         return True
     value_lines, string_body = _statement_value(lines, index, value)
+    names = _assigned_names(target)
     return any(
         _value_reads(value_lines, name, inner)
         or any(re.search(rf"(?<!\w){re.escape(name.lstrip('$'))}(?!\w)", ln) for ln in string_body)
-        for name in _assigned_names(target)
+        for name in names
+    ) or any(
+        # ``user.total = add_tax(user)`` hands over the object that holds it.
+        _value_reads(value_lines, owner, inner, whole=True)
+        for owner in set().union(*map(_owners, names))
     )
 
 

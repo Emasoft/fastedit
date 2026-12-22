@@ -312,6 +312,9 @@ def test_every_target_still_takes_a_value_that_does_not_name_it(target, value):
     ('d["n"], x', "0, x + 1"), ("x, d[a[0], 1]", "x + 1, 0"), ("d[a[0]], x", "0, x + 1"),
     # Another element of the same container may alias this one.
     ('d["n"]', 'd["m"]'),
+    # The object that holds the attribute is handed over.
+    ("user.total", "add_tax(user)"), ("a.b.n", "go(a)"), ("a.b.n", "go(a.b)"),
+    ("p->n", "go(p)"), ("$this->n", "go($this)"), ("self.d[k]", "go(self)"),
     # A plain string that runs over several lines.
     ("x", '"first\n$x last"'), ("x", "'first\n' + x"),
 ])
@@ -325,6 +328,8 @@ def test_other_spellings_and_long_strings_are_declined(target, value):
 @pytest.mark.parametrize(("target", "value"), [
     ("const h", "() => { const y = 1; return y; }"), ("let x", "{ let q = 1; q }"),
     ("a[i]", "b[i]"), ("self.n", "n"), ("self.n", "self.m + 1"), ('d["n"], x', "0, 1"),
+    ("const { x }", "{}"), ("let Some(x)", "go()"), ("(y, x)", "(1, 2)"),
+    ("user.total", "user.base + 1"), ("a.b.n", "a.b.m"), ("p->n", "p->m"),
 ])
 def test_shared_words_that_are_not_the_variable_still_replace(target, value):
     template = "def f(a):\n    go(a)\n{}    return done\n"
