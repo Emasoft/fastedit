@@ -4,7 +4,7 @@ title: Issue 105 whole-function replace keeps the old first line beside the new 
 column: dev
 status: tasked
 created: 2026-12-22T20:23:46+0100
-updated: 2026-12-22T20:34:07+0100
+updated: 2026-12-22T21:43:50+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix
@@ -31,3 +31,11 @@ GitHub issue 105, reported by another project. A snippet without a marker restat
 
 - 2026-12-22T20:23:46+0100 — MANDATE issued by main-agent@fastedit (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
 - 2026-12-22T20:34:07+0100 — column → dev by main-agent@fastedit.
+
+## STATE — 2026-12-22
+
+- Cause: _leading_restatement_gap needs two restated lines above a change, so a replaced first body line was never judged and stayed beside the new ones.
+- Fix (5739cf9): a snippet that writes a function from its signature to its last line, without a marker, goes to the whole-symbol swap. If it leaves out more lines in one place than it adds, it is refused.
+- Measured on 467 random whole-function rewrites, old code against new: 401 correct before and after, 41 mixed then correct, 1 mixed then refused, 24 still mixed (Python, last line changed too, issue 107).
+- Accepted risk, decided by the main agent: a snippet with as many new lines as it leaves out removes the left-out lines. The success message now names them in the CLI and the MCP tools.
+- Found on the way: issue 106 (class loses a method), 107, 108 (PHP goes to the model).
