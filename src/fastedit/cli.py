@@ -2316,6 +2316,164 @@ def _cmd_edit_locked(args):
     print(f"Applied edit to {args.file}. {metrics}{note}")
 
 
+def cmd_lines_edit(args):
+    """Issue 92: apply several --lines ranges to one file, all or nothing."""
+    _reset_dash_stdin_latch()
+    path = Path(args.file)
+    if not path.exists():
+        print(f"Error: file not found: {args.file}", file=sys.stderr)
+        sys.exit(1)
+    with _global_edit_windows([path]), _locked_for_edit(path):
+        _cmd_lines_edit_locked(args)
+
+
+def _parse_lines_edits(edits_json: str) -> list[tuple[str, str | None]]:
+    """Validate the --edits JSON of lines-edit; return (range spec, snippet or None).
+
+    A None snippet means delete. Shape errors are knowable from argv alone,
+    so they refuse before the file is read.
+    """
+    import json as json_mod
+
+    try:
+        items = json_mod.loads(edits_json)
+    except json_mod.JSONDecodeError as e:
+        _print_edit_refusal(f"invalid JSON in --edits: {e}")
+        sys.exit(1)
+    if not isinstance(items, list) or not items:
+        _print_edit_refusal(
+            "--edits must be a non-empty JSON list of objects, each with "
+            "\"lines\": \"FROM:TO\" and either \"snippet\": \"...\" or "
+            "\"delete\": true."
+        )
+        sys.exit(1)
+    parsed: list[tuple[str, str | None]] = []
+    for index, item in enumerate(items):
+        if not isinstance(item, dict) or not isinstance(item.get("lines"), str):
+            _print_edit_refusal(
+                f"edit {index}: needs a \"lines\": \"FROM:TO\" string "
+                "(1-indexed, inclusive, numbered in the file as it is now)."
+            )
+            sys.exit(1)
+        has_snippet = "snippet" in item
+        wants_delete = item.get("delete") is True
+        if has_snippet == wants_delete or not set(item) <= {"lines", "snippet", "delete"}:
+            _print_edit_refusal(
+                f"edit {index}: give exactly one of \"snippet\": \"...\" "
+                "(replace the range) or \"delete\": true (remove the range), "
+                "plus \"lines\"; no other keys."
+            )
+            sys.exit(1)
+        snippet = item["snippet"] if has_snippet else None
+        if has_snippet and not isinstance(snippet, str):
+            _print_edit_refusal(f"edit {index}: \"snippet\" must be a string.")
+            sys.exit(1)
+        parsed.append((item["lines"], snippet))
+    return parsed
+
+
+def _cmd_lines_edit_locked(args):
+    """cmd_lines_edit body, under the file's cross-process edit lock.
+
+    Every range is numbered in the file AS READ, so the caller never has to
+    shift numbers after an earlier edit. The ranges may not overlap. All of
+    them are spliced into one result that goes through the shared hermetic
+    gates ONCE: a paired open and close line that is unparsable after either
+    edit alone is checked as the pair. Nothing is written unless the whole
+    result passes.
+    """
+    from itertools import pairwise
+
+    from .data_gen.ast_analyzer import detect_language
+    from .io_utils import UnsupportedEncodingError, read_source
+    from .mcp.backup import BackupStore, ConcurrentModificationError, _atomic_write
+    from .split_join import detect_line_ending, split_lines_keepends
+
+    edits_json = _read_dash_stdin("--edits") if args.edits == "-" else args.edits
+    parsed = _parse_lines_edits(edits_json)
+    path = Path(args.file)
+    backups = BackupStore()
+    try:
+        original_code, encoding, read_stat = read_source(path, return_stat=True)
+    except UnsupportedEncodingError as e:
+        print(f"Error: {e}", file=sys.stderr)
+        sys.exit(1)
+    language = detect_language(path)
+    original_lines = split_lines_keepends(original_code)
+    line_ending = detect_line_ending(original_code)
+
+    spans: list[tuple[int, int, str | None]] = []
+    for spec, snippet in parsed:
+        try:
+            start, end = _parse_lines_range(spec, len(original_lines))
+        except ValueError as e:
+            _print_edit_refusal(str(e))
+            sys.exit(1)
+        spans.append((start, end, snippet))
+    spans.sort(key=lambda s: s[0])
+    for (_, prev_end, _), (next_start, _, _) in pairwise(spans):
+        if next_start <= prev_end:
+            _print_edit_refusal(
+                f"the line ranges overlap (a range ends at line {prev_end}, "
+                f"the next one starts at line {next_start}); every range is "
+                "numbered in the file as it is now, so give disjoint ranges."
+            )
+            sys.exit(1)
+
+    result_lines: list[str] = []
+    cursor = 0
+    # True only while the last thing written is a snippet that ended with an
+    # explicit terminator and no original line follows it: a later deletion
+    # of the rest of the file keeps it, kept original lines clear it.
+    tail_terminated = False
+    for start, end, snippet in spans:
+        between = original_lines[cursor : start - 1]
+        if between:
+            tail_terminated = False
+        result_lines.extend(between)
+        cursor = end
+        if snippet is None:
+            continue
+        split = _split_literal_snippet(snippet, line_ending)
+        if split is None:
+            _print_edit_refusal(
+                f"the snippet for lines {start}:{end} is empty; give the "
+                "replacement text, or use \"delete\": true to remove the range."
+            )
+            sys.exit(1)
+        snippet_lines, terminated = split
+        snippet_lines, _reindented = _inherit_literal_indent(
+            snippet_lines, original_lines[start - 1], line_ending,
+        )
+        result_lines.extend(snippet_lines)
+        tail_terminated = terminated
+    kept_tail = original_lines[cursor:]
+    if kept_tail:
+        tail_terminated = False
+    result_lines.extend(kept_tail)
+    if not any(ln.strip() for ln in result_lines):
+        _print_edit_refusal("these edits would leave the file empty; refusing.")
+        sys.exit(1)
+    merged = _finish_hermetic_merge(
+        result_lines, original_code, line_ending, tail_terminated,
+    )
+    refusal = _hermetic_write_gate(path, original_code, merged, language)
+    if refusal is not None:
+        _print_edit_refusal(refusal)
+        sys.exit(1)
+    try:
+        _atomic_write(
+            path, merged, backups=backups, encoding=encoding, expected_stat=read_stat,
+        )
+    except ConcurrentModificationError as e:
+        print(f"Error: {e}", file=sys.stderr)
+        sys.exit(1)
+    print(
+        f"Applied {len(spans)} line edit(s) to {path}. "
+        "latency: 0ms, 0 tok/s, 0 tokens"
+    )
+
+
 def cmd_batch_edit(args):
     """Apply multiple sequential edits to one file."""
     _reset_dash_stdin_latch()
@@ -4128,6 +4286,24 @@ def main():
     be_p.add_argument("--api-base", default=None, help="vLLM API base URL")
     be_p.add_argument("--api-model", default=None, help="vLLM model name")
 
+    # --- lines-edit (hermetic, 0 tokens) ---
+    le_p = sub.add_parser(
+        "lines-edit",
+        help="Apply several --lines ranges to one file, all or nothing",
+    )
+    le_p.add_argument("file", help="Path to the file")
+    le_p.add_argument(
+        "--edits", required=True,
+        help=(
+            "JSON list of line edits. Each item: "
+            "{\"lines\": \"FROM:TO\", \"snippet\": \"...\"} to replace the range, "
+            "or {\"lines\": \"FROM:TO\", \"delete\": true} to remove it. Every "
+            "range is numbered in the file as it is now; ranges may not overlap. "
+            "The merged result is parse-checked once, so a paired open and "
+            "close line can change together. Use '-' for stdin."
+        ),
+    )
+
     # --- multi-edit (model) ---
     me_p = sub.add_parser("multi-edit", help="Apply edits across multiple files")
     me_p.add_argument(
@@ -4365,6 +4541,8 @@ def main():
         cmd_edit(args)
     elif args.command == "batch-edit":
         cmd_batch_edit(args)
+    elif args.command == "lines-edit":
+        cmd_lines_edit(args)
     elif args.command == "job":
         from .batch_cli import cmd_job
         cmd_job(args)
