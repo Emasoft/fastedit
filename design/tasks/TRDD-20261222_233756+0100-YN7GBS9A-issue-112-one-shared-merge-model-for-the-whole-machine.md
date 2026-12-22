@@ -1,10 +1,10 @@
 ---
 trdd-id: YN7GBS9A
 title: Issue 112 one shared merge model for the whole machine
-column: todo
+column: dev
 status: tasked
 created: 2026-12-22T23:37:56+0100
-updated: 2026-12-22T23:53:15+0100
+updated: 2026-12-23T00:58:10+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: feature
@@ -24,8 +24,16 @@ GitHub issue 112. User, 2026-12-22, verbatim: "And have you optimized fastedit t
 ## Approval log
 
 - 2026-12-22T23:37:56+0100 — MANDATE issued by main-agent@fastedit (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
+- 2026-12-23T00:55:02+0100 — column → dev by main-agent@fastedit.
 
 ## STATE — 2026-12-22
 
 - Stuck request: the shared process has a watchdog. After FASTEDIT_MODEL_REQUEST_TIMEOUT_S (default 300) it answers that client with an error and exits, because a running generation cannot be stopped from inside. Waiting clients see the connection close, start a new process and send their request again. A client tries this at most twice, then reports the error; the file is unchanged.
 - Cost of the fallback: an MCP server without the shared process loads the model again for every edit that needs it, because it unloads before it gives up its slot. This is slower than today and only applies when the shared process cannot run.
+- Replaces the retry rule above: the shared process tells a client when its merge starts. If it ends after that, the merge is an error and is never run again anywhere. A merge that was only waiting is sent again, at most 10 times.
+- First measurement, real model, one run on a busy Mac, three CLI edits at once and one more: peak 8098 MB with two copies before, 2276 MB with one copy after; 47.6 s and 27.3 s before, 39.5 s and 15.2 s after. The old code ran first, so a warm disk cache may have helped the new one. The shared process keeps its memory for 5 idle minutes. HTTP merges are no longer limited in number.
+
+## Acceptance checklist
+
+- [ ] several CLI commands and MCP servers at once load one copy of the model, measured with the real model
+- [ ] a stuck or crashing merge does not stop the others and never ends an MCP server; full suite passes
