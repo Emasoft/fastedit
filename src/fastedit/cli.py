@@ -1784,8 +1784,17 @@ def _describe_target_lines(
     a success, and a parse refusal gave no hint that the range was wrong. The
     first and last targeted lines make the mistake visible in the output.
     """
+    # The rows are printed AFTER the file is written. A character the output
+    # stream cannot encode would raise there and turn a saved edit into a
+    # failed exit, and a raw control character could drive the terminal, so
+    # both are shown as escapes.
+    encoding = sys.stdout.encoding or "utf-8"
+
     def show(number: int) -> str:
-        text = original_lines[number - 1].strip()
+        text = "".join(
+            ch if ch.isprintable() else ch.encode("unicode_escape").decode("ascii")
+            for ch in original_lines[number - 1].strip()
+        ).encode(encoding, "backslashreplace").decode(encoding)
         if not text:
             return "(blank)"
         return text if len(text) <= 100 else text[:97] + "..."

@@ -80,3 +80,26 @@ def test_a_long_line_is_shortened(target):
     row = next(ln for ln in r.stdout.splitlines() if ln.startswith("  line 1 was: "))
     assert row.endswith("...")
     assert len(row) == len("  line 1 was: ") + 100
+
+
+def test_a_saved_edit_does_not_fail_on_an_ascii_output(tmp_path, monkeypatch):
+    # The row is printed after the write: an encoding error there would report
+    # a saved edit as failed, and a retried delete would remove another line.
+    monkeypatch.setenv("FASTEDIT_BACKUP_DIR", str(tmp_path / "backups"))
+    monkeypatch.setenv("PYTHONIOENCODING", "ascii")
+    path = tmp_path / "notes.txt"
+    path.write_text("one\ncaf\u00e9\nthree\n", encoding="utf-8")
+    r = _run("edit", str(path), "--lines", "2:2", "--delete")
+    assert r.returncode == 0, r.stderr
+    assert "line 2 was: caf\\xe9" in r.stdout
+    assert path.read_text(encoding="utf-8") == "one\nthree\n"
+
+
+def test_control_characters_are_shown_as_text(tmp_path, monkeypatch):
+    monkeypatch.setenv("FASTEDIT_BACKUP_DIR", str(tmp_path / "backups"))
+    path = tmp_path / "notes.txt"
+    path.write_text("one\nx\x1b[2Jy\nthree\n", encoding="utf-8")
+    r = _run("edit", str(path), "--lines", "2:2", "--snippet", "two")
+    assert r.returncode == 0, r.stderr
+    assert "\x1b" not in r.stdout
+    assert "line 2 was: x\\x1b[2Jy" in r.stdout
