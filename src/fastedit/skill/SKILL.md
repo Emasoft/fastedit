@@ -70,7 +70,7 @@ fastedit edit api.py --replace process --snippet '
 - Keep-marker `# ... existing code ...` (short form `#...`; `// ...` in C-family)
   means "keep the untouched lines that belong here". Without an anchor line that
   matches the original body it is refused, never guessed. A new line that sets `x`
-  replaces the kept line that sets `x`; if it reads `x`, it is added after it.
+  replaces the kept line that sets `x`; if it reads `x`, it is added after it, or refused if unclear.
 - Wrap shape — a couple of real anchor lines plus keep-markers:
 ```bash
 fastedit edit src/app.py --replace handle_request --snippet '

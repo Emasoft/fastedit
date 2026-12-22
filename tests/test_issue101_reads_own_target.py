@@ -191,12 +191,23 @@ def test_validator_refuses_a_merge_that_dropped_the_line():
     "v = a.map(v => v + 1)",
     "v = a.map((k, v) => v + 1)",
     "v = a.map(|v| v + 1)",
+    "v = a.map(function (v) { return v })",
+    "v = apply(a, func(v int) int { return v })",
 ])
 def test_a_name_the_value_declares_itself_is_declined(new_line):
     # `v` may be the loop variable, so neither reading is certain.
     original = "def f(a):\n    v = 0\n    return v\n"
     snippet = f"def f(a):\n    #...\n    {new_line}\n    return v\n"
     assert deterministic_edit(original, snippet) is None
+
+
+@pytest.mark.parametrize("name", ["fn", "func", "fun", "function"])
+def test_calling_a_function_named_like_a_keyword_is_a_read(name):
+    original = "def f(a):\n    x = load(a)\n    return x\n"
+    snippet = f"def f(a):\n    #...\n    x = {name}(x)\n    return x\n"
+    assert deterministic_edit(original, snippet) == (
+        f"def f(a):\n    x = load(a)\n    x = {name}(x)\n    return x\n"
+    )
 
 
 PIPELINE = "def f(data):\n    data = validate(data)\n    return data\n"
