@@ -86,7 +86,7 @@ def test_edits_at_once_never_load_a_second_model(monkeypatch, threads):
             loaded.discard(id(self._own_engine))
         unload(self)
 
-    monkeypatch.setenv("FASTEDIT_SLOT_WAIT_TIMEOUT_S", "20")
+    monkeypatch.setenv("FASTEDIT_SLOT_WAIT_TIMEOUT_S", "10")
     monkeypatch.setattr(model_server, "_build_mlx_engine", Counted)
     monkeypatch.setattr(model_server.SharedEngine, "_unload", slow_unload)
     pool = ModelPool("model")
@@ -132,4 +132,19 @@ def test_a_cancelled_edit_keeps_its_slot_until_its_model_is_unloaded(monkeypatch
             go_on.set()
 
     asyncio.run(scenario())  # Ends after the thread of the merge has ended.
+    acquire_slot("model").release()
+
+
+def test_a_failed_load_can_be_tried_again(monkeypatch):
+    class Broken(FakeEngine):
+        def __init__(self, path):
+            super().__init__(path)
+            if self.built == 1:
+                raise RuntimeError("no such model")
+
+    engine = model_server.SharedEngine("model", Broken)
+    with pytest.raises(RuntimeError, match="no such model"):
+        engine.merge_auto("a", "b")
+    assert engine.merge_auto("a", "b").merged_code == "ab"
+    engine.close()
     acquire_slot("model").release()

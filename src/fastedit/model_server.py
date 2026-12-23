@@ -514,9 +514,10 @@ class SharedEngine:
             self._merging = True
         try:
             if self._own_engine is None:
-                # Not reentrant: the last edit on this pool thread can still
-                # hold its model, until another thread has unloaded it.
-                self._lease = acquire_slot("model", reentrant=False)
+                if self._lease is None:  # Still held when the last load failed.
+                    # Not reentrant: the last edit on this pool thread can
+                    # hold its model, until another thread has unloaded it.
+                    self._lease = acquire_slot("model", reentrant=False)
                 self._own_engine = self._build_engine(self._model_path)
             return self._own_engine.merge_auto(*args, **kwargs)
         finally:

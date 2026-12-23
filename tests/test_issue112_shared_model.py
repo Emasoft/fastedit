@@ -677,8 +677,13 @@ def test_a_full_queue_ends_with_the_time_limit(shared, monkeypatch, answer):
     monkeypatch.setenv("FASTEDIT_MODEL_REQUEST_TIMEOUT_S", "1")
     monkeypatch.setenv("FASTEDIT_SLOT_WAIT_TIMEOUT_S", "1")
 
+    tries = []
+
     class Full(socket.socket):
         def connect(self, _path):
+            tries.append(1)
+            if len(tries) > 30:
+                pytest.fail("the time limit of two seconds does not end the wait")
             assert self.gettimeout()  # Without one, Linux waits here.
             raise answer
 
@@ -691,8 +696,8 @@ def test_a_full_queue_ends_with_the_time_limit(shared, monkeypatch, answer):
 
 def test_a_queue_that_refuses_is_waited_for(shared, monkeypatch):
     """As on macOS: the process started here ends, because another one serves."""
-    monkeypatch.setattr(model_server, "_START_TIMEOUT_S", 0.8)
     _engine().merge_auto("a", "b")
+    monkeypatch.setattr(model_server, "_START_TIMEOUT_S", 0.8)
     until = time.monotonic() + 4
 
     class Refusing(socket.socket):
