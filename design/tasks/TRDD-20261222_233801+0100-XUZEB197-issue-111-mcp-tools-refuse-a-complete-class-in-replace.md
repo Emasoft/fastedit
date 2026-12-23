@@ -1,10 +1,10 @@
 ---
 trdd-id: XUZEB197
 title: Issue 111 MCP tools refuse a complete class in replace
-column: todo
+column: dev
 status: tasked
 created: 2026-12-22T23:38:01+0100
-updated: 2026-12-23T02:04:55+0100
+updated: 2026-12-23T09:47:23+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix
@@ -26,6 +26,7 @@ GitHub issue 111. Use the lost-method comparison of issue 106 instead of refusin
 - 2026-12-22T23:38:01+0100 — MANDATE issued by main-agent@fastedit (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
 - 2026-12-23T01:47:05+0100 — column → dev by main-agent@fastedit.
 - 2026-12-23T02:04:55+0100 — column → todo by main-agent@fastedit.
+- 2026-12-23T09:47:08+0100 — column → dev by main-agent@fastedit.
 
 ## Acceptance checklist
 
@@ -36,3 +37,4 @@ GitHub issue 111. Use the lost-method comparison of issue 106 instead of refusin
 - The library writes a class snippet with methods when no more methods are missing than new. Only the model path still refuses it, and a snippet with methods beside a keep-marker. This replaces decision 51, made by the main agent in TRDD-DNPINT3Q.
 - 462 random class edits in four languages: CLI and library give the same result for 461; one Java edit is refused by the CLI and goes to the model in the library. For a class the success message names a single missing line, because it can be a field.
 - Taken out of the branch again (245b883, reverted in c6e6f9c). Open before it returns: a nested class the snippet leaves out must count as lost; one method dropped and another added is written, which the MCP tools refused before; it needs a proposal, because it reverses decision 51. 437 of the 462 edits are distinct.
+- New rule, replaces the ones above: through the library, a class snippet with methods is written only when every old method and nested type name is still there, and no more other lines are missing than new. A rename stays refused and points to fast_rename. The earlier plan would have written 300 of 1215 random edits that lose a member; the tools refuse all of them today. Prototype outside the repository, 1074 random edits with fields: 219 of 221 complete edits without a rename written, the other two are Elixir with an attribute named fn, cause not checked; none of 585 with a lost method or nested type written, 2 of them went to the model; 39 lost fields refused by the line rule, 30 more edits that lose a field refused for a rename; 6 written that lose a field and add another. Still to do: a proposal; refuse what cannot be compared before the model is asked; the existing tests, 11 of which failed on an earlier draft; comments and docstrings; compare the lines of each nested type on its own; run fast_rename and then the class edit; a function named like a nested method; both skill files and the changelog; line ranges are already in the refusal.

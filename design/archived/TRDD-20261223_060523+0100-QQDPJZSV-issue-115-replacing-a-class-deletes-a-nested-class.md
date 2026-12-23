@@ -1,10 +1,10 @@
 ---
 trdd-id: QQDPJZSV
 title: Issue 115 replacing a class deletes a nested class
-column: dev
-status: tasked
+column: complete
+status: archived
 created: 2026-12-23T06:05:23+0100
-updated: 2026-12-23T09:29:30+0100
+updated: 2026-12-23T09:46:38+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix
@@ -24,6 +24,7 @@ GitHub issue 115. The guard of issue 106 compares only the direct methods of a c
 ## Approval log
 
 - 2026-12-23T06:05:23+0100 — MANDATE issued by main-agent@fastedit (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
+- 2026-12-23T09:46:38+0100 — COMPLETE by main-agent@fastedit. archived as complete (from column dev).
 
 ## STATE — 2026-12-23
 
@@ -37,8 +38,9 @@ GitHub issue 115. The guard of issue 106 compares only the direct methods of a c
 - After aa9528b: no command is recommended when the lost member shares a line with a neighbour, and the refusal says that a moved member or a rename to a name in use needs an edit of its own; the chain of renames works in two edits, tested. The small cases cover Python, two nested classes and one level only. Open: two overloads on one line, of which the symbol map keeps one, still get a delete command.
 - Fourth review, of 536ff57 to e4d7e00 (reports_dev/sonnet-worker/20261223_090556+0100-review-536ff57-head.md): no new written loss. Fixed with tests: a crash and a wrong class name when members share a line, one loss listed twice; the advice says that delete removes whole lines. Left: time doubles with each level of nested classes in which one is renamed to a name in use, 11.5 s at 18 levels; the advice does not see fields or a neighbour of the outer class on the same line; three random edits that 5ddfea4 refused are written, each with a new member in another renamed class.
 - 3885543 could hide a second loss: two classes that each lose a method of one name were listed as one. Fixed: the entry that names more members stays. Checked in all small cases: no lost name is missing from a list, and never fewer losses are listed than there are when no method is new. What stays open is in its own GitHub issue.
+- Merged as pull request 119 at bbe7a68. Full suite there 3986 passed, 0 failed, 41 skipped, 64 deselected. What stays open is GitHub issue 120.
 
 ## Acceptance checklist
 
 - [x] a nested type or a method inside one that the snippet leaves out is refused and named, in the CLI and the MCP tools, with tests
-- [ ] full suite passes, pull request reviewed and merged
+- [x] full suite passes, pull request reviewed and merged
