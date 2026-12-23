@@ -1226,7 +1226,7 @@ minversion = "7.0"
                 "op": "insert_after", "symbol": "dependencies",
                 "snippet": '[dev-dependencies]\npytest = "7.0"\n',
                 "anchor_start_line": 7, "anchor_head": "[dependencies]",
-                "anchor_end_line": 9, "anchor_tail": "",
+                "anchor_end_line": 8, "anchor_tail": 'serde = "1"',
                 "snippet_head": "[dev-dependencies]",
             },
             {
@@ -1238,8 +1238,8 @@ minversion = "7.0"
             },
             {
                 "op": "delete_symbol", "symbol": "package",
-                "start_line": 3, "end_line": 6,
-                "span_head": "[package]", "span_tail": "",
+                "start_line": 3, "end_line": 5,
+                "span_head": "[package]", "span_tail": 'version = "0.5.0"',
             },
         ],
     },

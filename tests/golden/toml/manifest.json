@@ -12,7 +12,7 @@
       "prepend_signature_lines": 0,
       "oracle": {
         "anchor_start_line": 7,
-        "anchor_end_line": 9
+        "anchor_end_line": 8
       },
       "expected": "expected_insert_after_dependencies.toml"
     },
@@ -36,7 +36,7 @@
       "prepend_signature_lines": 0,
       "oracle": {
         "start_line": 3,
-        "end_line": 6
+        "end_line": 5
       },
       "expected": "expected_delete_symbol_package.toml"
     }
