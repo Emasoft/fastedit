@@ -4,7 +4,7 @@ title: Answer the open findings of the review bot on merged pull requests
 column: dev
 status: tasked
 created: 2026-12-23T21:06:02+0100
-updated: 2026-12-23T21:06:04+0100
+updated: 2026-12-23T21:46:21+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix
@@ -35,3 +35,7 @@ User, 2026-12-23: "check the issues open on the github repo by the bots". No ope
 
 - 2026-12-23T21:06:02+0100 — MANDATE issued by main-agent@fastedit (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
 - 2026-12-23T21:06:04+0100 — column → dev by main-agent@fastedit.
+
+## STATE — 2026-12-23
+
+- Correction: the text above and commit 4c59125 say that no test sent a model answer through the real batch route. That is wrong. Two tests of issue 112 in tests/test_issue112_shared_model.py do, for the shared model. None did it for the guards of issue 63. The full suite on 5369d45 had one failure, the 60-second limit of job rollback (issue 110); that part passed when run again, 10 passed.
