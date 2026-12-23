@@ -123,6 +123,24 @@ def delete_symbol(
     )
 
 
+def _indentation(line: str) -> str:
+    return line[:len(line) - len(line.lstrip(" \t"))]
+
+
+def _blank_lines_around(lines: list[str], start: int, end: int) -> tuple[int, int]:
+    """Where the blank lines above ``lines[start:end]`` begin and where those below it end."""
+    while start > 0 and not lines[start - 1].strip():
+        start -= 1
+    while end < len(lines) and not lines[end].strip():
+        end += 1
+    return start, end
+
+
+def _is_last_in_its_block(lines: list[str], start: int, following: int) -> bool:
+    """True when the symbol at *start* is followed by a line with less indentation, or by nothing."""
+    return following >= len(lines) or len(_indentation(lines[following])) < len(_indentation(lines[start]))
+
+
 def move_symbol(
     file_path: str,
     symbol: str,
@@ -146,7 +164,8 @@ def move_symbol(
         MoveResult with the modified code.
 
     Raises:
-        ValueError: If either symbol is not found, or they are the same.
+        ValueError: If either symbol is not found, they are the same, the target
+            is a part of the symbol, or they are on different levels of indentation.
     """
     from ..io_utils import read_source
     from ..split_join import (
@@ -210,51 +229,49 @@ def move_symbol(
             f"Available: {available}"
         )
 
-    # Extract the source symbol's lines (0-indexed, exclusive end)
-    src_start = source_node.line_start - 1
-    src_end = source_node.line_end
+    # The symbol moves without blank lines; the gaps are decided apart (issue #136).
+    src_start, src_end = source_node.line_start - 1, source_node.line_end  # 0-indexed, exclusive end
+    if src_start < target_node.line_start <= target_node.line_end <= src_end:
+        raise ValueError(f"Cannot move '{symbol}' after '{after}', which is a part of it.")
+    # Members of one class can be indented unevenly. Without a named parent the levels can differ, as in an `if` block.
+    same_parent = source_node.parent is not None and source_node.parent == target_node.parent
+    if not same_parent and _indentation(original_lines[src_start]) != _indentation(original_lines[target_node.line_start - 1]):
+        raise ValueError(
+            f"Cannot move '{symbol}' after '{after}': they are on different levels of indentation, and move "
+            "does not change the indentation. Insert the code with `edit --after` and delete the old one."
+        )
+    moved = original_lines[src_start:src_end]
+    above, below = _blank_lines_around(original_lines, src_start, src_end)
+    if _is_last_in_its_block(original_lines, src_start, below):
+        gap, remaining = original_lines[above:src_start], original_lines[:above] + original_lines[src_end:]
+    else:
+        gap, remaining = original_lines[src_end:below], original_lines[:src_start] + original_lines[below:]
 
-    # Include trailing blank line separator if present
-    if src_end < total_lines and original_lines[src_end].strip() == "":
-        src_end += 1
+    target_start, target_end = target_node.line_start - 1, target_node.line_end
+    shift = len(original_lines) - len(remaining)
+    if target_start >= src_end:
+        target_start -= shift
+    if target_end >= src_end:  # also when the target holds the symbol
+        target_end -= shift
+    _, next_line = _blank_lines_around(remaining, target_start, target_end)
+    if not _is_last_in_its_block(remaining, target_start, next_line):
+        gap = remaining[target_end:next_line]
 
-    extracted = original_lines[src_start:src_end]
-
-    # Remove source from original
-    remaining = original_lines[:src_start] + original_lines[src_end:]
-
-    # Recalculate target position in the remaining lines.
-    # The target may have shifted if it was after the source.
-    shift = src_end - src_start
-    tgt_end_0 = target_node.line_end  # 1-indexed end -> 0-indexed exclusive
-    if target_node.line_start > source_node.line_end:
-        tgt_end_0 -= shift
-
-    # Terminate the line preceding the insertion point when it lacks a
-    # terminator: only the file's LAST line can be unterminated
-    # (splitlines(keepends=True) keeps every other line terminated), and
-    # splicing after it would concatenate that line with the moved block's
-    # first line — silent corruption, exit 0 (a file whose final symbol
-    # line carries no newline, then moving a symbol to EOF).
-    if tgt_end_0 > 0 and not remaining[tgt_end_0 - 1].endswith(("\n", "\r")):
-        remaining[tgt_end_0 - 1] += line_ending
-
-    # Ensure blank line separator before inserted code
-    if tgt_end_0 < len(remaining) and remaining[tgt_end_0 - 1].strip() != "" and extracted[0].strip() != "":
-            extracted = [line_ending] + extracted
-
-    # Ensure trailing blank line after inserted code
-    if extracted and extracted[-1].strip() != "":
-        extracted.append(line_ending)
-
-    # Insert after target
-    result_lines = remaining[:tgt_end_0] + extracted + remaining[tgt_end_0:]
+    # Only the last line of a file can lack its line end. Without one the line spliced
+    # below it would be glued to it, exit code 0. The end of the file keeps its state.
+    unterminated = bool(original_lines) and not original_lines[-1].endswith(("\n", "\r"))
+    head, tail = remaining[:target_end], remaining[target_end:]
+    result_lines = [
+        line if line.endswith(("\n", "\r")) else line + line_ending for line in [*head, *gap, *moved, *tail]
+    ]
+    if unterminated:
+        result_lines[-1] = result_lines[-1].rstrip("\r\n")
     merged_code = "".join(result_lines)
     if had_bom:
         merged_code = "﻿" + merged_code
 
     # Calculate new position
-    new_start = tgt_end_0 + 1  # 1-indexed
+    new_start = target_end + len(gap) + 1  # 1-indexed
     new_end = new_start + (source_node.line_end - source_node.line_start)
 
     parse_valid = True
