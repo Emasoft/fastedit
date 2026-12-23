@@ -56,16 +56,11 @@ def test_members_and_classes_keep_the_gaps_of_their_place(tmp_path, symbol, afte
     assert _move(tmp_path, CLASS, symbol, after).merged_code == expected
 
 
-def test_members_with_uneven_indentation_can_be_moved(tmp_path):
-    source = "class K {\n  go() {\n    return 1;\n  }\n    on() {\n      return 2;\n    }\n}\n"
-    moved = _move(tmp_path, source, "K.go", "K.on", "js").merged_code
-    assert moved == "class K {\n    on() {\n      return 2;\n    }\n  go() {\n    return 1;\n  }\n}\n"
-
-
 @pytest.mark.parametrize(("source", "symbol", "after", "reason"), [
     (CLASS, "K.on", "K", "different levels of indentation"), (CLASS + "\n\ndef last():\n    return 6\n", "K.go", "last", "different levels of indentation"),
     (CLASS, "K", "K.go", "is a part of it"), ("if X:\n    def f():\n        return 1\n\n\ndef g():\n    return 2\n", "f", "g", "different levels of indentation"),
-], ids=["method after its class", "method after a function", "class after its method", "function in an if block"])
+    ("class K:\n    def go(self):\n        return 1\n\n    if X:\n        y = 1\n\n        def on(self):\n            return 2\n", "K.on", "K.go", "different levels of indentation"),
+], ids=["method after its class", "method after a function", "class after its method", "function in an if block", "method in an if block of its class"])
 def test_a_move_that_changes_the_meaning_is_refused_and_writes_nothing(tmp_path, monkeypatch, source, symbol, after, reason):
     monkeypatch.setenv("FASTEDIT_BACKUP_DIR", str(tmp_path / "backups"))
     path = tmp_path / "a.py"
@@ -91,4 +86,5 @@ def test_the_advice_of_the_refusal_works(tmp_path, monkeypatch):
     for args in (["delete", str(path), "last"], ["edit", str(path), "--after", "K.go", "--snippet", "def last(self):\n    return 3"]):
         done = subprocess.run([sys.executable, "-m", "fastedit", *args], capture_output=True, text=True, timeout=120, check=False)
         assert done.returncode == 0, done.stderr
+    # The blank lines that delete leaves at the end of the file are issue 144.
     assert path.read_text().rstrip("\n") == "class K:\n    def go(self):\n        return 1\n\n    def last(self):\n        return 3"

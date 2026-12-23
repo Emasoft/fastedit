@@ -233,9 +233,8 @@ def move_symbol(
     src_start, src_end = source_node.line_start - 1, source_node.line_end  # 0-indexed, exclusive end
     if src_start < target_node.line_start <= target_node.line_end <= src_end:
         raise ValueError(f"Cannot move '{symbol}' after '{after}', which is a part of it.")
-    # Members of one class can be indented unevenly. Without a named parent the levels can differ, as in an `if` block.
-    same_parent = source_node.parent is not None and source_node.parent == target_node.parent
-    if not same_parent and _indentation(original_lines[src_start]) != _indentation(original_lines[target_node.line_start - 1]):
+    # Also for two members of one class: one of them can stand in an `if` block, which the parent does not tell.
+    if _indentation(original_lines[src_start]) != _indentation(original_lines[target_node.line_start - 1]):
         raise ValueError(
             f"Cannot move '{symbol}' after '{after}': they are on different levels of indentation, and move "
             "does not change the indentation. Delete it first, then insert its code with `edit --after`."
