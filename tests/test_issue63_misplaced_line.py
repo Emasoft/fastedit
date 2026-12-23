@@ -185,3 +185,23 @@ def test_the_real_batch_path_never_writes_a_misplaced_line():
     refused = batch("a = f(1)\nb = g(2)\nc = h(3)\nd = k(4)\nlog(1)\n")
     assert calls, "the model must have been called, or this test proves nothing"
     assert (refused.merged_code, refused.chunks_rejected) == (ORIGINAL, 1)
+
+
+def test_a_refused_edit_does_not_leave_the_one_before_it_in_a_batch():
+    from fastedit.inference.chunked_merge import BatchEdit, batch_chunked_merge
+    from fastedit.inference.merge import MergeResult
+
+    good = ORIGINAL.replace("a = f(1)", "a = f(10)")
+    answers = {"a = f(10)\n": good, SNIPPET: good + "log(1)\n"}
+    asked = []
+
+    def model(_chunk, snippet, _language):
+        first = next(key for key in answers if snippet.startswith(key.rstrip("\n")))
+        asked.append(first)
+        return MergeResult(answers[first], True, 5, 1.0, 1.0)
+
+    edits = [BatchEdit(snippet=snippet) for snippet in answers]
+    assert batch_chunked_merge(ORIGINAL, edits[:1], "m.py", model, language="python").merged_code == good
+    with pytest.raises(ValueError, match=r"edit\(s\) 1, counting from 0\), so nothing was written"):
+        batch_chunked_merge(ORIGINAL, edits, "m.py", model, language="python")
+    assert set(asked) == set(answers)
