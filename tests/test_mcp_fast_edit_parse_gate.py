@@ -622,3 +622,26 @@ def test_issue111_a_marker_beside_methods_is_still_refused(tmp_path, monkeypatch
     message = _fast_edit(path, snippet)
     assert message.startswith("Error")
     assert path.read_text(encoding="utf-8") == _CLASS
+
+
+def test_issue112_an_http_backend_takes_no_model_slot(tmp_path, monkeypatch):
+    from fastedit.inference.merge import MergeResult
+    from fastedit.resource_hub import acquire_slot
+
+    context = _install_fake_mcp(monkeypatch)
+
+    class Http:
+        def merge_auto(self, _original, _snippet, _language=None):
+            return MergeResult("alpha\nbeta two\ngamma\ndelta\n", True, 1, 1.0, 1.0)
+
+    context.update(backend_kind="llm", backend=Http())
+    monkeypatch.setenv("FASTEDIT_HUB_DIR", str(tmp_path / "hub"))
+    monkeypatch.setenv("FASTEDIT_SLOT_WAIT_TIMEOUT_S", "0.1")
+    path = tmp_path / "a.txt"
+    path.write_text("alpha\nbeta\ngamma\ndelta\n", encoding="utf-8")
+    slot = acquire_slot("model")  # As the shared process does while it is loaded.
+    try:
+        message = asyncio.run(tools_edit.fast_edit(str(path), "alpha\nbeta two\ngamma\ndelta\n"))
+    finally:
+        slot.release()
+    assert path.read_text(encoding="utf-8") == "alpha\nbeta two\ngamma\ndelta\n", message

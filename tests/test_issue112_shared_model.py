@@ -379,3 +379,26 @@ def test_a_later_client_sets_its_own_idle_time(shared, monkeypatch):
     while model_server.socket_path().exists() and time.monotonic() < deadline:
         time.sleep(0.05)
     assert not model_server.socket_path().exists()
+
+
+def test_edits_waiting_for_a_model_that_never_loads_fail_once(shared, monkeypatch):
+    monkeypatch.setenv("FASTEDIT_MODEL_REQUEST_TIMEOUT_S", "1")
+    monkeypatch.setenv("FASTEDIT_SLOT_WAIT_TIMEOUT_S", "1")
+    shared.with_name(shared.name + ".hang").touch()
+    failed = []
+
+    def client():
+        start = time.monotonic()
+        with pytest.raises(ModelRequestError):
+            _engine().merge_auto("a", "b")
+        failed.append(time.monotonic() - start)
+
+    threads = [threading.Thread(target=client) for _ in range(5)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert len(failed) == 5
+    # Two seconds for each edit. Without the common deadline the last one
+    # waits for five loads of one second each, and the starts between them.
+    assert max(failed) < 4.5

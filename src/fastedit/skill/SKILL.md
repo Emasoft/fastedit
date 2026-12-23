@@ -149,7 +149,7 @@ exits 1 before anything is read or written:
 The lock self-releases if the holder crashes; `--force` never bypasses it.
 The stat guard (`file changed on disk since it was read`) covers non-fastedit writers.
 One background process holds the merge model for every CLI command and MCP server, runs one merge at a time and
-exits after 5 idle minutes (`FASTEDIT_MODEL_IDLE_S`). `FASTEDIT_SHARED_MODEL=0` loads it per command instead. Slots under
+exits after 5 idle minutes (`FASTEDIT_MODEL_IDLE_S` of the last edit that used it). `FASTEDIT_SHARED_MODEL=0` loads it per command instead. Slots under
 `~/.fastedit/limits/` cap loaded models (`max_model_instances`, 1) and big-file edits (`max_heavy_jobs`): busy slots queue
 with a stderr line; past `slot_wait_timeout_s` (600s) it exits 1 — raise limits in `~/.fastedit/limits/limits.json`.
 ## Limits & constraints

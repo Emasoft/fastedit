@@ -192,6 +192,19 @@ def _time_limit(connection: socket.socket, what: str, limit: float):
         finished.set()
 
 
+@contextlib.contextmanager
+def _logged(what: str):
+    """Write how long the body took to the log of the process."""
+    start = time.monotonic()
+    try:
+        yield
+    finally:
+        print(
+            f"{time.strftime('%Y-%m-%d %H:%M:%S')} {what} {time.monotonic() - start:.1f}s",
+            file=sys.stderr, flush=True,
+        )
+
+
 def _answer(connection: socket.socket, engine, request: dict[str, Any], limit: float) -> None:
     """Run one merge and send its result, or its error, to the client that asked."""
     with _time_limit(connection, "the merge", limit):
@@ -243,13 +256,14 @@ def serve(model_path: str, build_engine: Callable[[str], Any]) -> int:
                     if engine is None:
                         try:
                             lease = acquire_slot("model")
-                            with _time_limit(connection, "loading the model", limit):
+                            with _time_limit(connection, "loading the model", limit), _logged("load"):
                                 engine = build_engine(model_path)
                         except Exception as e:  # noqa: BLE001 -- reported to the client, which falls back
                             _send(connection, {"unavailable": str(e) or type(e).__name__})
                             return 1
                     _send(connection, {"started": True})
-                    _answer(connection, engine, request, limit)
+                    with _logged("merge"):
+                        _answer(connection, engine, request, limit)
                 except (OSError, ValueError, KeyError):
                     pass  # This client is gone or sent nonsense; the others still wait.
             deadline = time.monotonic() + idle
@@ -269,7 +283,8 @@ def serve(model_path: str, build_engine: Callable[[str], Any]) -> int:
 
 
 def _start_server(model_path: str) -> subprocess.Popen:
-    with open(_run_dir() / "model-server.log", "ab") as log:
+    # Only the log of the newest process is kept.
+    with open(_run_dir() / "model-server.log", "wb") as log:
         return subprocess.Popen(
             [sys.executable, "-m", "fastedit.model_server", model_path],
             stdin=subprocess.DEVNULL, stdout=log, stderr=log,
@@ -317,17 +332,21 @@ def _request(model_path: str, args: tuple, kwargs: dict[str, Any]) -> dict[str, 
         "identity": _identity(model_path), "args": args, "kwargs": kwargs,
         "idle": _idle_seconds(), "limit": limit,
     }
+    # For all tries together: a model that hangs on every load must not hold a
+    # waiting edit for one time limit after another.
     wait = load_limits().slot_wait_timeout_s + limit
+    deadline = time.monotonic() + wait
     replaced = False
     for _attempt in range(_ATTEMPTS):
         started = False
         try:
             with _connect(model_path) as connection:
-                connection.settimeout(wait)
+                connection.settimeout(max(deadline - time.monotonic(), 0.01))
                 _send(connection, message)
                 reply = _receive(connection)
                 if reply.get("started"):
                     started = True
+                    connection.settimeout(limit + _READ_TIMEOUT_S)
                     reply = _receive(connection)
         except TimeoutError as e:
             raise ModelRequestError(f"no answer from the shared model after {wait:g}s") from e
