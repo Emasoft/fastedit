@@ -8,11 +8,14 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 
+import anyio
 import pytest
 
 from fastedit import model_server
 from fastedit.inference.merge import MergeResult
+from fastedit.mcp import server
 from fastedit.mcp.server import ModelPool
+from fastedit.model_server import ModelRequestError
 from fastedit.resource_hub import SlotWaitTimeout, acquire_slot
 
 
@@ -147,4 +150,76 @@ def test_a_failed_load_can_be_tried_again(monkeypatch):
         engine.merge_auto("a", "b")
     assert engine.merge_auto("a", "b").merged_code == "ab"
     engine.close()
+    acquire_slot("model").release()
+
+
+def test_a_call_cancelled_at_every_await_still_unloads_its_model():
+    """As the MCP library cancels: the unload is still queued at the next await."""
+    go_on = threading.Event()
+
+    async def scenario():
+        server._UNLOADER.submit(go_on.wait, 10)
+        with anyio.CancelScope() as scope:
+            async with ModelPool("model").acquire() as engine:
+                await asyncio.to_thread(engine.merge_auto, "a", "b")
+                scope.cancel()
+        assert scope.cancelled_caught
+        go_on.set()
+
+    asyncio.run(scenario())
+    acquire_slot("model").release()
+
+
+def test_no_merge_starts_while_the_model_is_unloaded(monkeypatch):
+    """The thread of a cancelled call can be between two chunks at that time."""
+    unloading, go_on = threading.Event(), threading.Event()
+    unload = model_server.SharedEngine._unload
+
+    def slow_unload(self):
+        unloading.set()
+        go_on.wait(10)
+        unload(self)
+
+    engine = model_server.SharedEngine("model", FakeEngine)
+    engine.merge_auto("a", "b")
+    monkeypatch.setattr(model_server.SharedEngine, "_unload", slow_unload)
+    thread = threading.Thread(target=engine.close)
+    thread.start()
+    assert unloading.wait(10)
+    try:
+        with pytest.raises(ModelRequestError, match="this edit has ended"):
+            engine.merge_auto("a", "b")
+    finally:
+        go_on.set()
+        thread.join()
+    acquire_slot("model").release()
+
+
+def test_an_edit_that_ended_while_it_waited_for_the_slot_loads_nothing(monkeypatch):
+    waiting, outcome = threading.Event(), []
+    acquire = model_server.acquire_slot
+
+    def announced(*args, **kwargs):
+        waiting.set()
+        return acquire(*args, **kwargs)
+
+    monkeypatch.setattr(model_server, "acquire_slot", announced)
+    monkeypatch.setenv("FASTEDIT_SLOT_WAIT_TIMEOUT_S", "10")
+    engine = model_server.SharedEngine("model", FakeEngine)
+
+    def merge():
+        try:
+            outcome.append(engine.merge_auto("a", "b"))
+        except ModelRequestError as e:
+            outcome.append(str(e))
+
+    slot = acquire_slot("model")
+    thread = threading.Thread(target=merge)
+    thread.start()
+    assert waiting.wait(10)
+    engine.close()
+    slot.release()
+    thread.join()
+    assert outcome == ["this edit has ended, so its merge does not run"]
+    assert FakeEngine.built == 0
     acquire_slot("model").release()

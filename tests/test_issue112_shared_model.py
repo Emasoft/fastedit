@@ -697,7 +697,7 @@ def test_a_full_queue_ends_with_the_time_limit(shared, monkeypatch, answer):
 def test_a_queue_that_refuses_is_waited_for(shared, monkeypatch):
     """As on macOS: the process started here ends, because another one serves."""
     _engine().merge_auto("a", "b")
-    monkeypatch.setattr(model_server, "_START_TIMEOUT_S", 0.8)
+    monkeypatch.setattr(model_server, "_START_TIMEOUT_S", 2)
     until = time.monotonic() + 4
 
     class Refusing(socket.socket):
@@ -714,6 +714,18 @@ def test_a_queue_that_refuses_is_waited_for(shared, monkeypatch):
     assert OwnEngine.built == 0
 
 
+def test_a_process_that_cannot_be_reached_is_not_waited_for(shared, monkeypatch):
+    """It holds the lock, but its socket is not where this client looks."""
+    monkeypatch.setenv("FASTEDIT_MODEL_REQUEST_TIMEOUT_S", "10")
+    monkeypatch.setattr(model_server, "_START_TIMEOUT_S", 1)
+    ended = subprocess.Popen([sys.executable, "-c", ""])
+    ended.wait()
+    monkeypatch.setattr(model_server, "_start_server", lambda _path: ended)
+    engine = _engine()
+    assert engine.merge_auto("a", "b").merged_code == "aown"
+    engine.close()
+
+
 def test_the_identity_covers_all_code_the_engine_imports():
     """Read from the source, so that imports inside functions count as well."""
     package = Path(model_server.__file__).parent
@@ -724,6 +736,10 @@ def test_the_identity_covers_all_code_the_engine_imports():
             continue
         used.add(name)
         for node in ast.walk(ast.parse((package / name).read_text(encoding="utf-8"))):
+            names = [alias.name for alias in node.names] if isinstance(node, ast.Import) else []
+            if isinstance(node, ast.ImportFrom) and not node.level:
+                names = [node.module]
+            assert not [n for n in names if n.split(".")[0] == "fastedit"], "not followed here"
             if isinstance(node, ast.ImportFrom) and node.level:
                 base = (package / name).parents[node.level - 1].joinpath(*(node.module or "").split("."))
                 files = [base.with_suffix(".py"), *(base / f"{alias.name}.py" for alias in node.names)]

@@ -395,7 +395,9 @@ def _connect(model_path: str, budget: float) -> socket.socket:
         except (BlockingIOError, TimeoutError):
             connection.close()
             busy = True
-        except (FileNotFoundError, ConnectionRefusedError):
+        except FileNotFoundError:
+            connection.close()
+        except ConnectionRefusedError:
             connection.close()
             # macOS refuses when the queue is full. A process started here
             # then ends with 0, because another one serves.
@@ -501,6 +503,24 @@ class SharedEngine:
         self._merging = self._closed = False
 
     def merge_auto(self, *args, **kwargs):
+        with self._state:
+            # The thread of a cancelled MCP call goes on with its next chunk.
+            self._refuse_when_closed()
+            self._merging = True
+        try:
+            return self._merge(args, kwargs)
+        finally:
+            with self._state:
+                self._merging = False
+                closed = self._closed
+            if closed:
+                self._unload()
+
+    def _refuse_when_closed(self) -> None:
+        if self._closed:
+            raise ModelRequestError("this edit has ended, so its merge does not run")
+
+    def _merge(self, args: tuple, kwargs: dict[str, Any]):
         if self._own_engine is None and shared_model_enabled():
             try:
                 return self._merge_shared(args, kwargs)
@@ -510,22 +530,14 @@ class SharedEngine:
                     f"this process.",
                     file=sys.stderr,
                 )
-        with self._state:
-            self._merging = True
-        try:
-            if self._own_engine is None:
-                if self._lease is None:  # Still held when the last load failed.
-                    # Not reentrant: the last edit on this pool thread can
-                    # hold its model, until another thread has unloaded it.
-                    self._lease = acquire_slot("model", reentrant=False)
-                self._own_engine = self._build_engine(self._model_path)
-            return self._own_engine.merge_auto(*args, **kwargs)
-        finally:
-            with self._state:
-                self._merging = False
-                closed = self._closed
-            if closed:
-                self._unload()
+        if self._own_engine is None:
+            if self._lease is None:  # Still held when the last load failed.
+                # Not reentrant: the last edit on this pool thread can
+                # hold its model, until another thread has unloaded it.
+                self._lease = acquire_slot("model", reentrant=False)
+            self._refuse_when_closed()  # The wait for the slot can be long.
+            self._own_engine = self._build_engine(self._model_path)
+        return self._own_engine.merge_auto(*args, **kwargs)
 
     def _merge_shared(self, args: tuple, kwargs: dict[str, Any]):
         from .inference.merge import MergeResult
@@ -539,10 +551,11 @@ class SharedEngine:
         return MergeResult(**reply["result"])
 
     def close(self) -> None:
-        """Unload a model this process loaded itself, then give the slot back.
+        """End the edit: unload a model this process loaded, then free the slot.
 
         A cancelled MCP call closes while its merge still runs in a thread.
-        That merge then unloads the model when it ends.
+        That merge then unloads the model when it ends. No merge starts after
+        this, so nothing uses the model while it is unloaded.
         """
         with self._state:
             self._closed = True

@@ -67,7 +67,10 @@ class ModelPool:
             yield engine
         finally:
             # Frees a model this server had to load itself; seconds of work.
-            await asyncio.get_running_loop().run_in_executor(_UNLOADER, engine.close)
+            # A cancelled call is cancelled again at every await. Without the
+            # shield that would take a waiting unload out of the queue, and the
+            # server would keep the model and its slot until it ends.
+            await asyncio.shield(asyncio.wrap_future(_UNLOADER.submit(engine.close)))
 
 
 @contextlib.asynccontextmanager
