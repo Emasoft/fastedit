@@ -4,7 +4,7 @@ title: Issue 115 replacing a class deletes a nested class
 column: dev
 status: tasked
 created: 2026-12-23T06:05:23+0100
-updated: 2026-12-23T07:46:07+0100
+updated: 2026-12-23T07:58:01+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix
@@ -32,6 +32,7 @@ GitHub issue 115. The guard of issue 106 compares only the direct methods of a c
 - Corrected figures: 717 CLI runs lost a member and were written before; 438 of them are refused now, 204 are renames, 75 lose one beside an unrelated new one. The comparison calls a snippet complete by nearly the same count as the guard, so it only shows that snippets that keep every name are not refused. Overloads were compared in six languages, nested types in nine. The MCP tools refuse a snippet that holds a method before the guard; tests cover an inner method and a setter there. Full suite at 31a65f6: 3961 passed, 0 failed, 41 skipped, 64 deselected.
 - Review of pull request 119: nested classes with one name were compared by position, so swapping two branches was refused. They are compared as one group (4c88036). That commit opened a hole, found by rereading and closed in the next one: a renamed nested class hid a method lost in another. A renamed nested type must now keep its members too. 667 random edits with same-named nested classes and an id per member: no complete edit refused (31a65f6 refused 2), 196 of 373 losses written (31a65f6 185): a member lost in one class and a new one in another of the same name reads as a rename.
 - Second review, by a Sonnet subagent, of 4c88036 and 5ddfea4 (reports_dev/sonnet-worker/20261223_073127+0100-review-088ec21-5ddfea4.md). Fixed with tests: one new method could stand for two lost ones when two nested classes were renamed; a chain of renames was refused; many renamed nested classes took minutes; a C or C++ field of a struct type counted as a nested type; a namesake on the same line hid a nested type; the refusal recommended a delete that cannot find the member, it now gives the lines. The members are worked out in one pass per file. Not fixed: types that fastedit does not list (C++ enum and union, Java and C# record, C# enum). Two nested classes that swap their names are refused.
+- 1979f75 compared all nested classes at once after a rename, so a new method in the renamed class hid one lost in a class that stayed; 5ddfea4 had refused that. Fixed: when a name is missing from the whole, a class whose name stays is compared alone. All 33824 small cases (two nested classes with up to two methods, any snippet with up to two) were run on four versions: no loss is written that 5ddfea4 or 1979f75 refused, and none at all without a new method; 112 complete ones are refused, all move a method between nested classes that keep their names. The C and C++ rule is limited to the inside of a class: at the top level it had taken forward declarations away as symbols. Open: two classes on one line, where the symbol map drops a second method of the same name; a renamed nested class is named as lost too when the number of classes drops.
 
 ## Acceptance checklist
 

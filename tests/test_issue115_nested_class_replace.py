@@ -129,11 +129,13 @@ def test_a_renamed_nested_class_does_not_hide_a_lost_method(edit):
 @pytest.mark.parametrize(("original", "snippet", "lost"), [
     (_py(_inner(M, K), _inner(M, K, name="On")), _py(_inner(M, K, name="X"), _inner(M, name="Y")), "C.In.k (1 of 2)"),
     (_py(_inner(M, K), _inner(K, name="Out")), _py(_inner(M, name="Out"), _inner(K, name="Out")), "C.In.k (1 of 2)"),
-], ids=["two renames", "to a name in use"])
+    (_py(_inner(M), _inner(M, K, name="On")), _py(_inner(M, K.replace("k(", "z("), name="X"), _inner(M, name="On")), "C.On.k"),
+], ids=["two renames", "to a name in use", "new one in the renamed class"])
 def test_one_method_does_not_stand_for_two(edit, original, snippet, lost):
     done, written = edit(original, snippet)
     assert done.returncode == 1
     assert f"leaves out {lost}, so" in done.stderr
+    assert ("--lines FROM:TO" in done.stderr) == ("of 2" in lost)
     assert written == original
 
 
@@ -152,6 +154,13 @@ def test_a_field_that_mentions_a_type_is_not_a_nested_type(edit, name, original,
     done, written = edit(original, snippet, name)
     assert done.returncode == 0, done.stderr
     assert written == snippet
+
+
+def test_a_forward_declaration_is_still_a_symbol(tmp_path):
+    path = tmp_path / "a.hpp"
+    path.write_text("class Foo;\n\nint go() {\n  return 1;\n}\n", encoding="utf-8")
+    subprocess.run([sys.executable, "-m", "fastedit", "delete", str(path), "Foo"], check=True, timeout=120)
+    assert "Foo" not in path.read_text(encoding="utf-8")
 
 
 @pytest.mark.parametrize(("name", "original", "snippet", "lost"), [
@@ -173,7 +182,7 @@ def test_lines_are_named_when_delete_cannot_find_the_member(edit):
 
 
 def test_many_nested_classes_are_compared_in_one_pass(tmp_path):
-    """Not once per class: 3000 took minutes that way."""
+    """Not once per class: 1600 took 32 seconds that way."""
     from fastedit.inference.ast_utils import get_ast_map_from_source
     from fastedit.inference.chunked_merge import _refuse_lost_methods
 
