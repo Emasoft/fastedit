@@ -4,7 +4,7 @@ title: Issue 112 one shared merge model for the whole machine
 column: dev
 status: tasked
 created: 2026-12-22T23:37:56+0100
-updated: 2026-12-23T01:47:04+0100
+updated: 2026-12-23T02:04:52+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: feature
@@ -36,6 +36,7 @@ GitHub issue 112. User, 2026-12-22, verbatim: "And have you optimized fastedit t
 - Memory: three MCP servers idle after one edit each, 6320 MB with three copies before, 2373 MB with one copy now, 152 MB after an idle time of 25 s. CLI, new code first: peak 8039 MB before, 2444 MB now.
 - Time, busy Mac, load 100 to 250: three CLI edits at once 87.3 s before and 57.4 s now, in the first run 47.6 s and 39.5 s. Three MCP edits at once 40 to 76 s before, 63 to 72 s now. One MCP edit 13.4 and 20.3 s before, 9.9 and 48.7 s now. Starting and connecting costs 0.1 to 0.3 s; the rest is importing and loading the model, which varies with the load. The 48.7 s run was not explained.
 - Five pairs timed by phase, load about 107: import and load took 9.8 to 18.1 s in the own process (middle 15.6) and 9.9 to 16.1 s in the shared one (middle 13.6), plus 0.1 to 0.4 s to start it. This replaces the sentence above about the cost; earlier only two of four pairs had been read.
+- Correction of the phase timings: 13.6 s already includes the start; import and load alone have a middle value of 13.5 s.
 
 ## Acceptance checklist
 
