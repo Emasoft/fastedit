@@ -16,6 +16,7 @@ import itertools
 import math
 import os
 import re
+import textwrap
 from collections import Counter
 
 from ..lang_attributes import format_for_path
@@ -792,6 +793,67 @@ def _class_lines(
             pieces.append(text(lines[holder.line_end - 1].encode()[holder.end_col:]))
         others.setdefault(path, Counter()).update(p for p in pieces if _says_something(p))
     return heads, others, in_methods
+
+
+# A second method of the same name takes the place of the first here, whatever
+# its parameters. In other languages it can be an overload.
+_REDEFINING_LANGUAGES = frozenset({"python", "ruby", "javascript"})
+
+_LEADING_DECORATORS = re.compile(r"\s*(?:@[\w.]+(?:\([^()]*\))?\s*)*")
+
+
+def _misplaced_member(original: str, edited: str, snippet: str, language: str | None) -> str | None:
+    """What is wrong with the members of a class after a text match (issue #121).
+
+    With the members in another order, the match keeps an old one and adds the
+    new one. And it can put a line into a nested class, which ends that class
+    before its last methods. A setter or an overload has another definition line
+    than the member it joins, so it is no double.
+    """
+    def members(text: str) -> tuple[Counter, Counter]:
+        text = normalize_bare_cr_for_ast(textwrap.dedent(text))
+        nodes = get_ast_map_from_source(text, "", language) or []
+        head = next((n for n in nodes if n.parent is None), None)
+        if head is None:
+            return Counter(), Counter()
+        lines, inside = split_lines(text), _members_by_class(nodes)
+        _heads, others, _in_methods = _class_lines(lines, head, inside)
+        by_name: Counter = Counter()
+        # A decorator or a label such as `public:` can stand before each member.
+        by_line = Counter(
+            (path, line) for path, of_type in others.items() for line in of_type.elements()
+            if not line.startswith(("@", "[", "#")) and not line.endswith(":")
+        )
+        todo = [("", head)]
+        while todo:
+            path, holder = todo.pop()
+            for n in inside.get(id(holder), []):
+                if n.kind not in ("class", "method"):
+                    continue
+                by_name[f"{path}.{n.name}"] += 1
+                definition: list[str] = []  # From the first decorator to the line of the name.
+                for line in lines[n.line_start - 1:n.line_end]:
+                    decorators = _LEADING_DECORATORS.match(line).group()
+                    rest = line[len(decorators):]
+                    at = re.search(rf"\b{re.escape(n.name)}\b", rest)
+                    if at and language in _REDEFINING_LANGUAGES:
+                        rest = rest[:at.end()]
+                    definition.append((decorators + rest).strip())
+                    if at:
+                        break
+                by_line[(path, " ".join(definition))] += 1
+                if n.kind == "class":
+                    todo.append((f"{path}.{n.name}", n))
+        return by_name, by_line
+
+    (old, old_lines), (new, new_lines), (got, got_lines) = map(members, (original, snippet, edited))
+    for name in old | new:
+        if got[name] < max(old[name], new[name]):
+            return f"{name[1:]!r} would leave its class"
+    for key, count in got_lines.items():
+        if count > max(old_lines[key], new_lines[key]):
+            return f"{key[1]!r} would be there twice"
+    return None
 
 
 def _refuse_lost_methods(
@@ -4725,6 +4787,19 @@ def chunked_merge(
                 prepend_signature_lines=prepend_signature_lines,
                 refusals=refusals,
             )
+            if (
+                edited is not None
+                and target_node.kind in _SNIPPET_HEAD_KINDS - {"function", "method"}
+                and not any(_is_marker_line(ln) for ln in split_lines(snippet))
+                and _deterministic_result_is_faithful(
+                    original_func, edited, snippet, prepend_signature_lines,
+                )
+                and _misplaced_member(original_func, edited, snippet, language)
+            ):
+                _refuse_lost_methods(
+                    target_node, ast_nodes, snippet, file_path, language, original=original_code,
+                )
+                edited = None
             if refusals:
                 # The model cannot know which of the two edits was meant either.
                 raise ValueError(
