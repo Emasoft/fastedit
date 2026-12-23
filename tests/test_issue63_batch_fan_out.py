@@ -8,13 +8,17 @@ from types import SimpleNamespace
 
 import pytest
 
+from fastedit.inference import chunked_merge as chunked_merge_module
 from fastedit.inference.ast_utils import ChunkedMergeResult, batch_edit_key_error
 from fastedit.inference.chunked_merge import (
+    BatchEdit,
     _finish_documented_replace,
     _guard_snippet_fan_out,
     _refuse_snippet_fan_out,
+    batch_chunked_merge,
     chunked_merge,
 )
+from fastedit.inference.merge import MergeResult
 
 ORIGINAL = "a = f(1)\nb = g(2)\nc = h(3)\n"
 
@@ -50,8 +54,24 @@ def test_snippet_line_written_once_passes():
     _refuse_snippet_fan_out(ORIGINAL, "a = f(10)\n", "a = f(10)\nb = g(2)\nc = h(3)\n")
 
 
-def test_chunked_merge_is_guarded():
-    assert hasattr(chunked_merge, "__wrapped__")
+def _merge_alone(model):
+    return chunked_merge(ORIGINAL, "a = f(10)\n", "m.py", model, language="python")
+
+
+def _merge_in_a_batch(model):
+    return batch_chunked_merge(ORIGINAL, [BatchEdit(snippet="a = f(10)\n")], "m.py", model, language="python")
+
+
+@pytest.mark.parametrize("merge", [_merge_alone, _merge_in_a_batch])
+def test_the_real_merge_asks_both_guards(monkeypatch, merge):
+    """Only the model is a stand-in, so a merge that loses its guards fails here."""
+    asked = []
+    for name in ("_refuse_snippet_fan_out", "_refuse_misplaced_snippet_line"):
+        monkeypatch.setattr(chunked_merge_module, name, lambda *_, name=name: asked.append(name))
+    merged = ORIGINAL.replace("a = f(1)", "a = f(10)")
+    result = merge(lambda *_: MergeResult(merged, True, 5, 1.0, 1.0))
+    assert result.merged_code == merged
+    assert asked == ["_refuse_snippet_fan_out", "_refuse_misplaced_snippet_line"]
 
 
 @pytest.mark.parametrize("tokens", [5, 0])
