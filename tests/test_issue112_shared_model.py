@@ -34,6 +34,8 @@ FAKE_SERVER = textwrap.dedent('''
             if os.environ.get("FAKE_LOAD_ERROR"):
                 raise RuntimeError("no such model")
             note("load")
+            if os.path.exists(log + ".hang"):
+                time.sleep(60)
         def merge_auto(self, original, snippet, language=None):
             note("start")
             if snippet == "hang":
@@ -207,7 +209,7 @@ def test_any_socket_error_after_the_start_is_final(shared, monkeypatch, error):
     assert OwnEngine.built == 0
 
 
-def test_an_http_backend_does_not_wait_for_the_shared_model(shared, tmp_path, monkeypatch):
+def test_an_http_backend_does_not_wait_for_the_shared_model(shared, monkeypatch, capsys):
     from fastedit import cli
 
     class Http:
@@ -219,6 +221,7 @@ def test_an_http_backend_does_not_wait_for_the_shared_model(shared, tmp_path, mo
     monkeypatch.setenv("FASTEDIT_SLOT_WAIT_TIMEOUT_S", "0.1")
     with pytest.raises(SystemExit), cli._model_merge_window(None) as merge_fn:
         merge_fn("a", "b")
+    assert "reached the HTTP backend" in capsys.readouterr().err
 
 
 def test_a_model_that_does_not_load_falls_back_to_this_process(shared, monkeypatch, capsys):
@@ -355,3 +358,24 @@ def test_the_mcp_pool_reaches_the_shared_model_only_for_a_merge(shared):
     results = asyncio.run(scenario())
     assert [r.merged_code for r in results] == ["a1None", "a2None"]
     assert len(_events(shared, "load")) == 1
+
+
+def test_a_model_that_hangs_while_loading_is_stopped(shared, monkeypatch):
+    monkeypatch.setenv("FASTEDIT_MODEL_REQUEST_TIMEOUT_S", "1")
+    hang = shared.with_name(shared.name + ".hang")
+    hang.touch()
+    with pytest.raises(ModelRequestError, match="loading the model took longer than 1s"):
+        _engine().merge_auto("a", "b")
+    hang.unlink()
+    assert _engine().merge_auto("a", "b").merged_code == "abNone"
+    assert OwnEngine.built == 0
+
+
+def test_a_later_client_sets_its_own_idle_time(shared, monkeypatch):
+    _engine().merge_auto("a", "b")  # Started with 20 idle seconds.
+    monkeypatch.setenv("FASTEDIT_MODEL_IDLE_S", "0.5")
+    _engine().merge_auto("a", "b")
+    deadline = time.monotonic() + 10
+    while model_server.socket_path().exists() and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert not model_server.socket_path().exists()

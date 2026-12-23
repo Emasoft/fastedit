@@ -28,7 +28,7 @@ All notable changes to FastEdit are documented in this file. Format: [Keep a Cha
 ### Changed
 - **One merge model for the whole machine (#112):** every CLI command that needed the model loaded its own copy, and an MCP server kept its copy for as long as it ran, outside the limit on loaded models. The first merge that needs the model now starts one background process, and all CLI commands and MCP servers of the user share it through a private local socket.
   - It runs one merge at a time and exits after 5 idle minutes. Until then it keeps the memory of one model, also after a single CLI command, which used to free it at once.
-  - A merge that takes longer than 5 minutes, or that ends the process, is an error for that edit only. Waiting edits go on with a new process.
+  - A merge or a model load that takes longer than 5 minutes, or that ends the process, is an error for that edit only. Waiting edits go on with a new process.
   - An MCP server no longer loads the model for an edit that does not need it. `FASTEDIT_POOL_SIZE` is ignored.
   - The default of `max_model_instances` is 1 instead of 2. It no longer counts edits that use an HTTP backend, so their number is not limited.
   - Without the shared process (Windows, `FASTEDIT_SHARED_MODEL=0`, or when it cannot start), the model is loaded in the process that needs it. An MCP server then unloads it after each edit, which is slower than before.

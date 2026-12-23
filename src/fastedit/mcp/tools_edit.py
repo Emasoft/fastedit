@@ -21,6 +21,8 @@ from ..inference.chunked_merge import (
 )
 from ..io_utils import UnsupportedEncodingError, read_source
 from ..lang_attributes import DocxError, build_docx_bytes, read_docx
+from ..model_server import ModelRequestError
+from ..resource_hub import SlotWaitTimeout
 from ..update_check import get_update_notice_async
 from ..write_gates import (
     _all_chunks_rejected,
@@ -352,7 +354,7 @@ async def fast_edit(
                     replace=replace or None,
                     preserve_siblings=preserve_siblings,
                 )
-        except ValueError as e:
+        except (ValueError, ModelRequestError, SlotWaitTimeout) as e:
             return f"Error: {e}"
 
         tok_per_sec = (
@@ -564,7 +566,7 @@ async def fast_batch_edit(
                     file_path=file_path,
                     language=language,
                 )
-        except ValueError as e:
+        except (ValueError, ModelRequestError, SlotWaitTimeout) as e:
             return f"Error: {e}"
 
         tok_per_sec = (
@@ -762,7 +764,7 @@ async def fast_multi_edit(
                         file_path=fp,
                         language=language,
                     )
-            except ValueError as e:
+            except (ValueError, ModelRequestError, SlotWaitTimeout) as e:
                 # Refuse this target only: returning here dropped the report
                 # of the targets already written.
                 results.append(f"{fp}: {e} — file unchanged")

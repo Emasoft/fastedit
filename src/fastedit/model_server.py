@@ -6,9 +6,10 @@ the model starts one background process. The CLI and all MCP servers send
 their merges to it over a private Unix socket.
 
 * One merge at a time. Clients wait in the listen queue of the socket.
-* It exits after ``FASTEDIT_MODEL_IDLE_S`` seconds without a merge (300).
-* A running generation cannot be stopped from inside. A merge that takes
-  longer than ``FASTEDIT_MODEL_REQUEST_TIMEOUT_S`` (300) gets an error and ends
+* It exits after ``FASTEDIT_MODEL_IDLE_S`` seconds without a merge (300). The
+  last merge sets the time.
+* A running generation cannot be stopped from inside. A merge, or a load of
+  the model, that takes longer than ``FASTEDIT_MODEL_REQUEST_TIMEOUT_S`` (300) gets an error and ends
   the process. Waiting clients see the connection close and start a new one.
 * It holds a model slot of :mod:`fastedit.resource_hub` while the model is
   loaded, so it counts in ``max_model_instances``.
@@ -83,6 +84,10 @@ def _seconds(name: str, default: float) -> float:
     if value <= 0:
         raise ValueError(f"{name} must be positive, got {raw!r}")
     return value
+
+
+def _idle_seconds() -> float:
+    return _seconds("FASTEDIT_MODEL_IDLE_S", 300.0)
 
 
 def shared_model_enabled() -> bool:
@@ -164,8 +169,9 @@ def _client_is_gone(connection: socket.socket) -> bool:
     return bool(readable) and connection.recv(1, socket.MSG_PEEK) == b""
 
 
-def _answer(connection: socket.socket, engine, request: dict[str, Any], limit: float) -> None:
-    """Run one merge. Ends the whole process when it takes longer than *limit*."""
+@contextlib.contextmanager
+def _time_limit(connection: socket.socket, what: str, limit: float):
+    """End the whole process, after telling the client, when the body takes too long."""
     finished = threading.Event()
 
     def watch() -> None:
@@ -173,7 +179,7 @@ def _answer(connection: socket.socket, engine, request: dict[str, Any], limit: f
             return
         with contextlib.suppress(OSError):
             _send(connection, {
-                "error": f"the merge took longer than {limit:g}s and was stopped "
+                "error": f"{what} took longer than {limit:g}s and was stopped "
                          f"(FASTEDIT_MODEL_REQUEST_TIMEOUT_S raises the limit)",
                 "type": "timeout",
             })
@@ -181,19 +187,25 @@ def _answer(connection: socket.socket, engine, request: dict[str, Any], limit: f
 
     threading.Thread(target=watch, daemon=True).start()
     try:
-        result = engine.merge_auto(*request["args"], **request["kwargs"])
-        reply = {"result": dataclasses.asdict(result)}
-    except Exception as e:  # noqa: BLE001 -- the error belongs to the client that asked
-        reply = {"error": str(e) or type(e).__name__, "type": type(e).__name__}
+        yield
     finally:
         finished.set()
+
+
+def _answer(connection: socket.socket, engine, request: dict[str, Any], limit: float) -> None:
+    """Run one merge and send its result, or its error, to the client that asked."""
+    with _time_limit(connection, "the merge", limit):
+        try:
+            result = engine.merge_auto(*request["args"], **request["kwargs"])
+            reply = {"result": dataclasses.asdict(result)}
+        except Exception as e:  # noqa: BLE001 -- the error belongs to the client that asked
+            reply = {"error": str(e) or type(e).__name__, "type": type(e).__name__}
     _send(connection, reply)
 
 
 def serve(model_path: str, build_engine: Callable[[str], Any]) -> int:
     """Answer merges until idle. Returns at once when another process already serves."""
-    idle = _seconds("FASTEDIT_MODEL_IDLE_S", 300.0)
-    limit = _seconds("FASTEDIT_MODEL_REQUEST_TIMEOUT_S", 300.0)
+    idle = _idle_seconds()
     identity = _identity(model_path)
     lock = os.open(_run_dir() / "model-server.lock", os.O_RDWR | os.O_CREAT, 0o600)
     try:
@@ -227,10 +239,12 @@ def serve(model_path: str, build_engine: Callable[[str], Any]) -> int:
                         return 0
                     if _client_is_gone(connection):
                         continue
+                    idle, limit = float(request["idle"]), float(request["limit"])
                     if engine is None:
                         try:
                             lease = acquire_slot("model")
-                            engine = build_engine(model_path)
+                            with _time_limit(connection, "loading the model", limit):
+                                engine = build_engine(model_path)
                         except Exception as e:  # noqa: BLE001 -- reported to the client, which falls back
                             _send(connection, {"unavailable": str(e) or type(e).__name__})
                             return 1
@@ -296,8 +310,14 @@ def _request(model_path: str, args: tuple, kwargs: dict[str, Any]) -> dict[str, 
     ``ModelServerUnavailable`` means that the merge never ran, so the caller
     may run it. Every other failure is a ``ModelRequestError``.
     """
-    message = {"identity": _identity(model_path), "args": args, "kwargs": kwargs}
-    wait = load_limits().slot_wait_timeout_s + _seconds("FASTEDIT_MODEL_REQUEST_TIMEOUT_S", 300.0)
+    limit = _seconds("FASTEDIT_MODEL_REQUEST_TIMEOUT_S", 300.0)
+    # The process can outlive the client that started it, so every client
+    # sends its own settings. The last merge sets the idle time.
+    message = {
+        "identity": _identity(model_path), "args": args, "kwargs": kwargs,
+        "idle": _idle_seconds(), "limit": limit,
+    }
+    wait = load_limits().slot_wait_timeout_s + limit
     replaced = False
     for _attempt in range(_ATTEMPTS):
         started = False
