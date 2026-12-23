@@ -24,6 +24,12 @@ class ASTNode:
     line_end: int
     signature: str
     parent: str | None = None  # parent class name (from tldr extract)
+    # Set by the in-memory walk for classes and functions: byte columns of the
+    # first character and after the last one. None is the start or end of the line.
+    start_col: int | None = None
+    end_col: int | None = None
+    word: str = ""  # the word before the name of a class: `class`, `struct`, `impl`
+    name_line: int | None = None  # the line of that name, below any decorators
 
 
 @dataclass
@@ -232,7 +238,25 @@ def get_ast_map_from_source(
                     ].decode("utf-8", errors="replace")
         return ""
 
-    def _add(name: str, kind: str, start: int, end: int, parent: str | None) -> None:
+    def _definition(node) -> tuple[str, int | None]:
+        """The word before the name of a class, and the line of the name.
+
+        A Rust `struct` and an `impl` are both a class here.
+        """
+        name = node.child_by_field_name("name") or next(
+            (c for c in node.children if c.type in ("identifier", "type_identifier", "constant")),
+            None,
+        )
+        if name is None:
+            return "", None
+        before = source_bytes[node.start_byte:name.start_byte].decode("utf-8", errors="replace")
+        words = re.findall(r"\w+", re.sub(r"<[^<>]*>\s*$", "", before))
+        return words[-1] if words else "", name.start_point[0] + 1
+
+    def _add(
+        name: str, kind: str, start: int, end: int, parent: str | None, node=None,
+        definition: tuple[str, int | None] = ("", None),
+    ) -> None:
         if not name or name == "<anonymous>":
             return
         key = (start, end, name)
@@ -243,6 +267,10 @@ def get_ast_map_from_source(
             name=name, kind=kind,
             line_start=start, line_end=end,
             signature="", parent=parent,
+            start_col=node.start_point[1] if node is not None else None,
+            end_col=(node.end_point[1] or None) if node is not None else None,
+            word=definition[0],
+            name_line=definition[1],
         ))
 
     def _line_end(node) -> int:
@@ -312,13 +340,13 @@ def get_ast_map_from_source(
                 start = node.start_point[0] + 1
                 end = _line_end(node)
                 if inner.type == "class_definition":
-                    _add(name, "class", start, end, parent_class)
+                    _add(name, "class", start, end, parent_class, node, _definition(inner))
                     # Recurse inside the class body looking for methods.
                     for child in inner.children:
                         _walk(child, name)
                 else:
                     kind = "method" if parent_class else "function"
-                    _add(name, kind, start, end, parent_class)
+                    _add(name, kind, start, end, parent_class, node)
                 return
 
         # Elixir: def/defp/defmacro live on `call` nodes — defer to the
@@ -333,7 +361,7 @@ def get_ast_map_from_source(
                 name = _elixir_definition_name(node, source_bytes)
                 start = node.start_point[0] + 1
                 end = _line_end(node)
-                _add(name, "class", start, end, parent_class)
+                _add(name, "class", start, end, parent_class, node)
                 for child in node.children:
                     _walk(child, name)
                 return
@@ -342,7 +370,7 @@ def get_ast_map_from_source(
                 start = node.start_point[0] + 1
                 end = _line_end(node)
                 kind = "method" if parent_class else "function"
-                _add(name, kind, start, end, parent_class)
+                _add(name, kind, start, end, parent_class, node)
                 return
             # Other `call` (e.g. import) — don't descend.
             return
@@ -357,7 +385,7 @@ def get_ast_map_from_source(
             name = _identifier_text(node)
             start = node.start_point[0] + 1
             end = _line_end(node)
-            _add(name, "class", start, end, parent_class)
+            _add(name, "class", start, end, parent_class, node, _definition(node))
             # Recurse into this class's body so methods/nested classes
             # get populated with parent=<class name>.
             for child in node.children:
@@ -369,7 +397,7 @@ def get_ast_map_from_source(
             start = node.start_point[0] + 1
             end = _line_end(node)
             kind = "method" if parent_class else "function"
-            _add(name, kind, start, end, parent_class)
+            _add(name, kind, start, end, parent_class, node)
             # Don't recurse into function bodies looking for more defs
             # (rare; top-level entity enumeration is what callers want).
             return

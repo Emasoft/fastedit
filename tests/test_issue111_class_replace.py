@@ -118,6 +118,38 @@ def test_a_field_that_moves_to_a_nested_class_is_refused():
         _replace(PY, snippet)
 
 
+@pytest.mark.parametrize("line", [
+    "int x = 1; int b() { return 2; }",
+    "int b() { return 2; } int x = 1;",
+    "int b() { return 2; } int x = 1; int c() { return 3; }",
+    "int b() {\n    return 2; } int x = 1;",
+    "int x = 1; class In { int y; }",
+    "int b(String é) { return 2; } int x = 1;",
+    "int w = 1; int b() { return 2; } int x = 1;",
+    "class In { int y;\n    int m() { return 1; }\n  } int x = 1;",
+], ids=["before", "after", "between two", "after the closing line", "before a nested class", "after a wide character", "beside another field", "after a nested class"])
+def test_a_field_on_the_line_of_a_member_counts(line):
+    original = "class C {\n  int a() { return 1; }\n  " + line + "\n}\n"
+    with pytest.raises(ValueError, match="leaves out 1 line of 'C' outside its methods, starting with 'int x = 1;'"):
+        _replace(original, original.replace("int x = 1;", ""), "java")
+    changed = original.replace("int x = 1;", "int x = 5;").replace("return 1", "return 9")
+    result = _replace(original, changed, "java")
+    assert result.merged_code == changed
+    assert "outside its methods: 'int x = 1;'; on the lines of its methods: " in result.note
+
+
+@pytest.mark.parametrize(("old", "new"), [
+    ('@register("C")', '@register("alias")'), ('@register("C")', "@other"), ('@register("C")\n', ""),
+], ids=["another name", "another decorator", "none"])
+def test_a_decorator_that_names_the_class_can_change(old, new):
+    """The word before the name is read from the definition, not from the first mention."""
+    original = '@register("C")\nclass C:\n    y = 0\n\n    def a(self):\n        return 1\n'
+    snippet = original.replace(old, new).replace("return 1", "return 9")
+    result = _replace(original, snippet)
+    assert result.merged_code == snippet
+    assert """outside its methods: '@register("C")'; on the lines of its methods: 1.""" in result.note
+
+
 def test_a_method_that_moves_to_a_new_nested_class_is_refused():
     """The text match wrote this before the members were compared."""
     original = (
@@ -145,9 +177,9 @@ def test_a_function_after_the_class_with_the_name_of_a_method_is_refused(name):
 
 
 @pytest.mark.parametrize(("old", "new", "message"), [
-    ("x = 1", "y = 1", "outside its methods: 'int x = 1;'; inside them: 0."),
-    ("class C {", "class C extends B {", "outside its methods: 'class C {'; inside them: 0."),
-    ("return 1", "return 9", "outside its methods: none; inside them: 1."),
+    ("x = 1", "y = 1", "outside its methods: 'int x = 1;'; on the lines of its methods: 0."),
+    ("class C {", "class C extends B {", "outside its methods: 'class C {'; on the lines of its methods: 0."),
+    ("return 1", "return 9", "outside its methods: none; on the lines of its methods: 1."),
 ], ids=["field", "definition line", "method"])
 def test_the_note_names_each_changed_line_outside_the_methods(old, new, message):
     note = _replace(JAVA, JAVA.replace(old, new), "java").note
@@ -159,7 +191,7 @@ def test_the_note_names_a_lost_field_behind_other_changes():
     """A field swapped for another line, below a changed method."""
     original = JAVA[:-2] + "  int y = 1;\n}\n"
     snippet = original.replace("return 1", "return 9").replace("int y = 1", "int z = 1")
-    assert "outside its methods: 'int y = 1;'; inside them: 1." in _replace(original, snippet, "java").note
+    assert "outside its methods: 'int y = 1;'; on the lines of its methods: 1." in _replace(original, snippet, "java").note
 
 
 def test_a_single_changed_line_is_named_without_methods_too():
@@ -171,7 +203,7 @@ def test_a_single_changed_line_is_named_without_methods_too():
 def test_a_bracket_of_a_field_is_not_counted_for_a_method():
     original = "class C:\n    x = [\n        1,\n    ]\n\n    def a(self):\n        return 1\n"
     snippet = original.replace("    x = [\n        1,\n    ]\n", "    x = (1,)\n    y = 2\n")
-    assert "outside its methods: 'x = [', '1,'; inside them: 0." in _replace(original, snippet).note
+    assert "outside its methods: 'x = [', '1,'; on the lines of its methods: 0." in _replace(original, snippet).note
 
 
 def test_a_renamed_method_is_refused_with_a_way_that_spares_other_classes():
@@ -194,4 +226,4 @@ def test_a_dropped_decorator_is_part_of_the_method():
     snippet = PY.replace("    @prop\n", "")
     result = _replace(PY, snippet)
     assert result.merged_code == snippet
-    assert "outside its methods: none; inside them: 1." in result.note
+    assert "outside its methods: none; on the lines of its methods: 1." in result.note

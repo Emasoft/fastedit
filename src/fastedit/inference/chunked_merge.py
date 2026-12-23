@@ -677,41 +677,49 @@ def _lost_members(
 def _lines_beside_methods(
     lines: list[str], cls, inside: dict[int, list],
 ) -> tuple[Counter, dict[str, Counter]]:
-    """The first lines of a class and its nested types, and their lines outside methods.
+    """The heads of a class and its nested types, and their other text outside methods.
 
     The second item holds fields, comments and the like, of each nested type
     apart, by its path below the class: a field added to one type must not stand
-    for a field lost in another. The first lines are kept out of it, so a new
-    nested type does not stand for a lost field either. Lines without a letter
-    or digit do not count, nor does a closing `end`.
+    for a field lost in another. The heads, from the first decorator to the line
+    of the name, are kept out of it, so a new nested type does not stand for a
+    lost field either. Lines without a letter or digit do not count, nor does a
+    closing `end`. A field can share a line with a method, so members are taken
+    out by column.
     """
     heads: Counter = Counter()
     found: dict[str, Counter] = {}
     todo = [("", cls)]
     while todo:
         path, holder = todo.pop()
-        heads[lines[holder.line_start - 1].strip()] += 1
-        elsewhere: set[int] = set()
+        one_line = holder.line_start == holder.line_end
+        head = lines[holder.line_start - 1].encode()[
+            holder.start_col or 0:holder.end_col if one_line else None
+        ]
+        heads[head.decode(errors="replace").strip()] += 1
+        name_line = holder.name_line or holder.line_start
+        heads.update(line.strip() for line in lines[holder.line_start:name_line])
+        # Text of others on the last line is not this class's.
+        last_line = lines[holder.line_end - 1].encode()[:holder.end_col]
+        rest = {holder.line_end: bytearray(last_line)}
         for n in inside.get(id(holder), []):
             if n.kind == "class":
                 todo.append((f"{path}.{n.name}", n))
-            if n.kind in ("class", "method"):
-                elsewhere.update(range(n.line_start, n.line_end + 1))
+            if n.kind not in ("class", "method"):
+                continue
+            for number in range(n.line_start, n.line_end + 1):
+                line = rest.setdefault(number, bytearray(lines[number - 1].encode()))
+                first = (n.start_col or 0) if number == n.line_start else 0
+                last = len(line) if number < n.line_end or n.end_col is None else n.end_col
+                line[first:last] = b"\0" * (last - first)
         found.setdefault(path, Counter()).update(
-            line for number in range(holder.line_start + 1, holder.line_end + 1)
-            if number not in elsewhere
-            and (line := lines[number - 1].strip()) != "end"
-            and any(ch.isalnum() for ch in line)
+            text for number in range(name_line + 1, holder.line_end + 1)
+            for piece in (
+                rest[number].decode(errors="replace") if number in rest else lines[number - 1]
+            ).split("\0")
+            if (text := piece.strip()) != "end" and any(ch.isalnum() for ch in text)
         )
     return heads, found
-
-
-def _definition_word(lines: list[str], cls) -> str:
-    """The word before the name of a class: `class`, `struct`, `impl`. Empty when not found."""
-    name = re.escape(cls.name.rsplit(".", 1)[-1])
-    line = next((ln for ln in lines[cls.line_start - 1:cls.line_end] if re.search(rf"\b{name}\b", ln)), "")
-    found = re.search(rf"(\w+)(?:<.*?>)?\s+(?:\w+\.)*{name}\b", line)
-    return found.group(1) if found else ""
 
 
 def _refuse_lost_methods(
@@ -741,13 +749,11 @@ def _refuse_lost_methods(
         left_out: list[str] = []
         if original is not None:
             # The symbol map calls a Rust `struct` and an `impl` both a class.
-            old_word = _definition_word(split_lines(original), target)
-            new_word = _definition_word(split_lines(snippet), head)
-            if old_word != new_word:
+            if target.word != head.word:
                 raise ValueError(
-                    f"'{target.name}' is defined with '{old_word}' in the file and with "
-                    f"'{new_word}' in the snippet, so replacing it would delete the "
-                    f"'{old_word}'. To change it on purpose, use `fastedit edit <file> --lines "
+                    f"'{target.name}' is defined with '{target.word}' in the file and with "
+                    f"'{head.word}' in the snippet, so replacing it would delete the "
+                    f"'{target.word}'. To change it on purpose, use `fastedit edit <file> --lines "
                     f"{target.line_start}:{target.line_end} --snippet '...'`."
                 )
             old_heads, old_beside = _lines_beside_methods(split_lines(original), target, inside)
@@ -838,18 +844,20 @@ def _removed_lines_note(
     is_function = kind in ("function", "method", "constant", "call")
     added = bool(Counter(new_body) - Counter(body))
     if beside is not None:
-        if not count and not beside:
+        # With the first line, which can be a decorator that went.
+        gone = Counter(_raw_content_lines(original)[0]) - Counter(_raw_content_lines(snippet)[0])
+        if not gone and not beside:
             return ""
         outside = ", ".join(repr(line) for line in beside[:10]) or "none"
         if len(beside) > 10:
             outside += f" and {len(beside) - 10} more"
         # A lone bracket can belong to a field, so it is not counted for a method.
-        inside = sum(
-            n for line, n in (removed - Counter(beside)).items() if any(ch.isalnum() for ch in line)
+        in_methods = sum(
+            n for line, n in (gone - Counter(beside)).items() if any(ch.isalnum() for ch in line)
         )
         return (
             f"\nnote: '{name}' was replaced whole. Original lines changed or removed outside "
-            f"its methods: {outside}; inside them: {inside}. To get "
+            f"its methods: {outside}; on the lines of its methods: {in_methods}. To get "
             f"one back, undo this edit (for a batch, that undoes all its edits to the file), "
             f"then send the complete class with it."
         )
