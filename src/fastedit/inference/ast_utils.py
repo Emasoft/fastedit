@@ -347,7 +347,13 @@ def get_ast_map_from_source(
             # Other `call` (e.g. import) — don't descend.
             return
 
-        if nt in class_types:
+        if nt in class_types and not (
+            # In a class, `struct stat st;` only mentions a type (issue #115).
+            # At the top level, a forward declaration stays a symbol.
+            parent_class is not None
+            and nt in _CLASS_NODE_TYPES_WITH_BODY.get(language, set())
+            and node.child_by_field_name("body") is None
+        ):
             name = _identifier_text(node)
             start = node.start_point[0] + 1
             end = _line_end(node)
@@ -516,6 +522,13 @@ _CLASS_LIKE_NODE_TYPES: dict[str, set[str]] = {
     "elixir": {"call"},
     # B3: scala objects/classes (all-grammars extra, sampled by goldens).
     "scala": {"object_definition", "class_definition", "trait_definition"},
+}
+
+# Class-like node types that also stand for a mere mention of the type. Inside
+# a class, only one with a body is a nested type.
+_CLASS_NODE_TYPES_WITH_BODY: dict[str, set[str]] = {
+    "c": {"struct_specifier", "enum_specifier"},
+    "cpp": {"class_specifier", "struct_specifier"},
 }
 
 # Constant/variable declaration node types — anything a caller might name

@@ -1,10 +1,10 @@
 ---
 trdd-id: YN7GBS9A
 title: Issue 112 one shared merge model for the whole machine
-column: dev
-status: tasked
+column: complete
+status: archived
 created: 2026-12-22T23:37:56+0100
-updated: 2026-12-23T05:38:48+0100
+updated: 2026-12-23T06:05:22+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: feature
@@ -25,6 +25,7 @@ GitHub issue 112. User, 2026-12-22, verbatim: "And have you optimized fastedit t
 
 - 2026-12-22T23:37:56+0100 — MANDATE issued by main-agent@fastedit (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
 - 2026-12-23T00:55:02+0100 — column → dev by main-agent@fastedit.
+- 2026-12-23T06:05:22+0100 — COMPLETE by main-agent@fastedit. archived as complete (from column dev).
 
 ## STATE — 2026-12-22
 
@@ -45,6 +46,7 @@ GitHub issue 112. User, 2026-12-22, verbatim: "And have you optimized fastedit t
 - 2026-12-23: the identity also missed split_join.py, which ast_analyzer.py imports inside functions. The test now reads the imports from the source, late ones included, and compares them with the list in both directions. The three PHP edits of the memory test are refused and not written; they do load the model. Repeated at 171f30e: 2363 MB with one copy, 149 MB after 25 s idle, 17.6 to 21.5 s for three MCP edits at once; at b7e5c5c 35.3 to 55.4 s.
 - 2026-12-23: rereading 171f30e showed that an engine whose load failed kept its slot and then waited for that same slot at the next merge. Fixed with a test. Ten counter-checks, each fails a test within about a minute; none hangs any more.
 - 2026-12-23: Greptile did not run on the three commits after its review, so a Sonnet subagent with a fresh context reviewed them (report reports_dev/sonnet-worker/20261223_051607+0100-review-6106a01-2bdfa6f.md). Four defects, all of the fallback without the shared process or of rare cases, fixed with tests: a cancelled MCP call could lose the queued unload and keep the model for the life of the server; a shared process whose socket cannot be reached was waited for 15 minutes instead of 60 s; the thread of a cancelled call went on with its next chunks, and could use the model while it was unloaded. The reviewer's scripts now show the right result.
+- 2026-12-23: merged as pull request 114 at 58a1ff0. Full suite there 3940 passed, 0 failed, 41 skipped, 64 deselected. A second subagent review of the last commit found no regression; four rare leftovers are GitHub issue 117. Greptile reviewed only 6106a01. Not installed on this Mac: waits for the user.
 
 ## Acceptance checklist
 

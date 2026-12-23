@@ -40,14 +40,14 @@ def edit(tmp_path, monkeypatch):
 def test_cli_refuses_to_delete_the_methods_a_class_snippet_leaves_out(edit, snippet):
     done, written = edit(_ts(A, B), "--replace", "C", stdin=snippet)
     assert done.returncode == 1
-    assert "leaves out method(s) ['a'" in done.stderr
+    assert "leaves out C.a" in done.stderr
     assert "fastedit delete <file> C.a" in done.stderr
     assert written == _ts(A, B)
 
 
 def test_the_library_refuses_to_delete_methods_for_a_snippet_without_any(tmp_path):
     original = "class C:\n    def a(self):\n        return 1\n"
-    with pytest.raises(ValueError, match=r"leaves out method\(s\) \['a'\]"):
+    with pytest.raises(ValueError, match=r"leaves out C\.a, so"):
         chunked_merge(
             original, "class C:\n    x = 1\n", str(tmp_path / "a.py"), _no_model,
             language="python", replace="C",

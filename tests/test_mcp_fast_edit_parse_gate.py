@@ -33,6 +33,8 @@ import contextlib
 import json
 from collections import defaultdict
 
+import pytest
+
 from fastedit.inference.ast_utils import ChunkedMergeResult
 from fastedit.mcp import tools_edit
 from fastedit.mcp.backup import BackupStore
@@ -556,6 +558,34 @@ def test_issue106_mcp_tools_refuse_to_delete_a_method(tmp_path, monkeypatch):
         message = tool(path, snippet)
         assert "drop members" in message
         assert path.read_text(encoding="utf-8") == _CLASS
+
+
+def test_issue115_mcp_tools_refuse_to_delete_a_nested_class(tmp_path, monkeypatch):
+    _install_fake_mcp(monkeypatch)
+    path = tmp_path / "a.py"
+    original = "class go:\n    x = 1\n\n    class In:\n        def m(self):\n            return 2\n"
+    path.write_text(original, encoding="utf-8")
+    for tool in (_fast_edit, _fast_batch_edit, _fast_multi_edit):
+        message = tool(path, "class go:\n    x = 2\n")
+        assert "leaves out go.In, so" in message
+        assert path.read_text(encoding="utf-8") == original
+
+
+@pytest.mark.parametrize(("original", "snippet"), [
+    ("class go:\n    x = 1\n\n    class In:\n        def m(self):\n            return 2\n\n        def k(self):\n            return 3\n",
+     "class go:\n    x = 2\n\n    class In:\n        def m(self):\n            return 2\n"),
+    ("class go:\n    @property\n    def x(self):\n        return 1\n\n    @x.setter\n    def x(self, v):\n        self.y = v\n",
+     "class go:\n    @property\n    def x(self):\n        return 9\n"),
+], ids=["method inside a nested class", "setter"])
+def test_issue115_mcp_tools_write_no_loss_inside_or_beside(tmp_path, monkeypatch, original, snippet):
+    """These snippets hold a method, which the tools refuse before they compare."""
+    _install_fake_mcp(monkeypatch)
+    path = tmp_path / "a.py"
+    path.write_text(original, encoding="utf-8")
+    for tool in (_fast_edit, _fast_batch_edit, _fast_multi_edit):
+        message = tool(path, snippet)
+        assert " snippet defines " in message
+        assert path.read_text(encoding="utf-8") == original
 
 
 def test_issue106_mcp_tools_place_a_field_at_the_end_of_the_class(tmp_path, monkeypatch):
