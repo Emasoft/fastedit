@@ -680,3 +680,24 @@ def test_issue111_a_method_is_renamed_first_then_the_class_is_written(tmp_path, 
     asyncio.run(tools_ast.fast_rename(str(path), "a", "z"))
     message = _fast_edit(path, snippet)
     assert path.read_text(encoding="utf-8") == snippet, message
+
+
+# ---------------------------------------------------------------------------
+# Issue 123: one of two methods with the same name
+# ---------------------------------------------------------------------------
+
+
+def test_issue123_mcp_tools_write_a_qualified_method(tmp_path, monkeypatch):
+    _install_fake_mcp(monkeypatch)
+    path = tmp_path / "a.ts"
+    original = _CLASS + _CLASS.replace("class go", "class K")
+    edit = {"snippet": "a() {\n  return 9\n}\n", "replace": "K.a"}
+    expected = _CLASS + _CLASS.replace("class go", "class K").replace("return 1", "return 9")
+    for call in (
+        lambda: tools_edit.fast_edit(str(path), edit["snippet"], replace="K.a"),
+        lambda: tools_edit.fast_batch_edit(str(path), json.dumps([edit])),
+        lambda: tools_edit.fast_multi_edit(json.dumps([{"file_path": str(path), "edits": [edit]}])),
+    ):
+        path.write_text(original, encoding="utf-8")
+        message = asyncio.run(call())
+        assert path.read_text(encoding="utf-8") == expected, message

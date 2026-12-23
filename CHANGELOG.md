@@ -32,6 +32,7 @@ All notable changes to FastEdit are documented in this file. Format: [Keep a Cha
     - `replace` in a file whose lines end with a bare CR no longer writes over the first line of the file. Other routes still have that defect (#124).
     - Known limit: a field that is left out while another line is added to the same type is written, and named in that message.
     - Known limit: a class header written over fewer lines is refused, because its lines can hold fields, as in Kotlin.
+  - **A qualified method works in the MCP tools and batch edits (#123):** `replace="K.go"` refused a snippet with the whole method, because it defines `go`. It is now taken like `replace="go"`, which cannot name one of two methods `go`. A snippet with a class around the method is refused for both. An Elixir module with a dot in its name, such as `Foo.Bar`, can be replaced whole.
   - A method that moves to another nested type, and a nested type renamed to a name that another one had, are refused too. They need an edit of their own.
   - A new line before the closing `}` or `end` of the snippet could land before the first closing line of the same text, inside a method. A closing line at the indentation of the snippet's first line now matches the end of the symbol. This also places a new line after a keep-marker correctly.
 
