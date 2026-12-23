@@ -1,10 +1,10 @@
 ---
 trdd-id: B037HPB6
-title: Issue 136 move leaves wrong blank lines and glues a symbol to the last one
+title: Issue 136 move can write a method into another function and leaves wrong blank lines
 column: todo
 status: tasked
 created: 2026-12-23T23:01:18+0100
-updated: 2026-12-23T23:01:18+0100
+updated: 2026-12-24T00:10:51+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix
@@ -17,7 +17,7 @@ approval-judge: main-agent@fastedit
 approval-datetime: 2026-12-23T23:01:18+0100
 ---
 
-# Issue 136 move leaves wrong blank lines and glues a symbol to the last one
+# Issue 136 move can write a method into another function and leaves wrong blank lines
 
 GitHub issue 136, https://github.com/Emasoft/fastedit/issues/136
 
@@ -31,3 +31,8 @@ Seen in Python, JavaScript, Markdown and TOML. The code stays valid.
 ## Approval log
 
 - 2026-12-23T23:01:18+0100 — MANDATE issued by main-agent@fastedit (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
+
+## STATE — 2026-12-24
+
+- The line above that the code stays valid is wrong. Moving a method after its own class writes it into the next function, exit code 0, because the target position is not corrected when the target holds the symbol. Moving between levels of indentation changes the meaning too, because move does not indent.
+- Prototype done and tested in scratch: the symbol moves without blank lines, the gap copies the one of the new neighbours, a target inside the symbol is refused, and so is a move where both the parent and the indentation differ. 192 generated moves: wrong text 192 before, 0 after. Two old tests expect a blank line at the end of the file and must change.
