@@ -238,7 +238,7 @@ def move_symbol(
     if not same_parent and _indentation(original_lines[src_start]) != _indentation(original_lines[target_node.line_start - 1]):
         raise ValueError(
             f"Cannot move '{symbol}' after '{after}': they are on different levels of indentation, and move "
-            "does not change the indentation. Insert the code with `edit --after` and delete the old one."
+            "does not change the indentation. Delete it first, then insert its code with `edit --after`."
         )
     moved = original_lines[src_start:src_end]
     above, below = _blank_lines_around(original_lines, src_start, src_end)

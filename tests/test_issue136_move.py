@@ -84,11 +84,11 @@ def test_a_section_is_not_moved_into_itself(tmp_path):
 
 
 def test_the_advice_of_the_refusal_works(tmp_path, monkeypatch):
-    """`edit --after` and then `delete`, for a function that goes into a class."""
+    """In this order: with two functions `last` in the file, `delete` cannot tell which one is meant."""
     monkeypatch.setenv("FASTEDIT_BACKUP_DIR", str(tmp_path / "backups"))
     path = tmp_path / "a.py"
     path.write_text("class K:\n    def go(self):\n        return 1\n\n\ndef last(self):\n    return 3\n")
-    for args in (["edit", str(path), "--after", "K.go", "--snippet", "def last(self):\n    return 3"], ["delete", str(path), "last"]):
+    for args in (["delete", str(path), "last"], ["edit", str(path), "--after", "K.go", "--snippet", "def last(self):\n    return 3"]):
         done = subprocess.run([sys.executable, "-m", "fastedit", *args], capture_output=True, text=True, timeout=120, check=False)
         assert done.returncode == 0, done.stderr
     assert path.read_text().rstrip("\n") == "class K:\n    def go(self):\n        return 1\n\n    def last(self):\n        return 3"
