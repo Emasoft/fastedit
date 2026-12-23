@@ -680,11 +680,11 @@ def _says_something(line: str) -> bool:
 
     A row of a table can be `(),` or `"",`, so brackets count when one opens
     and closes there, and quotes always, but for the end of a docstring. The
-    bare delimiters of a comment do not count.
+    bare delimiters of a comment do not count, a line drawn with them does.
     """
     if line in ("", "end", '"""', "'''"):
         return False
-    return not re.fullmatch(r"[\])},;:\s]*[\[({,;:\s]*|/?\*+/?|/{2,}!?|#+!?|-{2,}", line)
+    return not re.fullmatch(r"[\])},;:\s]*[\[({,;:\s]*|/?\*{1,2}/?|/{2,3}!?|#{1,2}!?|--", line)
 
 
 def _class_lines(
@@ -796,7 +796,8 @@ def _refuse_lost_methods(
                 last_line = split_lines(original)[target.line_end - 1].encode()
                 after = last_line[target.end_col or len(last_line):].decode().strip()
                 keep = (
-                    "first move the text after the class to a line of its own"
+                    "restate them. Another definition after the class on its last line "
+                    "must first move to a line of its own"
                     if not path and after in missing else "restate them"
                 )
                 raise ValueError(

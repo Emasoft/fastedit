@@ -184,11 +184,18 @@ def test_a_decorator_that_moves_to_another_type_is_named():
     assert "outside its methods: '@cached'; inside them: 0." in result.note
 
 
-@pytest.mark.parametrize("row", ['",",', '"",', "(),", "[],", "# ------", "-1,"])
+@pytest.mark.parametrize("row", ['",",', '"",', "(),", "[],", "# ------", "-1,", "##########"])
 def test_a_row_without_letters_counts(row):
     original = f"class C:\n    X = [\n        {row}\n        'a',\n    ]\n\n    def a(self):\n        return 1\n"
     with pytest.raises(ValueError, match="leaves out 1 line of 'C' outside its methods"):
         _replace(original, original.replace(f"        {row}\n", ""))
+
+
+@pytest.mark.parametrize("row", ["//////////", "/**********/", "// ???"])
+def test_a_drawn_line_of_a_comment_counts(row):
+    original = JAVA.replace("  int x = 1;\n", f"  {row}\n  int x = 1;\n")
+    with pytest.raises(ValueError, match="leaves out 1 line of 'C' outside its methods"):
+        _replace(original, JAVA, "java")
 
 
 @pytest.mark.parametrize(("line", "content"), [
@@ -221,7 +228,7 @@ def test_a_blank_line_in_the_head_is_not_named():
 def test_text_after_the_class_can_be_moved_as_the_message_says():
     original = "class C {\n  int a() { return 1; }\n} class D { }\n"
     snippet = "class C {\n  int a() { return 9; }\n}\n"
-    with pytest.raises(ValueError, match="first move the text after the class to a line of its own"):
+    with pytest.raises(ValueError, match="restate them. Another definition after the class on its last line must first move to a line of its own"):
         _replace(original, snippet, "java")
     merged = _replace(original.replace("} class D", "}\nclass D"), snippet, "java").merged_code
     assert merged == snippet + "class D { }\n"
