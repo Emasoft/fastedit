@@ -195,6 +195,33 @@ def test_no_command_is_given_that_would_take_a_neighbour(edit):
     assert written == original
 
 
+@pytest.mark.parametrize(("name", "original", "snippet"), [
+    ("a.rb", "class C\n  class In; class C; end; end; def k\n    1\n  end\nend\n", "class C\n  class In\n    class C\n    end\n  end\nend\n"),
+    ("a.cpp", "class C {\n  class In { class C {}; }; int k() {\n    return 1;\n  }\n};\n", "class C {\n  class In { class C {}; };\n  int v;\n};\n"),
+])
+def test_a_member_on_the_line_of_a_closed_namesake_is_refused_without_a_crash(edit, name, original, snippet):
+    done, written = edit(original, snippet, name)
+    assert done.returncode == 1
+    assert "Traceback" not in done.stderr
+    assert ".k, so replacing" in done.stderr
+    assert written == original
+
+
+def test_the_right_class_is_named_when_two_share_a_line(edit):
+    original = "class C {\n  class A { void m() {} } class B { void k() {} }\n}\n"
+    done, written = edit(original, "class C {\n  class X { void m() {} } class Y { }\n}\n", "A.java")
+    assert done.returncode == 1
+    assert "leaves out C.B.k, so" in done.stderr
+    assert written == original
+
+
+def test_a_loss_is_listed_once(edit):
+    original = _py(_inner(K, name="Out"), _inner(M))
+    done, _written = edit(original, _py(_inner("        y = 1\n", name="Out"), _inner("        y = 2\n", name="Out")))
+    assert done.returncode == 1
+    assert "leaves out C.Out.k, C.In.m, so" in done.stderr
+
+
 def test_a_chain_of_renames_works_in_two_edits(edit):
     o = M.replace("m(", "o(")
     first, last = _py(_inner(M, K), _inner(o, name="On")), _py(_inner(M, K, name="On"), _inner(o, name="Out"))

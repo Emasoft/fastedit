@@ -628,6 +628,10 @@ def _lost_members(
                     found.setdefault(n.name, []).append(n)
         return found
 
+    def holds(c, node) -> bool:
+        # Not by lines: two classes can share one.
+        return any(n is node or holds(n, node) for n in old_inside.get(id(c), []))
+
     lost: list[tuple[str, int, list]] = []
     for kind in ("method", "class"):
         old = by_name(old_inside, old_classes, kind)
@@ -650,11 +654,10 @@ def _lost_members(
             ))
         for before, after in groups:
             for path, missing, had in _lost_members(old_inside, before, new_inside, after):
-                owner = next(
-                    c.name for c in before
-                    if c.line_start <= had[0].line_start and had[0].line_end <= c.line_end
-                )
-                lost.append((f"{owner}.{path}", missing, had))
+                owner = next(c.name for c in before if holds(c, had[0]))
+                # A type that stays can be in both comparisons.
+                if not any(known[0] is had[0] for _path, _missing, known in lost):
+                    lost.append((f"{owner}.{path}", missing, had))
     return lost
 
 
@@ -701,7 +704,7 @@ def _refuse_lost_methods(
     if any(shares_a_line(n) for n in had):
         remove = "a separate edit: it shares a line with another symbol"
     elif len(had) == 1 and delete_finds(path, had[0]):
-        remove = f"`fastedit delete <file> {path}`"
+        remove = f"`fastedit delete <file> {path}` (it removes whole lines)"
     else:
         lines = " or ".join(f"{n.line_start}:{n.line_end}" for n in had)
         remove = f"`fastedit edit <file> --lines FROM:TO --delete` ({path}: {lines})"
