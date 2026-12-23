@@ -105,7 +105,7 @@ from fastedit.inference.snippet_analysis import (
         ),
         (
             "app.toml", "toml",
-            [("package", "table", 3, 6), ("dependencies", "table", 7, 9),
+            [("package", "table", 3, 5), ("dependencies", "table", 7, 8),
              ("tool.pytest", "table", 10, 11)],
         ),
         (
@@ -176,8 +176,7 @@ def test_section_span_does_not_swallow_the_next_heading():
 def test_toml_table_span_does_not_swallow_the_next_table():
     nodes = get_ast_map_from_source(FIXTURE_TOML, "app.toml")
     package = next(n for n in nodes if n.name == "package")
-    assert package.line_end == 6
-    assert package.line_end < 7  # line 7 is [dependencies]'s header
+    assert package.line_end == 5  # line 6 is blank (issue 128), line 7 is [dependencies]'s header
 
 
 # ---------------------------------------------------------------------------
@@ -231,6 +230,7 @@ def test_prepended_signature_keeps_target_indent():
     )
     # Allman braces: the signature is the 2-line header including the opener,
     # and its FIRST line carries the member's 4-space indentation.
+    # ubs:ignore -- the signature of a method in the fixture, not a secret comparison
     assert sig == "    public static int Beta(int y)\n    {\n"
 
 

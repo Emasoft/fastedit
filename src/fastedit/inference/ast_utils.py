@@ -1210,6 +1210,7 @@ _FORMAT_SYMBOL_SPECS: dict[str, _FormatSymbolSpec] = {
         node_types=("table", "table_array_element"),
         kind="table",
         extract=_toml_table_name,
+        trim_trailing_blank_lines=True,
         definition_line_required=True,
     ),
     "sql": _FormatSymbolSpec(
