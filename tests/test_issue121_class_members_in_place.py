@@ -7,7 +7,12 @@ import sys
 
 import pytest
 
-from fastedit.inference.chunked_merge import _misplaced_member, chunked_merge
+from fastedit.inference.ast_utils import get_ast_map_from_source
+from fastedit.inference.chunked_merge import (
+    _misplaced_member,
+    _refuse_lost_methods,
+    chunked_merge,
+)
 
 
 def _no_model(*_args, **_kwargs):
@@ -144,7 +149,7 @@ def test_a_new_field_still_joins_the_others(tmp_path, edit):
 
 @pytest.mark.parametrize(("language", "field"), [
     ("typescript", "@Input() a = 1;"), ("typescript", "@Input() a = signal(0)"),
-    ("typescript", "@Input({ alias: ')' }) @Two a = f(g(0))"), ("java", "@Column int a;"), ("c_sharp", "[Key] int a;"), ("javascript", "#a = 1;"),
+    ("typescript", "@Input({ alias: ')' }) @Two a = f(g(0))"), ("java", "@Column int a;"), ("c_sharp", "[Key] int a;"), ("javascript", "#a = 1;"), ("typescript", "[a] = list[0]"),
 ])
 def test_a_field_with_a_decorator_or_a_private_one_counts(language, field):
     head, a, b, end = "class C {\n", f"  {field}\n", "  int b;\n" if language in ("java", "c_sharp") else "  b = 1;\n", "}\n"
@@ -153,7 +158,7 @@ def test_a_field_with_a_decorator_or_a_private_one_counts(language, field):
 
 
 @pytest.mark.parametrize("line", [
-    "@Input()", "@Get(path('/a'))", "@a.b @c(1)", "[Key]", "#[serde(default)]", "public:", "// about a", "# about a", "* text",
+    "@Input()", "@Get(path('/a'))", "@a.b @c(1)", "[Key]", "[Key(a[0])]", "#[serde(default)]", "public:", "// about a", "# about a", "* text",
 ])
 def test_a_line_that_can_stand_before_each_member_does_not_count(line):
     head, a, b, end = "class C {\n", f"  {line}\n  a = 1\n", f"  {line}\n  b = 1\n", "}\n"
@@ -175,6 +180,30 @@ def test_the_refusal_of_a_snippet_with_a_method_names_the_member(tmp_path):
     )
     assert done.returncode == 0, done.stderr
     assert path.read_text(encoding="utf-8") == original.replace("return 1", "return 9")
+
+
+@pytest.mark.parametrize(("snippet", "advice"), [
+    ("class C:\n    def z(self):\n        return 3\n    fc = 1\n    fb = 1\n    def a(self):\n        return 9\n", "with 'C.a' as the target"),
+    ("class C:\n    fc = 1\n    class On:\n        def m(self):\n            return 5\n    fb = 1\n    fa = 1\n", "change one member at a time."),
+], ids=["a new method first", "only a method of a new nested class"])
+def test_the_refusal_names_only_a_member_of_the_file(snippet, advice):
+    original = "class C:\n    fa = 1\n    def a(self):\n        return 1\n    def b(self):\n        return 2\n    fb = 1\n"
+    nodes = get_ast_map_from_source(original, "a.py", "python")
+    with pytest.raises(ValueError, match="cannot be merged into 'C', because of a reason") as info:
+        _refuse_lost_methods(
+            nodes[0], nodes, snippet, "a.py", "python", original=original, discarded="of a reason",
+        )
+    assert advice in str(info.value)
+
+
+@BOTH
+def test_the_keep_marker_works_in_a_nested_class(tmp_path, edit):
+    original = "class C:\n    class In:\n        g = 1\n        def m(self):\n            return 5\n"
+    with pytest.raises(ValueError, match="put a keep-marker in its place"):
+        edit(tmp_path, original, "class C:\n    fc = 1\n    class In:\n        g = 1\n    fa = 1\n", "python", "py")
+    marked = "class C:\n    fc = 1\n    class In:\n        g = 1\n        # ... existing code ...\n    fa = 1\n"
+    expected = original.replace("class C:\n", "class C:\n    fc = 1\n") + "    fa = 1\n"
+    assert edit(tmp_path, original, marked, "python", "py") == expected
 
 
 @BOTH

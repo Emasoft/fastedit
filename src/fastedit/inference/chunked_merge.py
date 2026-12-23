@@ -801,7 +801,7 @@ _REDEFINING_LANGUAGES = frozenset({"python", "ruby", "javascript"})
 
 # Lines that can stand before each member: attributes, labels such as `public:`,
 # and comments. Not a private field `#a = 1`.
-_BESIDE_A_MEMBER = re.compile(r"#?\[.*\]|[^=]*:|(?://|/\*|\*|#(?![\w\[])).*")
+_BESIDE_A_MEMBER = re.compile(r"#?\[(?:[^\[\]]|\[[^\[\]]*\])*\]|[^=]*:|(?://|/\*|\*|#(?![\w\[])).*")
 
 
 def _without_decorators(line: str) -> str:
@@ -902,13 +902,14 @@ def _refuse_lost_methods(
             )
         except ValueError as exc:
             what = str(exc).split(" To keep ", 1)[0]
-            method = next((
-                n.name for n in get_ast_map_from_source(snippet, file_path, language) or []
-                if n.kind == "method"
-            ), None)
-            way = "put a keep-marker in its place" if method is None else (
-                f"restate it, or change one member at a time, with '{target.name}.{method}' as the target"
-            )
+            new = get_ast_map_from_source(snippet, file_path, language) or []
+            way = "put a keep-marker in its place"
+            if any(n.kind == "method" for n in new):
+                own = {n.name for n in _members_by_class(nodes).get(id(target), []) if n.kind == "method"}
+                both = next((n.name for n in new if n.name in own and n.parent == new[0].name), None)
+                way = "restate it, or change one member at a time" + (
+                    f", with '{target.name}.{both}' as the target" if both else ""
+                )
             raise ValueError(
                 f"the snippet cannot be merged into '{target.name}', because {discarded}. As the "
                 f"whole new class it loses something: {what} To keep what it leaves out, {way}."
