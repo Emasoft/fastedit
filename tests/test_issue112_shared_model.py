@@ -654,3 +654,16 @@ def test_waiting_works_with_more_than_1024_open_files():
             assert model_server._receive(high) == {"type": "result"}
     finally:
         resource.setrlimit(resource.RLIMIT_NOFILE, limits)
+
+
+def test_the_notice_does_not_extend_the_time_limit(shared, monkeypatch):
+    monkeypatch.setenv("FASTEDIT_MODEL_REQUEST_TIMEOUT_S", "1")
+    monkeypatch.setenv("FASTEDIT_SLOT_WAIT_TIMEOUT_S", "1")
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as silent:
+        silent.bind(str(model_server.socket_path()))
+        silent.listen()
+        started = time.monotonic()
+        with pytest.raises(ModelRequestError, match="no answer"):
+            _engine().merge_auto("a", "b")
+    # Two seconds, less than the five after which an edit says that it waits.
+    assert time.monotonic() - started < 4

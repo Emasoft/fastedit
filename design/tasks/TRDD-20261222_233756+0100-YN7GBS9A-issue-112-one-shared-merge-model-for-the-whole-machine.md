@@ -4,7 +4,7 @@ title: Issue 112 one shared merge model for the whole machine
 column: dev
 status: tasked
 created: 2026-12-22T23:37:56+0100
-updated: 2026-12-23T03:12:25+0100
+updated: 2026-12-23T04:07:11+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: feature
@@ -40,8 +40,9 @@ GitHub issue 112. User, 2026-12-22, verbatim: "And have you optimized fastedit t
 - 2026-12-23: a client that runs across an update keeps sharing (the version is read per request); the end of the process through another client's merge is no longer taken for a failed start. The crash and waiting tests passed 20 of 20 runs, four at a time, at load 150.
 - 2026-12-23, final code, real model: three merges equal to a model in the own process; one CLI edit and one MCP edit were written by the same process with one load (9.7 s) and merges of 1.8 and 1.3 s. All 30 shared-model tests passed in 12 runs, four at a time, at load 150. A program with older messages than the shared process gets an error that asks for a restart. An earlier version of the test for a hanging load failed in 2 of 20 runs, because a start took longer than the limit of the test.
 - 2026-12-23: a Python edit by the CLI and a text edit by an MCP server, sent at the same moment, were both written by one process with one load (9.1 s), merges of 1.4 and 1.7 s. Five earlier test runs took 40 to 60 s longer than the others, four of them at the same moment; 60 later runs did not show it and the cause was not found. A start of over 5 s is now announced.
+- 2026-12-23, commit b7e5c5c: full suite 3927 passed, 0 failed, 41 skipped, 64 deselected. A test for the time limit of the waiting message was added after it; its file passed 37 of 37. Three idle MCP servers, one edit each: 2270 MB, one copy, 147 MB after 25 s idle. Eight edits waiting for a model that never loads cost 3 loads in each of three runs; the commit message of b7e5c5c says about four, which was an estimate. The waiting message goes to stderr only, so an MCP client does not see it. Installing on this Mac waits for the user.
 
 ## Acceptance checklist
 
 - [x] several CLI commands and MCP servers at once load one copy of the model, measured with the real model
-- [ ] a stuck or crashing merge does not stop the others and never ends an MCP server; full suite passes
+- [x] a stuck or crashing merge does not stop the others and never ends an MCP server; full suite passes
