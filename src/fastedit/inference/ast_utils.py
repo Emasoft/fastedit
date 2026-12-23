@@ -172,7 +172,10 @@ def get_ast_map_from_source(
         detect_language,
         get_parser,
     )
+    from ..split_join import normalize_bare_cr_for_ast
 
+    # The parser does not take a bare CR for a line end (issue #124).
+    source_code = normalize_bare_cr_for_ast(source_code)
     if language is not None:
         language = canonical_language_name(language)
     else:

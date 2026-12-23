@@ -10,6 +10,7 @@ Works across all 16 languages supported by tldr.
 
 from __future__ import annotations
 
+import dataclasses
 import difflib
 import functools
 import itertools
@@ -4291,6 +4292,24 @@ def _guard_snippet_fan_out(merge):
     return guarded
 
 
+def _on_lf_copy(edit):
+    """Run *edit* on an LF copy of a file whose only line end is a bare CR (issue #124).
+
+    Both are one character, so the result only needs its line ends back. A file
+    that mixes line ends goes through as it is.
+    """
+    @functools.wraps(edit)
+    def on_lf_copy(original_code: str, snippet: str, *args, **kwargs) -> ChunkedMergeResult:
+        if "\r" not in original_code or "\n" in original_code:
+            return edit(original_code, snippet, *args, **kwargs)
+        result = edit(original_code.replace("\r", "\n"), snippet, *args, **kwargs)
+        merged = result.merged_code.replace("\n", "\r")
+        return dataclasses.replace(result, merged_code=merged)
+
+    return on_lf_copy
+
+
+@_on_lf_copy
 @_guard_snippet_fan_out
 def chunked_merge(
     original_code: str,

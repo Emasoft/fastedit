@@ -709,9 +709,15 @@ def detect_language(file_path: str | Path) -> str | None:
 
 
 def parse_code(source: str, language: str) -> tree_sitter.Tree:
-    """Parse source code into a tree-sitter AST."""
+    """Parse source code into a tree-sitter AST.
+
+    The parser does not take a bare CR for a line end. It is read as LF here,
+    of the same length, so rows and bytes stay those of *source* (issue #124).
+    """
+    from ..split_join import normalize_bare_cr_for_ast
+
     parser = get_parser(language)
-    return parser.parse(source.encode("utf-8"))
+    return parser.parse(normalize_bare_cr_for_ast(source).encode("utf-8"))
 
 
 def _get_node_name(
