@@ -5,9 +5,9 @@ body, the guard at chunked_merge.py must:
 
   - PASS silently when the snippet contains only fields/variables (no silent-
     deletion risk — a full-class direct swap is the intended operation).
-  - FIRE (ValueError) when the snippet contains methods/functions that are
-    NOT the target class itself — those are a silent-deletion risk unless the
-    caller uses `preserve_siblings=True`.
+  - FIRE (ValueError) when a snippet with methods leaves out a member or a
+    field — a silent-deletion risk unless the caller uses
+    `preserve_siblings=True`. A complete class is written (issue #111).
 
 These tests pin both halves of the invariant across Python, Java, Rust, and
 TypeScript so future changes to the guard can't regress one half in favor of
@@ -84,11 +84,10 @@ def test_python_field_only_does_not_fire_guard(tmp_path):
 
 
 def test_python_methods_fires_guard(tmp_path):
-    """Python: class with nested methods must raise ValueError."""
+    """Python: a snippet with methods that leaves out a field must raise ValueError."""
     file_path = tmp_path / "cache.py"
     file_path.write_text(PY_ORIGINAL)
-    # Decision #51 (TRDD-DNPINT3Q): methods of the head definition are members, refused with the member tools.
-    with pytest.raises(ValueError, match=r"defines member\(s\)"):
+    with pytest.raises(ValueError, match=r"leaves out 1 line of 'Cache' outside its methods.*size.*10"):
         chunked_merge(
             original_code=PY_ORIGINAL,
             snippet=PY_METHODS_SNIPPET,
@@ -152,8 +151,7 @@ def test_java_field_only_does_not_fire_guard(tmp_path):
 def test_java_methods_fires_guard(tmp_path):
     file_path = tmp_path / "Cache.java"
     file_path.write_text(JAVA_ORIGINAL)
-    # Decision #51 (TRDD-DNPINT3Q): methods of the head definition are members, refused with the member tools.
-    with pytest.raises(ValueError, match=r"defines member\(s\)"):
+    with pytest.raises(ValueError, match=r"leaves out 1 line of 'Cache' outside its methods.*size.*10"):
         chunked_merge(
             original_code=JAVA_ORIGINAL,
             snippet=JAVA_METHODS_SNIPPET,
@@ -263,8 +261,7 @@ def test_typescript_field_only_does_not_fire_guard(tmp_path):
 def test_typescript_methods_fires_guard(tmp_path):
     file_path = tmp_path / "cache.ts"
     file_path.write_text(TS_ORIGINAL)
-    # Decision #51 (TRDD-DNPINT3Q): methods of the head definition are members, refused with the member tools.
-    with pytest.raises(ValueError, match=r"defines member\(s\)"):
+    with pytest.raises(ValueError, match=r"leaves out 1 line of 'Cache' outside its methods.*size.*10"):
         chunked_merge(
             original_code=TS_ORIGINAL,
             snippet=TS_METHODS_SNIPPET,

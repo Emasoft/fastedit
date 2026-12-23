@@ -125,11 +125,11 @@ def test_c_single_renamed_definition_is_not_an_additional_symbol():
         pass  # reached the model: the guard did not refuse
 
 
-def test_c_class_snippet_with_methods_names_the_member_tools():
-    """A class snippet with methods is refused with a message naming `fastedit delete`."""
+def test_c_class_snippet_with_methods_beside_a_marker_names_the_member_tools():
+    """Refused with a message naming `fastedit delete`; without the marker it is written (issue 111)."""
     original = "class T:\n    def a(self):\n        return 1\n"
     snippet = (
-        "class T:\n    def a(self):\n        return 2\n\n"
+        "class T:\n    # ... existing code ...\n    def a(self):\n        return 2\n\n"
         "    def b(self):\n        return 3\n"
     )
     with pytest.raises(ValueError) as info:

@@ -175,6 +175,7 @@ def _persist_merge(
         "• edit in the MIDDLE:                   replace='func', snippet='<anchor>\\n<new_lines>\\n#...\\n'\n"
         "• replace the whole function:           replace='func', snippet=<full new body>\n"
         "• new symbol after an existing one:     after='existing', snippet=<new code>   (pure AST, 0 tokens)\n"
+        "• replace a whole class:                replace='Class', snippet=<complete class, no marker>\n"
         "• surgical class-member edit:           replace='Class', preserve_siblings=True, snippet=<class shell + changed members>\n"
         "\n"
         "MARKERS (all accepted — pick the shortest):\n"

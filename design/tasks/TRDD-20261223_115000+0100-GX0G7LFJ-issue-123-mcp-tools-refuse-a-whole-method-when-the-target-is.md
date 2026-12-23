@@ -1,0 +1,26 @@
+---
+trdd-id: GX0G7LFJ
+title: Issue 123 MCP tools refuse a whole method when the target is qualified
+column: todo
+status: tasked
+created: 2026-12-23T11:50:00+0100
+updated: 2026-12-23T11:50:00+0100
+current-owner: main-agent@fastedit
+created-by: main-agent@fastedit
+task-type: bugfix
+min-approval-requirement: none
+assignee: main-agent@fastedit
+mandate: true
+mandated-by: none
+approved: true
+approval-judge: main-agent@fastedit
+approval-datetime: 2026-12-23T11:50:00+0100
+---
+
+# Issue 123 MCP tools refuse a whole method when the target is qualified
+
+GitHub issue 123. The library refuses replace='K.go' with a snippet that restates the method, in Python, Java and Ruby, and sends it to the model in TypeScript; replace='go' is written. The refusals for class snippets recommend the qualified form. Done when a qualified target accepts what the bare name accepts, in the library, the MCP tools and batch edits, also when two classes share the method name, with tests.
+
+## Approval log
+
+- 2026-12-23T11:50:00+0100 — MANDATE issued by main-agent@fastedit (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
