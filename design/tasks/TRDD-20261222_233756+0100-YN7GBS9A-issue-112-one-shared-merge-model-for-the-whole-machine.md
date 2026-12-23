@@ -4,7 +4,7 @@ title: Issue 112 one shared merge model for the whole machine
 column: dev
 status: tasked
 created: 2026-12-22T23:37:56+0100
-updated: 2026-12-23T00:58:10+0100
+updated: 2026-12-23T01:29:13+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: feature
@@ -32,6 +32,9 @@ GitHub issue 112. User, 2026-12-22, verbatim: "And have you optimized fastedit t
 - Cost of the fallback: an MCP server without the shared process loads the model again for every edit that needs it, because it unloads before it gives up its slot. This is slower than today and only applies when the shared process cannot run.
 - Replaces the retry rule above: the shared process tells a client when its merge starts. If it ends after that, the merge is an error and is never run again anywhere. A merge that was only waiting is sent again, at most 10 times.
 - First measurement, real model, one run on a busy Mac, three CLI edits at once and one more: peak 8098 MB with two copies before, 2276 MB with one copy after; 47.6 s and 27.3 s before, 39.5 s and 15.2 s after. The old code ran first, so a warm disk cache may have helped the new one. The shared process keeps its memory for 5 idle minutes. HTTP merges are no longer limited in number.
+- 2026-12-23, real model. Three merges give the same text through the shared process and through a model loaded in the own process, in two orders. One edit of a text file was written through it (19 tokens). The PHP edits used for the timings are refused with both.
+- Memory: three MCP servers idle after one edit each, 6320 MB with three copies before, 2373 MB with one copy now, 152 MB after an idle time of 25 s. CLI, new code first: peak 8039 MB before, 2444 MB now.
+- Time, busy Mac, load 100 to 250: three CLI edits at once 87.3 s before and 57.4 s now, in the first run 47.6 s and 39.5 s. Three MCP edits at once 40 to 76 s before, 63 to 72 s now. One MCP edit 13.4 and 20.3 s before, 9.9 and 48.7 s now. Starting and connecting costs 0.1 to 0.3 s; the rest is importing and loading the model, which varies with the load. The 48.7 s run was not explained.
 
 ## Acceptance checklist
 
