@@ -608,12 +608,17 @@ def _kept_lines_note(
     tokens = _editor_tokens(original_func, snippet, prepend_signature_lines)
     if not tokens or any(token[0] == "marker" for token in tokens):
         return ""
-    # Read from the result, which is what the caller gets.
+    listed = {index for token_kind, index, _line in tokens if token_kind == "context"}
+    # Only what is in the result, in the order of the file: a line can be repeated.
     extra = Counter(_raw_content_lines(edited)[0]) - Counter(token[2] for token in tokens)
-    # A closing line says nothing about what the snippet was meant to be.
-    kept = [
-        line for line in extra.elements() if line != "end" and any(ch.isalnum() for ch in line)
-    ]
+    kept = []
+    for index, line in enumerate(_raw_content_lines(original_func)[0]):
+        if index in listed or not extra[line]:
+            continue
+        extra[line] -= 1
+        # A closing line says nothing about what the snippet was meant to be.
+        if line != "end" and any(ch.isalnum() for ch in line):
+            kept.append(line)
     if not kept:
         return ""
     count = len(kept)

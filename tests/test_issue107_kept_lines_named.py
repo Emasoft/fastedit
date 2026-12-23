@@ -95,6 +95,15 @@ def test_one_kept_line():
     assert "1 original line of 'go' that the snippet does not list was kept, starting with 'return a'" in note
 
 
+def test_the_first_kept_line_is_right_when_a_line_is_repeated():
+    result = _replace(
+        "def go(h):\n    log(h)\n    send(h)\n    log(h)\n    return h\n",
+        "def go(h):\n    log(h)\n    check(h)\n    done(h)\n",
+    )
+    assert result.merged_code.endswith("    done(h)\n    send(h)\n    log(h)\n    return h\n")
+    assert "3 original lines of 'go' that the snippet does not list were kept, starting with 'send(h)'" in result.note
+
+
 def test_a_missing_closing_line_is_not_named():
     original = "function go(h) {\n  load(h)\n  log(h)\n  send(h)\n}\n"
     result = _replace(original, "function go(h) {\n  load(h)\n  log(h)\n  one(h)\n", "a.js", "javascript")
