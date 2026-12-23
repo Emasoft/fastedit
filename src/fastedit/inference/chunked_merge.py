@@ -586,6 +586,53 @@ def _replaces_whole_function(
     return True
 
 
+def _kept_lines_note(
+    name: str,
+    kind: str,
+    original_func: str,
+    edited: str,
+    snippet: str,
+    language: str | None,
+    prepend_signature_lines: int = 0,
+) -> str:
+    """Say which lines a text match kept that the snippet does not list (issue #107).
+
+    A language without a closing line, as Python, does not show whether a
+    snippet that ends on a new line is the whole function or adds to it. The
+    lines are kept, because a wrong guess the other way would delete them.
+    """
+    if not _holds_function(kind, original_func, language):
+        return ""
+    from .text_match import _indent_width
+
+    tokens = _editor_tokens(original_func, snippet, prepend_signature_lines)
+    if not tokens or any(token[0] == "marker" for token in tokens):
+        return ""
+    listed = {index for token_kind, index, _line in tokens if token_kind == "context"}
+    # Only what is in the result, in the order of the file: a line can be repeated.
+    extra = Counter(_raw_content_lines(edited)[0]) - Counter(token[2] for token in tokens)
+    kept = []
+    for index, line in enumerate(_raw_content_lines(original_func)[0]):
+        if index in listed or not extra[line]:
+            continue
+        extra[line] -= 1
+        # A closing line says nothing about what the snippet was meant to be.
+        if line != "end" and any(ch.isalnum() for ch in line):
+            kept.append(line)
+    if not kept:
+        return ""
+    count = len(kept)
+    # A line edit places a snippet written at column 0 right only when told.
+    level = _indent_width(split_lines(original_func)[0])
+    indent = f" --indent {level}" if level else ""
+    return (
+        f"\nnote: {count} original line{'s' if count > 1 else ''} of '{name}' that the snippet does "
+        f"not list {'were' if count > 1 else 'was'} kept, starting with {kept[0]!r}. If the snippet is "
+        f"the whole new '{name}', undo this edit (for a batch, that undoes all its edits to the "
+        f"file), then use `fastedit edit <file> --lines FROM:TO{indent} --snippet '...'` on its lines."
+    )
+
+
 def _members_by_class(nodes) -> dict[int, list]:
     """The nodes directly inside each class, by the ``id`` of the class node.
 
@@ -4747,6 +4794,10 @@ def chunked_merge(
                         chunk_regions=[],
                         model_tokens=0,
                         latency_ms=0.0,
+                        note=_kept_lines_note(
+                            replace, target_node.kind, original_func, edited, snippet, language,
+                            prepend_signature_lines,
+                        ),
                     )
             elif edited is not None:
                 # B3: the editor's own decline rules cover structure, but

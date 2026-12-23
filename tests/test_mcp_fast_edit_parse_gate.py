@@ -701,3 +701,19 @@ def test_issue123_mcp_tools_write_a_qualified_method(tmp_path, monkeypatch):
         path.write_text(original, encoding="utf-8")
         message = asyncio.run(call())
         assert path.read_text(encoding="utf-8") == expected, message
+
+
+# ---------------------------------------------------------------------------
+# Issue 107: the message names the lines that were kept
+# ---------------------------------------------------------------------------
+
+
+def test_issue107_mcp_tools_name_the_kept_lines(tmp_path, monkeypatch):
+    _install_fake_mcp(monkeypatch)
+    path = tmp_path / "a.py"
+    head = "def go(h):\n    a = load(h)\n    log(h)\n"
+    for tool in (_fast_edit, _fast_batch_edit, _fast_multi_edit):
+        path.write_text(head + "    send(a)\n    return a\n", encoding="utf-8")
+        message = tool(path, head + "    check(a)\n    done(a)\n")
+        assert "2 original lines of 'go' that the snippet does not list were kept, starting with 'send(a)'" in message
+        assert path.read_text(encoding="utf-8") == head + "    check(a)\n    done(a)\n    send(a)\n    return a\n"
