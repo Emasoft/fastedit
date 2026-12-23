@@ -557,7 +557,7 @@ def test_issue106_mcp_tools_refuse_to_delete_a_method(tmp_path, monkeypatch):
     for tool in (_fast_edit, _fast_batch_edit, _fast_multi_edit):
         message = tool(path, snippet)
         assert "leaves out go.a, so" in message
-        assert "Rename a member with fast_rename (`fastedit rename`) first" in message
+        assert "To rename a member, first change its definition with" in message
         assert path.read_text(encoding="utf-8") == _CLASS
 
 
@@ -675,7 +675,7 @@ def test_issue111_a_method_is_renamed_first_then_the_class_is_written(tmp_path, 
     path = tmp_path / "a.ts"
     path.write_text(_CLASS, encoding="utf-8")
     snippet = _CLASS.replace("a()", "z()").replace("return 1", "return 9")
-    assert "Rename a member with fast_rename (`fastedit rename`) first" in _fast_edit(path, snippet)
+    assert "To rename a member, first change its definition with" in _fast_edit(path, snippet)
     assert path.read_text(encoding="utf-8") == _CLASS
     asyncio.run(tools_ast.fast_rename(str(path), "a", "z"))
     message = _fast_edit(path, snippet)

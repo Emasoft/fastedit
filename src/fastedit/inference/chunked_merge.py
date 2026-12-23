@@ -805,7 +805,9 @@ def _refuse_lost_methods(
         + f". To remove a member, use {remove}. A member that "
         f"moved to another nested type, or a nested type renamed to a name in "
         f"use, needs an edit of its own."
-        + ("" if original is None else " Rename a member with fast_rename (`fastedit rename`) first. "
+        + ("" if original is None else " To rename a member, first change its definition with "
+           "`fastedit edit <file> --lines FROM:TO --snippet '...'`. fast_rename (`fastedit rename`) "
+           "changes that name in the whole file, in other classes too. "
            "In a language with braces, preserve_siblings keeps what "
            "the snippet leaves out.")
     )
@@ -841,9 +843,13 @@ def _removed_lines_note(
         outside = ", ".join(repr(line) for line in beside[:10]) or "none"
         if len(beside) > 10:
             outside += f" and {len(beside) - 10} more"
+        # A lone bracket can belong to a field, so it is not counted for a method.
+        inside = sum(
+            n for line, n in (removed - Counter(beside)).items() if any(ch.isalnum() for ch in line)
+        )
         return (
             f"\nnote: '{name}' was replaced whole. Original lines changed or removed outside "
-            f"its methods: {outside}; inside them: {(removed - Counter(beside)).total()}. To get "
+            f"its methods: {outside}; inside them: {inside}. To get "
             f"one back, undo this edit (for a batch, that undoes all its edits to the file), "
             f"then send the complete class with it."
         )
@@ -4430,7 +4436,8 @@ def chunked_merge(
                     f"`fastedit delete <file> {replace}.{extras[0]}`, or "
                     f"send the complete class alone, without a keep-marker."
                     + (
-                        f" To name it '{head_name}', use fast_rename (`fastedit rename`) first."
+                        f" To name it '{head_name}', first use fast_rename (`fastedit rename`), "
+                        f"which changes that name in the whole file."
                         if renamed_class else ""
                     )
                 )

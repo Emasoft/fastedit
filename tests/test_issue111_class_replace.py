@@ -101,7 +101,7 @@ def test_reordered_members_are_written_once():
     ("    # about x\n", "", "leaves out 1 line of 'C' outside its methods, starting with '# about x', and adds 0"),
     ("    # about x\n    x = 1\n", "    y = 1\n", "leaves out 2 lines of 'C' outside its methods, starting with '# about x', and adds 1"),
     ("    x = 1\n\n", "\n    class On:\n        def o(self):\n            return 0\n\n", "starting with 'x = 1', and adds 0"),
-    ("class C:", "class D:", "To name it 'D', use fast_rename"),
+    ("class C:", "class D:", "To name it 'D', first use fast_rename"),
     ("        y = 1\n\n", "", "leaves out 1 line of 'C.In' outside its methods, starting with 'y = 1'"),
 ], ids=["method", "renamed method", "renamed nested method", "renamed nested class", "comment", "two lines for one", "field for a nested class", "renamed class", "nested field"])
 def test_a_class_that_loses_something_is_refused(old, new, message):
@@ -166,6 +166,24 @@ def test_a_single_changed_line_is_named_without_methods_too():
     """In a function it is not: there it is an ordinary change. In a class it can be a lost field."""
     note = _replace("class C:\n    x = 1\n", "class C:\n    y = 1\n").note
     assert "1 original line is not in the snippet and was changed or removed: 'x = 1'" in note
+
+
+def test_a_bracket_of_a_field_is_not_counted_for_a_method():
+    original = "class C:\n    x = [\n        1,\n    ]\n\n    def a(self):\n        return 1\n"
+    snippet = original.replace("    x = [\n        1,\n    ]\n", "    x = (1,)\n    y = 2\n")
+    assert "outside its methods: 'x = [', '1,'; inside them: 0." in _replace(original, snippet).note
+
+
+def test_a_renamed_method_is_refused_with_a_way_that_spares_other_classes():
+    """fast_rename changes the name in the whole file, `D.a` included."""
+    original = PY + "\n\nclass D:\n    def a(self):\n        return 3\n"
+    snippet = PY.replace("def a(", "def z(")
+    with pytest.raises(ValueError, match="--lines FROM:TO --snippet.*in other classes too"):
+        _replace(original, snippet)
+    # What the advice does: only the definition of C.a changes.
+    renamed = original.replace("def a(", "def z(", 1)
+    merged = _replace(renamed, snippet.replace("return 1", "return 9")).merged_code
+    assert merged == renamed.replace("return 1", "return 9")
 
 
 def test_a_class_that_only_grows_has_no_note():
