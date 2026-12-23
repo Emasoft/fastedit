@@ -1,4 +1,5 @@
 """Issue 112: one merge model for the whole machine. No real model is loaded."""
+import ast
 import contextlib
 import json
 import os
@@ -10,6 +11,7 @@ import sys
 import textwrap
 import threading
 import time
+from pathlib import Path
 
 import pytest
 
@@ -708,13 +710,17 @@ def test_a_queue_that_refuses_is_waited_for(shared, monkeypatch):
 
 
 def test_the_identity_covers_all_code_the_engine_imports():
-    pytest.importorskip("mlx_lm")
-    code = (
-        "import sys, fastedit.model_server, fastedit.inference.mlx_engine\n"
-        "print(*(m.__file__ for n, m in sys.modules.items() if n.startswith('fastedit.')), sep='\\n')"
-    )
-    package = os.path.dirname(model_server.__file__)
-    env = {**os.environ, "PYTHONPATH": os.path.dirname(package)}
-    out = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True, check=True).stdout
-    used = {os.path.relpath(f, package) for f in out.split("\n") if f and os.path.getsize(f)}
-    assert used <= set(model_server._ENGINE_FILES)
+    """Read from the source, so that imports inside functions count as well."""
+    package = Path(model_server.__file__).parent
+    todo, used = ["model_server.py", "inference/mlx_engine.py"], set()
+    while todo:
+        name = todo.pop()
+        if name in used:
+            continue
+        used.add(name)
+        for node in ast.walk(ast.parse((package / name).read_text(encoding="utf-8"))):
+            if isinstance(node, ast.ImportFrom) and node.level:
+                base = (package / name).parents[node.level - 1].joinpath(*(node.module or "").split("."))
+                files = [base.with_suffix(".py"), *(base / f"{alias.name}.py" for alias in node.names)]
+                todo += [file.relative_to(package).as_posix() for file in files if file.exists()]
+    assert used == set(model_server._ENGINE_FILES)

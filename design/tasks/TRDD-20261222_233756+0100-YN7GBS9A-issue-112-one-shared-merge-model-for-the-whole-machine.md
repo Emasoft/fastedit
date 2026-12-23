@@ -4,7 +4,7 @@ title: Issue 112 one shared merge model for the whole machine
 column: dev
 status: tasked
 created: 2026-12-22T23:37:56+0100
-updated: 2026-12-23T04:29:42+0100
+updated: 2026-12-23T04:42:20+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: feature
@@ -42,6 +42,7 @@ GitHub issue 112. User, 2026-12-22, verbatim: "And have you optimized fastedit t
 - 2026-12-23: a Python edit by the CLI and a text edit by an MCP server, sent at the same moment, were both written by one process with one load (9.1 s), merges of 1.4 and 1.7 s. Five earlier test runs took 40 to 60 s longer than the others, four of them at the same moment; 60 later runs did not show it and the cause was not found. A start of over 5 s is now announced.
 - 2026-12-23, commit b7e5c5c: full suite 3927 passed, 0 failed, 41 skipped, 64 deselected. A test for the time limit of the waiting message was added after it; its file passed 37 of 37. Three idle MCP servers, one edit each: 2270 MB, one copy, 147 MB after 25 s idle. Eight edits waiting for a model that never loads cost 3 loads in each of three runs; the commit message of b7e5c5c says about four, which was an estimate. The waiting message goes to stderr only, so an MCP client does not see it. Installing on this Mac waits for the user.
 - 2026-12-23, review of pull request 114, three findings, all confirmed and fixed. Without the shared process, an MCP server could load a model per waiting edit (6 in the test), because a pool thread shared the slot of its last edit. The identity did not cover the prompts. On Linux an edit could wait in connect() without a limit when the queue is full; on macOS it gave up after 60 s. Also fixed: a cancelled MCP call gave its slot back while its model was still loading. Correction: the commit message of 6106a01 says that no test failed without the bound of the waiting message. That is wrong, an older test fails without it, 4 of 4 runs.
+- 2026-12-23: the identity also missed split_join.py, which ast_analyzer.py imports inside functions. The test now reads the imports from the source, late ones included, and compares them with the list in both directions. The three PHP edits of the memory test are refused and not written; they do load the model. Repeated at 171f30e: 2363 MB with one copy, 149 MB after 25 s idle, 17.6 to 21.5 s for three MCP edits at once; at b7e5c5c 35.3 to 55.4 s.
 
 ## Acceptance checklist
 

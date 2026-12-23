@@ -68,7 +68,8 @@ _MAX_SOCKET_PATH = 103
 _ENGINE_FILES = (
     "model_server.py", "inference/mlx_engine.py", "inference/merge.py",
     "inference/cache_utils.py", "inference/prefix_cache.py", "inference/mlx_compat.py",
-    "data_gen/prompt_templates.py", "data_gen/ast_analyzer.py", "resource_hub.py",
+    "data_gen/prompt_templates.py", "data_gen/ast_analyzer.py", "split_join.py",
+    "resource_hub.py",
 )
 
 
