@@ -55,6 +55,7 @@ _MAX_MESSAGE = 256 * 1024 * 1024
 _START_TIMEOUT_S = 20.0
 _READ_TIMEOUT_S = 30.0
 _ATTEMPTS = 10
+_MAX_LOG_BYTES = 1_000_000
 # macOS allows 104 bytes for the path of a Unix socket, the final NUL included.
 _MAX_SOCKET_PATH = 103
 # The code that turns a request into a merge. An update of any of these files
@@ -177,6 +178,7 @@ def _time_limit(connection: socket.socket, what: str, limit: float):
     def watch() -> None:
         if finished.wait(limit):
             return
+        _log(f"{what} stopped after {limit:g}s")
         with contextlib.suppress(OSError):
             _send(connection, {
                 "error": f"{what} took longer than {limit:g}s and was stopped "
@@ -192,17 +194,22 @@ def _time_limit(connection: socket.socket, what: str, limit: float):
         finished.set()
 
 
+def _log(text: str) -> None:
+    print(
+        f"{time.strftime('%Y-%m-%d %H:%M:%S')} pid {os.getpid()} {text}",
+        file=sys.stderr, flush=True,
+    )
+
+
 @contextlib.contextmanager
 def _logged(what: str):
-    """Write how long the body took to the log of the process."""
+    """Log the start and the end: a process that dies in between leaves the start."""
     start = time.monotonic()
+    _log(f"{what} started")
     try:
         yield
     finally:
-        print(
-            f"{time.strftime('%Y-%m-%d %H:%M:%S')} {what} {time.monotonic() - start:.1f}s",
-            file=sys.stderr, flush=True,
-        )
+        _log(f"{what} ended after {time.monotonic() - start:.1f}s")
 
 
 def _answer(connection: socket.socket, engine, request: dict[str, Any], limit: float) -> None:
@@ -283,8 +290,11 @@ def serve(model_path: str, build_engine: Callable[[str], Any]) -> int:
 
 
 def _start_server(model_path: str) -> subprocess.Popen:
-    # Only the log of the newest process is kept.
-    with open(_run_dir() / "model-server.log", "wb") as log:
+    path = _run_dir() / "model-server.log"
+    if path.exists() and path.stat().st_size > _MAX_LOG_BYTES:
+        with contextlib.suppress(FileNotFoundError):  # Another client was faster.
+            path.replace(path.with_name("model-server.log.1"))
+    with open(path, "ab") as log:
         return subprocess.Popen(
             [sys.executable, "-m", "fastedit.model_server", model_path],
             stdin=subprocess.DEVNULL, stdout=log, stderr=log,

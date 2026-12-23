@@ -51,6 +51,22 @@ FAKE_SERVER = textwrap.dedent('''
 ''')
 
 
+# Replaces the engine module in a process that runs the real server module.
+STUB_ENGINE = textwrap.dedent('''
+    import os, sys, types
+    from fastedit.inference.merge import MergeResult
+    class MLXEngine:
+        def __init__(self, path):
+            with open(os.environ["FAKE_LOG"], "a") as f:
+                f.write(f"load {path}\\n")
+        def merge_auto(self, original, snippet, language=None):
+            return MergeResult(original + snippet, True, 1, 1.0, 1.0)
+    module = types.ModuleType("fastedit.inference.mlx_engine")
+    module.MLXEngine = MLXEngine
+    sys.modules[module.__name__] = module
+''')
+
+
 class OwnEngine:
     built = 0
 
@@ -256,19 +272,7 @@ def test_separate_processes_start_the_real_module_once(tmp_path, monkeypatch):
     (tmp_path / "model").mkdir()
     stub = tmp_path / "stub"
     stub.mkdir()
-    (stub / "sitecustomize.py").write_text(textwrap.dedent('''
-        import os, sys, types
-        from fastedit.inference.merge import MergeResult
-        class MLXEngine:
-            def __init__(self, path):
-                with open(os.environ["FAKE_LOG"], "a") as f:
-                    f.write(f"load {path}\\n")
-            def merge_auto(self, original, snippet, language=None):
-                return MergeResult(original + snippet, True, 1, 1.0, 1.0)
-        module = types.ModuleType("fastedit.inference.mlx_engine")
-        module.MLXEngine = MLXEngine
-        sys.modules[module.__name__] = module
-    '''))
+    (stub / "sitecustomize.py").write_text(STUB_ENGINE)
     package = os.path.dirname(os.path.dirname(model_server.__file__))
     env = {
         **os.environ, "PYTHONPATH": f"{stub}{os.pathsep}{package}",
@@ -388,17 +392,57 @@ def test_edits_waiting_for_a_model_that_never_loads_fail_once(shared, monkeypatc
     failed = []
 
     def client():
-        start = time.monotonic()
         with pytest.raises(ModelRequestError):
             _engine().merge_auto("a", "b")
-        failed.append(time.monotonic() - start)
+        failed.append(True)
 
-    threads = [threading.Thread(target=client) for _ in range(5)]
+    threads = [threading.Thread(target=client) for _ in range(8)]
     for thread in threads:
         thread.start()
     for thread in threads:
         thread.join()
-    assert len(failed) == 5
-    # Two seconds for each edit. Without the common deadline the last one
-    # waits for five loads of one second each, and the starts between them.
-    assert max(failed) < 4.5
+    assert len(failed) == 8
+    # Two seconds for all tries of an edit, one second for each load. Without
+    # the common deadline every edit gets a load of its own.
+    assert len(_events(shared, "load")) < 6
+
+
+def _real_server(tmp_path, monkeypatch, engine):
+    """Settings for the real start function, with *engine* in place of the model."""
+    stub = tmp_path / "stub"
+    stub.mkdir()
+    (stub / "sitecustomize.py").write_text(engine)
+    package = os.path.dirname(os.path.dirname(model_server.__file__))
+    for name, value in {
+        "PYTHONPATH": f"{stub}{os.pathsep}{package}",
+        "FASTEDIT_HUB_DIR": str(tmp_path / "hub"),
+        "FASTEDIT_SHARED_MODEL": "1",
+        "FASTEDIT_MODEL_IDLE_S": "1",
+        "FASTEDIT_MODEL_REQUEST_TIMEOUT_S": "1",
+        "FAKE_LOG": str(tmp_path / "log"),
+    }.items():
+        monkeypatch.setenv(name, value)
+
+
+def test_the_log_shows_what_a_stopped_process_was_doing(tmp_path, monkeypatch):
+    slow = STUB_ENGINE.replace("return MergeResult", "import time; time.sleep(60); return MergeResult")
+    (tmp_path / "model").mkdir()
+    _real_server(tmp_path, monkeypatch, slow)
+    for _ in range(2):
+        with pytest.raises(ModelRequestError, match="the merge took longer"):
+            SharedEngine(str(tmp_path / "model")).merge_auto("a", "b")
+    log = (tmp_path / "hub" / "run" / "model-server.log").read_text()
+    assert log.count("load ended after") == 2  # The second start kept the first log.
+    assert log.count("merge started") == 2
+    assert log.count("the merge stopped after 1s") == 2
+
+
+def test_a_large_log_is_set_aside(tmp_path, monkeypatch):
+    monkeypatch.setenv("FASTEDIT_HUB_DIR", str(tmp_path / "hub"))
+    monkeypatch.setattr(model_server, "_MAX_LOG_BYTES", 10)
+    monkeypatch.setattr(model_server.subprocess, "Popen", lambda *_a, **_k: None)
+    path = model_server._run_dir() / "model-server.log"
+    path.write_text("x" * 11)
+    model_server._start_server("model")
+    assert path.read_text() == ""
+    assert path.with_name("model-server.log.1").read_text() == "x" * 11
