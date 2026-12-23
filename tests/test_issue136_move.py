@@ -56,11 +56,18 @@ def test_members_and_classes_keep_the_gaps_of_their_place(tmp_path, symbol, afte
     assert _move(tmp_path, CLASS, symbol, after).merged_code == expected
 
 
+def test_members_with_uneven_indentation_can_be_moved(tmp_path):
+    source = "class K {\n  go() {\n    return 1;\n  }\n    on() {\n      return 2;\n    }\n}\n"
+    moved = _move(tmp_path, source, "K.go", "K.on", "js").merged_code
+    assert moved == "class K {\n    on() {\n      return 2;\n    }\n  go() {\n    return 1;\n  }\n}\n"
+
+
 @pytest.mark.parametrize(("source", "symbol", "after", "reason"), [
-    (CLASS, "K.on", "K", "different levels of indentation"), (CLASS + "\n\ndef last():\n    return 6\n", "K.go", "last", "different levels of indentation"),
-    (CLASS, "K", "K.go", "is a part of it"), ("if X:\n    def f():\n        return 1\n\n\ndef g():\n    return 2\n", "f", "g", "different levels of indentation"),
-    ("class K:\n    def go(self):\n        return 1\n\n    if X:\n        y = 1\n\n        def on(self):\n            return 2\n", "K.on", "K.go", "different levels of indentation"),
-], ids=["method after its class", "method after a function", "class after its method", "function in an if block", "method in an if block of its class"])
+    (CLASS, "K.on", "K", "would not stand beside"), (CLASS + "\n\ndef last():\n    return 6\n", "K.go", "last", "would not stand beside"),
+    (CLASS, "K", "K.go", "is a part of it"), ("if X:\n    def f():\n        return 1\n\n\ndef g():\n    return 2\n", "f", "g", "would not stand beside"),
+    ("class K:\n    def go(self):\n        return 1\n\n    if X:\n        y = 1\n\n        def on(self):\n            return 2\n", "K.on", "K.go", "would not stand beside"),
+    ("if X:\n    y = 1\n\n    def f():\n        return 1\n\n\nclass K:\n    def go(self):\n        return 2\n", "f", "K.go", "would not stand beside"),
+], ids=["method after its class", "method after a function", "class after its method", "function in an if block", "method in an if block of its class", "function in an if block after a method"])
 def test_a_move_that_changes_the_meaning_is_refused_and_writes_nothing(tmp_path, monkeypatch, source, symbol, after, reason):
     monkeypatch.setenv("FASTEDIT_BACKUP_DIR", str(tmp_path / "backups"))
     path = tmp_path / "a.py"
@@ -71,6 +78,12 @@ def test_a_move_that_changes_the_meaning_is_refused_and_writes_nothing(tmp_path,
     assert done.returncode == 1
     assert reason in done.stderr
     assert path.read_text() == source
+
+
+def test_a_section_does_not_take_the_next_one(tmp_path):
+    """`# A` after `## One` would become the parent of `## Two`."""
+    with pytest.raises(ValueError, match="would not stand beside"):
+        _move(tmp_path, "# T\n\n## One\n\n1\n\n## Two\n\n2\n\n# A\n\n3\n", "A", "One", "md")
 
 
 def test_a_section_is_not_moved_into_itself(tmp_path):

@@ -7,6 +7,7 @@ Uses tldr to find exact line ranges and splices code.
 from __future__ import annotations
 
 import tempfile
+from collections import Counter
 from pathlib import Path
 
 from .ast_utils import (
@@ -165,7 +166,7 @@ def move_symbol(
 
     Raises:
         ValueError: If either symbol is not found, they are the same, the target
-            is a part of the symbol, or they are on different levels of indentation.
+            is a part of the symbol, or the move would change the structure.
     """
     from ..io_utils import read_source
     from ..split_join import (
@@ -233,12 +234,6 @@ def move_symbol(
     src_start, src_end = source_node.line_start - 1, source_node.line_end  # 0-indexed, exclusive end
     if src_start < target_node.line_start <= target_node.line_end <= src_end:
         raise ValueError(f"Cannot move '{symbol}' after '{after}', which is a part of it.")
-    # Also for two members of one class: one of them can stand in an `if` block, which the parent does not tell.
-    if _indentation(original_lines[src_start]) != _indentation(original_lines[target_node.line_start - 1]):
-        raise ValueError(
-            f"Cannot move '{symbol}' after '{after}': they are on different levels of indentation, and move "
-            "does not change the indentation. Delete it first, then insert its code with `edit --after`."
-        )
     moved = original_lines[src_start:src_end]
     above, below = _blank_lines_around(original_lines, src_start, src_end)
     if _is_last_in_its_block(original_lines, src_start, below):
@@ -266,6 +261,21 @@ def move_symbol(
     if unterminated:
         result_lines[-1] = result_lines[-1].rstrip("\r\n")
     merged_code = "".join(result_lines)
+
+    # The moved symbol must stand beside its target, and every other one where it was. Indentation
+    # cannot tell this: a method in an `if` block became a function inside another method, exit code 0.
+    def places(code: str) -> Counter:
+        nodes = get_ast_map_from_source(normalize_bare_cr_for_ast(code), file_path, language)
+        return Counter((node.name, node.parent) for node in nodes)
+
+    before, after_move = places(original_code), places(merged_code)
+    wanted = before - Counter([(source_node.name, source_node.parent)]) + Counter([(source_node.name, target_node.parent)])
+    one_is_a_member = (source_node.parent is None) != (target_node.parent is None)
+    if one_is_a_member or (after_move and after_move != wanted):
+        raise ValueError(
+            f"Cannot move '{symbol}' after '{after}': there it would not stand beside '{after}', or another symbol "
+            "would get another parent. Delete it first, then insert its code with `edit --after`."
+        )
     if had_bom:
         merged_code = "﻿" + merged_code
 
