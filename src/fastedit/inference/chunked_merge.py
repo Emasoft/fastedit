@@ -585,8 +585,11 @@ def _replaces_whole_function(
     return True
 
 
-def _lost_members(old_nodes, old_class, new_nodes, new_class) -> list[tuple[str, int, int]]:
-    """Methods and nested types of *old_class* that *new_class* no longer has.
+def _lost_members(old_nodes, old_classes, new_nodes, new_classes) -> list[tuple[str, int, int]]:
+    """Methods and nested types of *old_classes* that *new_classes* no longer have.
+
+    Each side is one class, or all nested ones that share a name, as in the
+    branches of an `if`: which of them holds a member can change.
 
     Each as (path below the class, how many are missing, how many there were):
     overloads share a name. As many new members of a kind as missing ones read
@@ -612,10 +615,17 @@ def _lost_members(old_nodes, old_class, new_nodes, new_class) -> list[tuple[str,
                 found.setdefault(n.name, []).append(n)
         return found
 
+    def all_members(nodes, parents, kind) -> dict[str, list]:
+        found: dict[str, list] = {}
+        for parent in parents:
+            for name, same in members(nodes, parent, kind).items():
+                found.setdefault(name, []).extend(same)
+        return found
+
     lost: list[tuple[str, int, int]] = []
     for kind in ("method", "class"):
-        old = members(old_nodes, old_class, kind)
-        new = members(new_nodes, new_class, kind)
+        old = all_members(old_nodes, old_classes, kind)
+        new = all_members(new_nodes, new_classes, kind)
         change = {
             name: len(new.get(name, [])) - len(old.get(name, [])) for name in {**old, **new}
         }
@@ -623,11 +633,12 @@ def _lost_members(old_nodes, old_class, new_nodes, new_class) -> list[tuple[str,
             lost += [(name, -n, len(old[name])) for name, n in change.items() if n < 0]
         if kind == "class":
             for name in old:
-                for before, after in zip(old[name], new.get(name, []), strict=False):
+                # With fewer of them than before, one is lost or renamed.
+                if len(new.get(name, [])) >= len(old[name]):
                     lost += [
                         (f"{name}.{path}", missing, had)
                         for path, missing, had in _lost_members(
-                            old_nodes, before, new_nodes, after,
+                            old_nodes, old[name], new_nodes, new[name],
                         )
                     ]
     return lost
@@ -642,7 +653,7 @@ def _refuse_lost_methods(
     head = next((n for n in new_nodes if n.parent is None), None)
     if head is None:
         return
-    lost = _lost_members(nodes, target, new_nodes, head)
+    lost = _lost_members(nodes, [target], new_nodes, [head])
     if lost:
         names = ", ".join(
             f"{target.name}.{path}" + (f" ({missing} of {had})" if had > 1 else "")

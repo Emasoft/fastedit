@@ -86,6 +86,25 @@ def test_a_complete_class_is_still_written(edit, snippet):
     assert written == snippet
 
 
+def _branches(test, first, second):
+    def inner(*members):
+        return "        class In:\n" + "\n".join("    " + line for m in members for line in m.splitlines()) + "\n"
+
+    return "class C:\n" + A + f"\n    if {test}:\n" + inner(*first) + "    else:\n" + inner(*second)
+
+
+def test_nested_classes_with_one_name_can_change_places(edit):
+    original = _branches("flag", [M, K], [M.replace("m(", "o(")])
+    swapped = _branches("not flag", [M.replace("m(", "o(")], [M, K])
+    done, written = edit(original, swapped)
+    assert done.returncode == 0, done.stderr
+    assert written == swapped
+    done, written = edit(original, _branches("not flag", [M.replace("m(", "o(")], [M]))
+    assert done.returncode == 1
+    assert "leaves out C.In.k, so" in done.stderr
+    assert written == original
+
+
 def test_the_ways_named_by_the_refusal_work(tmp_path, edit):
     original = _py(A, _inner(M))
     done, written = edit(original, _py("    # ... existing code ...\n", "    x = 1\n"))
