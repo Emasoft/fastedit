@@ -1,0 +1,33 @@
+---
+trdd-id: QSWOI5DI
+title: Issue 146 MCP fast_move writes a file with new parse errors while the command line refuses
+column: todo
+status: tasked
+created: 2026-12-24T00:48:30+0100
+updated: 2026-12-24T00:48:30+0100
+current-owner: main-agent@fastedit
+created-by: main-agent@fastedit
+task-type: bugfix
+min-approval-requirement: none
+assignee: main-agent@fastedit
+mandate: true
+mandated-by: none
+approved: true
+approval-judge: main-agent@fastedit
+approval-datetime: 2026-12-24T00:48:30+0100
+---
+
+# Issue 146 MCP fast_move writes a file with new parse errors while the command line refuses
+
+GitHub issue 146, https://github.com/Emasoft/fastedit/issues/146
+
+fast_delete has the same text in its code and must be tried too.
+
+## Acceptance checklist
+- [ ] fast_move and fast_delete refuse a result with new parse errors and leave the file unchanged.
+- [ ] A test fails on the code before the change and passes after it.
+- [ ] The full suite is green and the issue is closed by its own pull request.
+
+## Approval log
+
+- 2026-12-24T00:48:30+0100 — MANDATE issued by main-agent@fastedit (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
