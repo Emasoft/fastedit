@@ -166,3 +166,22 @@ def test_the_batch_path_surfaces_a_misplaced_line(monkeypatch):
             original_code=ORIGINAL, edits=[BatchEdit(snippet=SNIPPET)], file_path="m.py",
             merge_fn=lambda *a, **kw: None, language="python",
         )
+
+
+def test_the_real_batch_path_never_writes_a_misplaced_line():
+    """The real merge with one keep-marker; only the model is a stand-in."""
+    from fastedit.inference.chunked_merge import BatchEdit, batch_chunked_merge
+
+    marker = "# ... existing " + "code ..."
+    edits = [BatchEdit(snippet=f"b = g(2)\nlog(1)\n{marker}\nd = k(4)\n")]
+    calls: list = []
+
+    def batch(merged):
+        return batch_chunked_merge(ORIGINAL, edits, "m.py", _model_returning(merged, calls), language="python")
+
+    placed = "a = f(1)\nb = g(2)\nlog(1)\nc = h(3)\nd = k(4)\n"
+    assert batch(placed).merged_code == placed
+    calls.clear()
+    refused = batch("a = f(1)\nb = g(2)\nc = h(3)\nd = k(4)\nlog(1)\n")
+    assert calls, "the model must have been called, or this test proves nothing"
+    assert (refused.merged_code, refused.chunks_rejected) == (ORIGINAL, 1)
