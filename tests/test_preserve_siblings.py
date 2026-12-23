@@ -301,14 +301,18 @@ def test_preserve_siblings_typescript_generic(tmp_path):
 
 
 # ---------------------------------------------------------------------------
-# 5. preserve_siblings=False (default): the snippet is the whole class
+# 5. Regression: preserve_siblings=False (default) still enforces extras check
 # ---------------------------------------------------------------------------
 
-def test_a_complete_class_is_written_without_preserve_siblings(tmp_path):
-    """Without preserve_siblings=True, a snippet is the whole class (issue 111)."""
+def test_extras_check_fires_without_preserve_siblings(tmp_path):
+    """Without preserve_siblings=True, a snippet that names additional
+    top-level symbols under `replace=Store` must still raise ValueError."""
     file_path = tmp_path / "Store.java"
     file_path.write_text(JAVA_ORIGINAL)
 
+    # Snippet that enumerates the whole class — names `get`/`set` in
+    # addition to `Store`. Without the flag, this is the silent-deletion
+    # case we guard against.
     snippet_with_extras = """\
 public class Store {
     private java.util.Map<Integer, String> items;
@@ -327,15 +331,16 @@ public class Store {
 }
 """
 
-    result = chunked_merge(
-        original_code=JAVA_ORIGINAL,
-        snippet=snippet_with_extras,
-        file_path=str(file_path),
-        merge_fn=_no_model,
-        language="java",
-        replace="Store",
-    )
-    assert snippet_with_extras in result.merged_code
+    # Decision #51 (TRDD-DNPINT3Q): methods of the head definition are members, refused with the member tools.
+    with pytest.raises(ValueError, match=r"defines member\(s\)"):
+        chunked_merge(
+            original_code=JAVA_ORIGINAL,
+            snippet=snippet_with_extras,
+            file_path=str(file_path),
+            merge_fn=_no_model,
+            language="java",
+            replace="Store",
+        )
 
 
 # ---------------------------------------------------------------------------
