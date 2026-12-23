@@ -4,7 +4,7 @@ title: Issue 139 replacing a YAML key with a name of one or two characters goes 
 column: todo
 status: tasked
 created: 2026-12-23T23:32:13+0100
-updated: 2026-12-23T23:35:11+0100
+updated: 2026-12-23T23:50:50+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix
@@ -35,3 +35,4 @@ The text match has the right result, then _deterministic_result_unfaithful_reaso
 ## STATE — 2026-12-23
 
 - Correction: only keys with a name of one or two characters are affected. Their line is taken for a new line. Keys abc and server work.
+- The same check also discards a CSS rule with the short first line a {, on the command line. The library then writes the rule, so nothing is lost there. The rule about short lines is not special to YAML.
