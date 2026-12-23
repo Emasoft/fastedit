@@ -628,9 +628,9 @@ def _lost_members(
                     found.setdefault(n.name, []).append(n)
         return found
 
-    def holds(c, node) -> bool:
-        # Not by lines: two classes can share one.
-        return any(n is node or holds(n, node) for n in old_inside.get(id(c), []))
+    def everything_in(c) -> list:
+        direct = old_inside.get(id(c), [])
+        return direct + [n for same in direct for n in everything_in(same)]
 
     lost: list[tuple[str, int, list]] = []
     for kind in ("method", "class"):
@@ -652,12 +652,22 @@ def _lost_members(
                 [n for name, same in side.items() if change[name] for n in same]
                 for side in (old, new)
             ))
+        inner = []
         for before, after in groups:
-            for path, missing, had in _lost_members(old_inside, before, new_inside, after):
-                owner = next(c.name for c in before if holds(c, had[0]))
-                # A type that stays can be in both comparisons.
-                if not any(known[0] is had[0] for _path, _missing, known in lost):
-                    lost.append((f"{owner}.{path}", missing, had))
+            # Not by lines: two classes can share one.
+            owner = {id(n): c.name for c in before for n in everything_in(c)}
+            inner += [
+                (f"{owner[id(had[0])]}.{path}", missing, had)
+                for path, missing, had in _lost_members(old_inside, before, new_inside, after)
+            ]
+        # A type that stays can be in both comparisons. The larger one names
+        # all members of a name, so the smaller one adds nothing.
+        named: set[int] = set()
+        for entry in sorted(inner, key=lambda entry: -len(entry[2])):
+            if all(id(n) in named for n in entry[2]):
+                inner = [other for other in inner if other is not entry]
+            named |= {id(n) for n in entry[2]}
+        lost += inner
     return lost
 
 

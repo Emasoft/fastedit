@@ -220,6 +220,12 @@ def test_a_loss_is_listed_once(edit):
     done, _written = edit(original, _py(_inner("        y = 1\n", name="Out"), _inner("        y = 2\n", name="Out")))
     assert done.returncode == 1
     assert "leaves out C.Out.k, C.In.m, so" in done.stderr
+    # Two losses with one name are not one loss.
+    done, _written = edit(
+        _py(_inner(K), _inner(K, name="On")), _py(_inner("        y = 1\n"), _inner("        y = 2\n")),
+    )
+    assert done.returncode == 1
+    assert "leaves out C.In.k (2 of 2), so" in done.stderr
 
 
 def test_a_chain_of_renames_works_in_two_edits(edit):

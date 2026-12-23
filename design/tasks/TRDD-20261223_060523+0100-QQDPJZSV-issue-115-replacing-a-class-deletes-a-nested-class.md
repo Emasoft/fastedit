@@ -4,7 +4,7 @@ title: Issue 115 replacing a class deletes a nested class
 column: dev
 status: tasked
 created: 2026-12-23T06:05:23+0100
-updated: 2026-12-23T09:19:23+0100
+updated: 2026-12-23T09:29:30+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix
@@ -36,6 +36,7 @@ GitHub issue 115. The guard of issue 106 compares only the direct methods of a c
 - Third review by the same subagent, of 5ddfea4 to 536ff57 (reports_dev/sonnet-worker/20261223_081246+0100-review-5ddfea4-head.md). Fixed with tests: a rename anywhere let a class that stays hand its method to another one, which hides a lost __init__; the refusal could name, or tell to delete, a namesake of the lost member; a long list is cut after ten. The comparison of all classes at once is gone, which makes the code shorter. All 33824 small cases: nothing is written that 5ddfea4, 1979f75 or 536ff57 refused; 560 complete ones are refused: 336 move a method out of a nested class whose name stays, 224 out of a renamed one into one whose name stays; 10488 with a lost and a new method are written; 580 that 088ec21 refused are written, all with a new method. Known and left: Ruby classes closed and followed by a method on one line, a C++ forward declaration in a class can be dropped, C types inside an anonymous struct are not seen.
 - After aa9528b: no command is recommended when the lost member shares a line with a neighbour, and the refusal says that a moved member or a rename to a name in use needs an edit of its own; the chain of renames works in two edits, tested. The small cases cover Python, two nested classes and one level only. Open: two overloads on one line, of which the symbol map keeps one, still get a delete command.
 - Fourth review, of 536ff57 to e4d7e00 (reports_dev/sonnet-worker/20261223_090556+0100-review-536ff57-head.md): no new written loss. Fixed with tests: a crash and a wrong class name when members share a line, one loss listed twice; the advice says that delete removes whole lines. Left: time doubles with each level of nested classes in which one is renamed to a name in use, 11.5 s at 18 levels; the advice does not see fields or a neighbour of the outer class on the same line; three random edits that 5ddfea4 refused are written, each with a new member in another renamed class.
+- 3885543 could hide a second loss: two classes that each lose a method of one name were listed as one. Fixed: the entry that names more members stays. Checked in all small cases: no lost name is missing from a list, and never fewer losses are listed than there are when no method is new. What stays open is in its own GitHub issue.
 
 ## Acceptance checklist
 
