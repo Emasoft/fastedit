@@ -799,13 +799,31 @@ def _class_lines(
 # its parameters. In other languages it can be an overload.
 _REDEFINING_LANGUAGES = frozenset({"python", "ruby", "javascript"})
 
-# Lines that can stand before each member: decorators, attributes, labels such
-# as `public:`, and comments. Not a private field `#a = 1` or `@Input() a = 1`.
-_BESIDE_A_MEMBER = re.compile(
-    r"@[\w.]+(?:\(.*\))?|#?\[.*\]|[^=]*:|(?://|/\*|\*|#(?![\w\[])).*"
-)
+# Lines that can stand before each member: attributes, labels such as `public:`,
+# and comments. Not a private field `#a = 1`.
+_BESIDE_A_MEMBER = re.compile(r"#?\[.*\]|[^=]*:|(?://|/\*|\*|#(?![\w\[])).*")
 
-_LEADING_DECORATORS = re.compile(r"\s*(?:@[\w.]+(?:\([^()]*\))?\s*)*")
+
+def _without_decorators(line: str) -> str:
+    """The rest of *line* after its leading decorators, such as `@Input() a = f(0)`."""
+    rest = line.lstrip()
+    while found := re.match(r"@[\w.]+", rest):
+        rest = rest[found.end():]
+        if rest.startswith("("):
+            depth, quote, end = 0, "", len(rest)
+            for at, ch in enumerate(rest):
+                if quote:
+                    quote = "" if ch == quote else quote
+                elif ch in "\"'`":
+                    quote = ch
+                elif ch in "()":
+                    depth += 1 if ch == "(" else -1
+                    if not depth:
+                        end = at + 1
+                        break
+            rest = rest[end:]
+        rest = rest.lstrip()
+    return rest
 
 
 def _misplaced_member(original: str, edited: str, snippet: str, language: str | None) -> str | None:
@@ -827,7 +845,7 @@ def _misplaced_member(original: str, edited: str, snippet: str, language: str | 
         by_name: Counter = Counter()
         by_line = Counter(
             (path, line) for path, of_type in others.items() for line in of_type.elements()
-            if not _BESIDE_A_MEMBER.fullmatch(line)
+            if (rest := _without_decorators(line)) and not _BESIDE_A_MEMBER.fullmatch(rest)
         )
         todo = [("", head)]
         while todo:
@@ -838,8 +856,8 @@ def _misplaced_member(original: str, edited: str, snippet: str, language: str | 
                 by_name[f"{path}.{n.name}"] += 1
                 definition: list[str] = []  # From the first decorator to the line of the name.
                 for line in lines[n.line_start - 1:n.line_end]:
-                    decorators = _LEADING_DECORATORS.match(line).group()
-                    rest = line[len(decorators):]
+                    rest = _without_decorators(line)
+                    decorators = line[:len(line) - len(rest)]
                     at = re.search(rf"\b{re.escape(n.name)}\b", rest)
                     if at and language in _REDEFINING_LANGUAGES:
                         rest = rest[:at.end()]
@@ -874,7 +892,8 @@ def _refuse_lost_methods(
     that the snippet changes or leaves out: one of them can be a lost field.
 
     *discarded* says why a text match was thrown away before (issue #121). It
-    would have kept what the snippet leaves out, as a keep-marker still can.
+    would have kept what the snippet leaves out. A keep-marker still can, but
+    beside a changed method it also keeps the old lines of that.
     """
     if discarded is not None:
         try:
@@ -883,10 +902,16 @@ def _refuse_lost_methods(
             )
         except ValueError as exc:
             what = str(exc).split(" To keep ", 1)[0]
+            method = next((
+                n.name for n in get_ast_map_from_source(snippet, file_path, language) or []
+                if n.kind == "method"
+            ), None)
+            way = "put a keep-marker in its place" if method is None else (
+                f"restate it, or change one member at a time, with '{target.name}.{method}' as the target"
+            )
             raise ValueError(
                 f"the snippet cannot be merged into '{target.name}', because {discarded}. As the "
-                f"whole new class it loses something: {what} To keep what it leaves out, put a "
-                f"keep-marker in its place."
+                f"whole new class it loses something: {what} To keep what it leaves out, {way}."
             ) from None
     new_nodes = get_ast_map_from_source(
         normalize_bare_cr_for_ast(snippet), file_path, language,
