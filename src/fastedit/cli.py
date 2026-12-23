@@ -657,6 +657,7 @@ def _try_deterministic_replace(path, original_code, original_lines, snippet, rep
         _SNIPPET_HEAD_KINDS,
         ChunkedMergeResult,
         _deterministic_result_unfaithful_reason,
+        _kept_lines_note,
         _normalize_merged_eol,
         _qualified_symbol_names,
         _refuse_lost_methods,
@@ -901,6 +902,9 @@ def _try_deterministic_replace(path, original_code, original_lines, snippet, rep
             return ChunkedMergeResult(
                 merged_code=merged, parse_valid=parse_valid,
                 chunks_used=0, chunk_regions=[], model_tokens=0, latency_ms=0.0,
+                note=_kept_lines_note(
+                    replace_sym, target_node.kind, original_func, edited, snippet, language,
+                ),
             )
         if indent_override is None:
             return None  # chunked_merge swaps the whole function.
