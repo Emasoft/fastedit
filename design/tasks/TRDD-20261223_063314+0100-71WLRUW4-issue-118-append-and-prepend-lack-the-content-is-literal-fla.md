@@ -1,0 +1,26 @@
+---
+trdd-id: 71WLRUW4
+title: Issue 118 append and prepend lack the content-is-literal flag
+column: todo
+status: tasked
+created: 2026-12-23T06:33:14+0100
+updated: 2026-12-23T06:33:14+0100
+current-owner: main-agent@fastedit
+created-by: main-agent@fastedit
+task-type: bugfix
+min-approval-requirement: none
+assignee: main-agent@fastedit
+mandate: true
+mandated-by: none
+approved: true
+approval-judge: main-agent@fastedit
+approval-datetime: 2026-12-23T06:33:14+0100
+---
+
+# Issue 118 append and prepend lack the content-is-literal flag
+
+GitHub issue 118. append reads --content as a file when it names one and tells the user to pass --content-is-literal, but only create has that flag. Give it to append and prepend, with tests. The current code prints the note for append; prepend was not run.
+
+## Approval log
+
+- 2026-12-23T06:33:14+0100 — MANDATE issued by main-agent@fastedit (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
