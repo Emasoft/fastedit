@@ -4430,13 +4430,22 @@ def chunked_merge(
         # whole or refused, never merged by the model, which could drop a member.
         member_refusal: ValueError | None = None
         renamed_class = False
-        extras = _top_level_extras(snippet, language, replace) or [
+        # A snippet defines `K.go` as `go` (issue #123), unless that sits in a
+        # class of the snippet: then the class is what would replace the method.
+        last_name = replace.rsplit(".", 1)[-1]
+        own_names = {replace}
+        if _snippet_head_definition(snippet, file_path, language)[0] in (None, last_name):
+            own_names.add(last_name)
+        extras = [
+            name for name in _top_level_extras(snippet, language, replace)
+            if name not in own_names
+        ] or [
             # It asks `tldr`, which can time out on a busy machine or be missing,
             # and then a class would reach the model without its guard.
             n.name for n in get_ast_map_from_source(snippet, file_path, language) or []
             # A constructor beside a marker names no other member.
             if n.kind == "method" and not (
-                n.name == replace and any(_is_marker_line(ln) for ln in split_lines(snippet))
+                n.name == n.parent and any(_is_marker_line(ln) for ln in split_lines(snippet))
             )
         ]
         if extras:
@@ -4453,7 +4462,7 @@ def chunked_merge(
             head_name, head_members, top_names = _snippet_head_definition(
                 snippet, file_path, language,
             )
-            if replace.rsplit(".", 1)[-1] not in top_names:
+            if last_name not in top_names:
                 extras = [e for e in extras if e != head_name]
             # A second definition can have the name of a member.
             if extras and len(top_names) == 1 and all(e in head_members for e in extras):
@@ -4462,7 +4471,8 @@ def chunked_merge(
                 # snippet leaves out, so the guard stays — but its message
                 # must name the tools that DO work for member edits instead
                 # of the batch advice, which cannot express them.
-                renamed_class = replace.rsplit(".", 1)[-1] not in top_names
+                # An Elixir module has a dot in its own name.
+                renamed_class = not {replace, last_name} & set(top_names)
                 member_refusal = ValueError(
                     f"replace='{replace}' snippet defines member(s) {extras} "
                     f"of '{head_name}'. A whole-definition replace on the "
@@ -4506,6 +4516,7 @@ def chunked_merge(
         if member_refusal is not None and (
             renamed_class
             or target_node is None
+            or target_node.name not in top_names
             or target_node.kind not in _SNIPPET_HEAD_KINDS - {"function", "method"}
         ):
             raise member_refusal
@@ -4608,6 +4619,7 @@ def chunked_merge(
                 # Its definition line has the bare name, *replace* can be qualified.
                 and not whole_class
                 and not _snippet_has_target_signature(snippet, replace)
+                and not _snippet_has_target_signature(snippet, target_node.name)
             ):
                 # Multi-line signatures (def foo(\n    a,\n    b,\n):) require
                 # walking the AST to find where the body begins. The old
@@ -4836,7 +4848,10 @@ def chunked_merge(
                     snippet_parse
                     and snippet_is_complete
                     and (
-                        (len(snippet_parse) == 1 and snippet_parse[0] == replace)
+                        (
+                            len(snippet_parse) == 1
+                            and snippet_parse[0] in (replace, target_node.name)
+                        )
                         or _call_snippet_swap
                         # Its methods are members, not further definitions.
                         or whole_class
