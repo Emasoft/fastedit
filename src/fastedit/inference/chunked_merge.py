@@ -607,7 +607,6 @@ def _members_by_class(nodes) -> dict[int, list]:
 
 def _lost_members(
     old_inside: dict[int, list], old_classes, new_inside: dict[int, list], new_classes,
-    *, renames: bool = True,
 ) -> list[tuple[str, int, list]]:
     """Methods and nested types of *old_classes* that *new_classes* no longer have.
 
@@ -619,7 +618,7 @@ def _lost_members(
     that name): overloads share a name. As many new members of a kind as
     missing ones read as a rename, so those are not reported. Nested types are
     compared as well. Fields do not count: a new field must not pass for a
-    renamed method. With ``renames=False`` every missing name is reported.
+    renamed method.
     """
     def by_name(inside, classes, kind) -> dict[str, list]:
         found: dict[str, list] = {}
@@ -637,34 +636,23 @@ def _lost_members(
             name: len(new.get(name, [])) - len(old.get(name, [])) for name in {**old, **new}
         }
         fewer = [name for name, n in change.items() if n < 0]
-        gone = fewer if not renames or sum(change.values()) < 0 else []
+        gone = fewer if sum(change.values()) < 0 else []
         lost += [(name, -change[name], old[name]) for name in gone]
         if kind == "method":
             continue
-        kept = [name for name in old if name not in gone]
+        # A type whose name stays answers for its own members. Which of the
+        # others became which is not known, so those are compared at once.
+        groups = [(old[name], new[name]) for name in old if name in new and name not in fewer]
         if fewer and not gone:
-            # Some are renamed, and which one became which is not known. All is
-            # well when every name inside them is still there, whatever class
-            # it is in now. If not, a type whose name stays answers for itself,
-            # so that a new member elsewhere does not hide what it lost.
-            before, after = ([n for same in side.values() for n in same] for side in (old, new))
-            if not _lost_members(old_inside, before, new_inside, after, renames=False):
-                continue
-            kept = [name for name in old if not change[name]]
-            groups = [tuple(
+            groups.append(tuple(
                 [n for name, same in side.items() if change[name] for n in same]
                 for side in (old, new)
-            )]
-        else:
-            groups = []
-        groups += [(old[name], new[name]) for name in kept]
+            ))
         for before, after in groups:
-            for path, missing, had in _lost_members(
-                old_inside, before, new_inside, after, renames=renames,
-            ):
+            for path, missing, had in _lost_members(old_inside, before, new_inside, after):
                 owner = next(
-                    c.name for c in before for n in old_inside.get(id(c), [])
-                    if n.kind != "constant" and (path == n.name or path.startswith(f"{n.name}."))
+                    c.name for c in before
+                    if c.line_start <= had[0].line_start and had[0].line_end <= c.line_end
                 )
                 lost.append((f"{owner}.{path}", missing, had))
     return lost
@@ -688,20 +676,20 @@ def _refuse_lost_methods(
     if not lost:
         return
 
-    def only_one(path: str) -> bool:
-        """Whether `delete` finds one member by *path*."""
+    def delete_finds(path: str, node) -> bool:
+        """Whether `delete` with *path* removes *node*, not a namesake."""
         try:
-            return _resolve_symbol(path, nodes) is not None
+            return _resolve_symbol(path, nodes) is node
         except ValueError:
             return False
 
     names = ", ".join(
         path + (f" ({missing} of {len(had)})" if len(had) > 1 else "")
-        for path, missing, had in lost
-    )
+        for path, missing, had in lost[:10]
+    ) + (f" and {len(lost) - 10} more" if len(lost) > 10 else "")
     path, _missing, had = lost[0]
     # Of several with one name, the caller knows which one is meant to go.
-    if len(had) == 1 and only_one(path):
+    if len(had) == 1 and delete_finds(path, had[0]):
         remove = f"`fastedit delete <file> {path}`"
     else:
         lines = " or ".join(f"{n.line_start}:{n.line_end}" for n in had)

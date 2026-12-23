@@ -139,11 +139,51 @@ def test_one_method_does_not_stand_for_two(edit, original, snippet, lost):
     assert written == original
 
 
-def test_nested_classes_can_be_renamed_in_a_chain(edit):
-    snippet = _py(_inner(M, K, name="On"), _inner(M.replace("m(", "o("), name="Out"))
-    done, written = edit(_py(_inner(M, K), _inner(M.replace("m(", "o("), name="On")), snippet)
-    assert done.returncode == 0, done.stderr
-    assert written == snippet
+def test_a_class_that_stays_cannot_hand_its_method_to_another(edit):
+    """The new `m` can be another method of that name, as with `__init__`."""
+    original = _py(_inner(M, K), _inner(K, name="Out"))
+    done, written = edit(original, _py(_inner(K), _inner(K, name="X"), _inner(M, name="New")))
+    assert done.returncode == 1
+    assert "leaves out C.In.m, so" in done.stderr
+    assert written == original
+
+
+def test_the_lost_member_is_named_not_its_namesake(edit):
+    """`C.In.Sub.q` exists too, but it is a field and it stays."""
+    def outer(first, second, q):
+        return (
+            f"class C {{\n  class {first} {{\n    class Sub {{\n      int q;\n      void a() {{}}\n    }}\n  }}\n"
+            f"  class {second} {{\n    class Sub {{\n{q}      void b() {{}}\n    }}\n  }}\n}}\n"
+        )
+
+    original = outer("In", "On", "      void q() {}\n")
+    done, written = edit(original, outer("X", "Y", ""), "A.java")
+    assert done.returncode == 1
+    assert "leaves out C.On.Sub.q, so" in done.stderr
+    assert "`fastedit delete <file> C.On.Sub.q`" in done.stderr
+    assert written == original
+
+
+def test_delete_is_not_recommended_when_it_finds_another_symbol(edit):
+    nested = "  defmodule In do\n    def m do\n      2\n    end\n  end\n\n"
+    a = "  def a do\n    1\n  end\nend\n"
+    done, _written = edit(
+        "defmodule C.In do\n  def keep do\n    1\n  end\nend\n\ndefmodule C do\n" + nested + a,
+        "defmodule C do\n" + a.replace("1", "9"), "a.ex",
+    )
+    assert done.returncode == 1
+    assert "leaves out C.In, so" in done.stderr
+    assert "fastedit delete" not in done.stderr
+
+
+def test_a_long_list_of_losses_is_cut():
+    from fastedit.inference.ast_utils import get_ast_map_from_source
+    from fastedit.inference.chunked_merge import _refuse_lost_methods
+
+    source = _py(*(f"    def m{i}(self):\n        pass\n" for i in range(30)))
+    nodes = get_ast_map_from_source(source, "a.py", "python")
+    with pytest.raises(ValueError, match=r"C\.m9, C\.m10 and 19 more, so"):
+        _refuse_lost_methods(nodes[0], nodes, _py("    def m0(self):\n        pass\n"), "a.py", "python")
 
 
 @pytest.mark.parametrize(("name", "original", "snippet"), [
@@ -212,7 +252,7 @@ def test_the_ways_named_by_the_refusal_work(tmp_path, edit):
     assert written == original + "    x = 1\n"
     path = tmp_path / "a.py"
     path.write_text(original, encoding="utf-8")
-    subprocess.run([sys.executable, "-m", "fastedit", "delete", str(path), "C.In"], check=True, timeout=120)
+    subprocess.run([sys.executable, "-m", "fastedit", "delete", str(path), "C.In", "--force"], check=True, timeout=120)
     assert "class In" not in path.read_text(encoding="utf-8")
 
 
