@@ -53,6 +53,7 @@ _LENGTH = struct.Struct(">I")
 _MAX_MESSAGE = 256 * 1024 * 1024
 _START_TIMEOUT_S = 60.0  # Python alone can take many seconds on a busy machine.
 _START_TRIES = 3
+_START_NOTE_S = 5.0
 _READ_TIMEOUT_S = 30.0
 _ATTEMPTS = 10
 # Raise it when the messages change: the code of a client can be older than the
@@ -267,6 +268,7 @@ def serve(model_path: str, build_engine: Callable[[str], Any]) -> int:
         listener.bind(str(path))
         path.chmod(0o600)
         listener.listen(128)
+        _log("ready")
         deadline = time.monotonic() + idle
         while True:
             listener.settimeout(max(deadline - time.monotonic(), 0.01))
@@ -279,11 +281,6 @@ def serve(model_path: str, build_engine: Callable[[str], Any]) -> int:
                 connection.settimeout(_READ_TIMEOUT_S)
                 try:
                     request = _receive(connection)
-                    if request.get("identity") != identity:
-                        # Not this client's model or code: make room for its own.
-                        _log("exit: a client has another model or fastedit version")
-                        _send(connection, {"replaced": True})
-                        return 0
                     if request.get("protocol") != _PROTOCOL:
                         # Not "unavailable": this process keeps the model slot, so
                         # the client would wait for it in vain.
@@ -293,6 +290,11 @@ def serve(model_path: str, build_engine: Callable[[str], Any]) -> int:
                             "type": "protocol",
                         })
                         continue
+                    if request.get("identity") != identity:
+                        # Not this client's model or code: make room for its own.
+                        _log("exit: a client has another model or fastedit version")
+                        _send(connection, {"replaced": True})
+                        return 0
                     if _client_is_gone(connection):
                         continue
                     idle, limit = float(request["idle"]), float(request["limit"])
@@ -351,6 +353,7 @@ def _connect(model_path: str) -> socket.socket:
     """Connect to the shared process, starting it when there is none."""
     path = str(socket_path())
     deadline = time.monotonic() + _START_TIMEOUT_S
+    note_at = time.monotonic() + _START_NOTE_S
     server = None
     failed_starts = 0
     while True:
@@ -376,6 +379,9 @@ def _connect(model_path: str) -> socket.socket:
             server = _start_server(model_path)
         if time.monotonic() > deadline:
             raise ModelServerUnavailable("the model process did not start in time")
+        if time.monotonic() > note_at:
+            print("waiting for the shared model process to start...", file=sys.stderr, flush=True)
+            note_at = deadline + 1  # Once is enough.
         time.sleep(0.05)
 
 

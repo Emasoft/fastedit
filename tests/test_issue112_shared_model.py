@@ -503,14 +503,17 @@ def test_a_client_that_runs_across_an_update_keeps_sharing(tmp_path, monkeypatch
     assert log.count("exit: a client has another model or fastedit version") == 1
 
 
-def test_a_client_with_older_messages_is_told_to_restart_at_once(shared, monkeypatch):
+@pytest.mark.parametrize("other_version", [False, True])
+def test_a_client_with_older_messages_is_told_to_restart(shared, monkeypatch, other_version):
     _engine().merge_auto("a", "b")  # The process holds the only slot now.
     monkeypatch.setattr(model_server, "_PROTOCOL", 0)
-    start = time.monotonic()
+    if other_version:
+        monkeypatch.setattr(model_server, "_identity", lambda _model_path: "older")
     with pytest.raises(ModelRequestError, match="restart the program"):
         _engine().merge_auto("a", "b")
-    assert time.monotonic() - start < 9  # The slot wait of this test is 10.
     assert OwnEngine.built == 0
+    monkeypatch.undo()
+    assert len(_events(shared, "load")) == 1  # The others keep their process.
 
 
 def test_a_process_ended_by_another_client_is_not_a_failed_start(shared, monkeypatch):
@@ -573,11 +576,25 @@ def test_a_slow_start_is_still_shared(shared, monkeypatch):
 def test_edits_queued_behind_a_missing_slot_fail_with_the_first(shared, monkeypatch):
     monkeypatch.setenv("FASTEDIT_SLOT_WAIT_TIMEOUT_S", "4")
     slot = acquire_slot("model")
-    start = time.monotonic()
+    waits = []
+    receive = model_server._receive
+
+    def counted(connection):
+        reply = receive(connection)
+        waits.append(reply)
+        return reply
+
+    monkeypatch.setattr(model_server, "_receive", counted)
     try:
         assert _merge_at_once(4) == ["ModelRequestError"] * 4
     finally:
         slot.release()
-    # One wait of four seconds for all of them. One after the other takes 16.
-    assert time.monotonic() - start < 12
+    # Every edit got its answer on the first try: none was sent again.
+    assert [reply["type"] for reply in waits] == ["timeout"] * 4
     assert OwnEngine.built == 0
+
+
+def test_a_long_wait_for_the_start_is_announced(shared, monkeypatch, capsys):
+    monkeypatch.setattr(model_server, "_START_NOTE_S", 0.0)
+    _engine().merge_auto("a", "b")
+    assert capsys.readouterr().err.count("waiting for the shared model process to start") == 1

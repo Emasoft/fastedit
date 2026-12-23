@@ -4,7 +4,7 @@ title: Issue 112 one shared merge model for the whole machine
 column: dev
 status: tasked
 created: 2026-12-22T23:37:56+0100
-updated: 2026-12-23T02:42:07+0100
+updated: 2026-12-23T03:12:25+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: feature
@@ -39,8 +39,9 @@ GitHub issue 112. User, 2026-12-22, verbatim: "And have you optimized fastedit t
 - Correction of the phase timings: 13.6 s already includes the start; import and load alone have a middle value of 13.5 s.
 - 2026-12-23: a client that runs across an update keeps sharing (the version is read per request); the end of the process through another client's merge is no longer taken for a failed start. The crash and waiting tests passed 20 of 20 runs, four at a time, at load 150.
 - 2026-12-23, final code, real model: three merges equal to a model in the own process; one CLI edit and one MCP edit were written by the same process with one load (9.7 s) and merges of 1.8 and 1.3 s. All 30 shared-model tests passed in 12 runs, four at a time, at load 150. A program with older messages than the shared process gets an error that asks for a restart. An earlier version of the test for a hanging load failed in 2 of 20 runs, because a start took longer than the limit of the test.
+- 2026-12-23: a Python edit by the CLI and a text edit by an MCP server, sent at the same moment, were both written by one process with one load (9.1 s), merges of 1.4 and 1.7 s. Five earlier test runs took 40 to 60 s longer than the others, four of them at the same moment; 60 later runs did not show it and the cause was not found. A start of over 5 s is now announced.
 
 ## Acceptance checklist
 
-- [ ] several CLI commands and MCP servers at once load one copy of the model, measured with the real model
+- [x] several CLI commands and MCP servers at once load one copy of the model, measured with the real model
 - [ ] a stuck or crashing merge does not stop the others and never ends an MCP server; full suite passes
