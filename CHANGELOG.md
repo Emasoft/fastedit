@@ -23,7 +23,8 @@ All notable changes to FastEdit are documented in this file. Format: [Keep a Cha
   - **Known limit:** a function without a closing line, as in Python, is recognised only when the snippet repeats its last line. If the last line changes too, an old line can still stay (#107). A whole PHP function goes to the merge model, which can refuse it (#108).
 - **Replacing a class no longer deletes a method or writes a line inside one (#106):**
   - The CLI swapped a class with the snippet even when methods were left out, with exit code 0. The MCP tools did so when the snippet had no method at all. Both now refuse when more methods are missing than new, name them, and say how to keep or remove them. As many new methods as missing ones read as a rename and are written.
-  - The same holds for nested types, for methods inside a nested type that the snippet keeps, and for one of several methods with the same name, such as overloads or a property setter (#115). Methods and nested types are counted separately, so a new method does not make up for a lost type. A nested `enum` in C# is not seen.
+  - The same holds for nested types, for methods inside a nested type that stays or is renamed, and for one of several methods with the same name, such as overloads or a property setter (#115). Methods and nested types are counted separately, so a new method does not make up for a lost type. Not seen: a nested `enum` in C# and C++, a `union` in C++, and a `record` in Java and C#.
+  - In C and C++, `struct stat st;` no longer counts as a definition of `stat`. Such a mention could make a symbol name ambiguous.
   - A new line before the closing `}` or `end` of the snippet could land before the first closing line of the same text, inside a method. A closing line at the indentation of the snippet's first line now matches the end of the symbol. This also places a new line after a keep-marker correctly.
 
 ### Changed

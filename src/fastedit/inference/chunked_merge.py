@@ -585,68 +585,74 @@ def _replaces_whole_function(
     return True
 
 
-def _lost_members(old_nodes, old_classes, new_nodes, new_classes) -> list[tuple[str, int, int]]:
+def _members_by_class(nodes) -> dict[int, list]:
+    """The nodes directly inside each class, by the ``id`` of the class node.
+
+    The parent of a node is only a name, and a nested type can have the name of
+    the class around it, so it belongs to the innermost open class of that name.
+    *nodes* are in source order, an outer node before the ones inside it.
+    """
+    found: dict[int, list] = {}
+    open_classes: list = []
+    for node in nodes:
+        while open_classes and node.line_start > open_classes[-1].line_end:
+            open_classes.pop()
+        holder = next((c for c in reversed(open_classes) if c.name == node.parent), None)
+        if holder is not None:
+            found.setdefault(id(holder), []).append(node)
+        if node.kind == "class":
+            open_classes.append(node)
+    return found
+
+
+def _lost_members(
+    old_inside: dict[int, list], old_classes, new_inside: dict[int, list], new_classes,
+) -> list[tuple[str, int, list]]:
     """Methods and nested types of *old_classes* that *new_classes* no longer have.
 
     Each side is one class, or all nested ones that share a name, as in the
-    branches of an `if`: which of them holds a member can change.
+    branches of an `if`: which of them holds a member can change. The two
+    ``inside`` come from :func:`_members_by_class`.
 
-    Each as (path below the class, how many are missing, how many there were):
-    overloads share a name. As many new members of a kind as missing ones read
-    as a rename, so those are not reported. A nested type that stays is
+    Each as (path below the class, how many are missing, all old members of
+    that name): overloads share a name. As many new members of a kind as
+    missing ones read as a rename, so those are not reported. Nested types are
     compared as well. Fields do not count: a new field must not pass for a
     renamed method.
     """
-    def members(nodes, parent, kind) -> dict[str, list]:
-        # The parent of a node is only a name. A nested type can have the name
-        # of the class around it, so the lines decide as well.
-        inside = [
-            n for n in nodes
-            if n is not parent
-            and parent.line_start <= n.line_start and n.line_end <= parent.line_end
-        ]
-        namesakes = [n for n in inside if n.kind == "class" and n.name == parent.name]
+    def by_name(inside, classes, kind) -> dict[str, list]:
         found: dict[str, list] = {}
-        for n in inside:
-            if n.kind == kind and n.parent == parent.name and not any(
-                c is not n and c.line_start <= n.line_start and n.line_end <= c.line_end
-                for c in namesakes
-            ):
-                found.setdefault(n.name, []).append(n)
+        for c in classes:
+            for n in inside.get(id(c), []):
+                if n.kind == kind:
+                    found.setdefault(n.name, []).append(n)
         return found
 
-    def all_members(nodes, parents, kind) -> dict[str, list]:
-        found: dict[str, list] = {}
-        for parent in parents:
-            for name, same in members(nodes, parent, kind).items():
-                found.setdefault(name, []).extend(same)
-        return found
-
-    lost: list[tuple[str, int, int]] = []
+    lost: list[tuple[str, int, list]] = []
     for kind in ("method", "class"):
-        old = all_members(old_nodes, old_classes, kind)
-        new = all_members(new_nodes, new_classes, kind)
+        old = by_name(old_inside, old_classes, kind)
+        new = by_name(new_inside, new_classes, kind)
         change = {
             name: len(new.get(name, [])) - len(old.get(name, [])) for name in {**old, **new}
         }
         fewer = [name for name, n in change.items() if n < 0]
         gone = fewer if sum(change.values()) < 0 else []
-        lost += [(name, -change[name], len(old[name])) for name in gone]
-        if kind == "class":
-            for name in old:
-                if name in gone:
-                    continue
-                after = new.get(name, [])
-                if name in fewer:
-                    # A type of another name took its place, and must have
-                    # kept its members.
-                    after = after + [n for other in new if change[other] > 0 for n in new[other]]
-                lost += [
-                    (f"{name}.{path}", missing, had)
-                    for path, missing, had in _lost_members(
-                        old_nodes, old[name], new_nodes, after,
-                    )
-                ]
+        lost += [(name, -change[name], old[name]) for name in gone]
+        if kind == "method":
+            continue
+        if fewer and not gone:
+            # Some are renamed. Which one became which is not known, so all
+            # their members are compared at once.
+            groups = [tuple([n for same in side.values() for n in same] for side in (old, new))]
+        else:
+            groups = [(old[name], new[name]) for name in old if name not in gone]
+        for before, after in groups:
+            for path, missing, had in _lost_members(old_inside, before, new_inside, after):
+                owner = next(
+                    c.name for c in before for n in old_inside.get(id(c), [])
+                    if n.kind != "constant" and (path == n.name or path.startswith(f"{n.name}."))
+                )
+                lost.append((f"{owner}.{path}", missing, had))
     return lost
 
 
@@ -659,23 +665,37 @@ def _refuse_lost_methods(
     head = next((n for n in new_nodes if n.parent is None), None)
     if head is None:
         return
-    lost = _lost_members(nodes, [target], new_nodes, [head])
-    if lost:
-        names = ", ".join(
-            f"{target.name}.{path}" + (f" ({missing} of {had})" if had > 1 else "")
-            for path, missing, had in lost
+    lost = [
+        (f"{target.name}.{path}", missing, had)
+        for path, missing, had in _lost_members(
+            _members_by_class(nodes), [target], _members_by_class(new_nodes), [head],
         )
-        path, _missing, had = lost[0]
-        remove = (
-            f"`fastedit delete <file> {target.name}.{path}`" if had == 1
-            # `delete` cannot tell members with the same name apart.
-            else "`fastedit edit <file> --lines FROM:TO --delete`"
-        )
-        raise ValueError(
-            f"snippet for '{target.name}' leaves out {names}, so replacing "
-            f"the class would delete that. To keep it, send only the new lines "
-            f"and a keep-marker. To remove a member, use {remove}."
-        )
+    ]
+    if not lost:
+        return
+
+    def only_one(path: str) -> bool:
+        """Whether `delete` finds one member by *path*."""
+        try:
+            return _resolve_symbol(path, nodes) is not None
+        except ValueError:
+            return False
+
+    names = ", ".join(
+        path + (f" ({missing} of {len(had)})" if len(had) > 1 else "")
+        for path, missing, had in lost
+    )
+    path, _missing, had = lost[0]
+    if only_one(path):
+        remove = f"`fastedit delete <file> {path}`"
+    else:
+        lines = " or ".join(f"{n.line_start}:{n.line_end}" for n in had)
+        remove = f"`fastedit edit <file> --lines FROM:TO --delete` ({path}: {lines})"
+    raise ValueError(
+        f"snippet for '{target.name}' leaves out {names}, so replacing "
+        f"the class would delete that. To keep it, send only the new lines "
+        f"and a keep-marker. To remove a member, use {remove}."
+    )
 
 
 def _removed_lines_note(name: str, kind: str, original: str, snippet: str) -> str:

@@ -1,6 +1,7 @@
 """Issue 115: replacing a class does not delete a nested class, or a method inside one."""
 import subprocess
 import sys
+import time
 
 import pytest
 
@@ -125,6 +126,68 @@ def test_a_renamed_nested_class_does_not_hide_a_lost_method(edit):
         assert written == complete
 
 
+@pytest.mark.parametrize(("original", "snippet", "lost"), [
+    (_py(_inner(M, K), _inner(M, K, name="On")), _py(_inner(M, K, name="X"), _inner(M, name="Y")), "C.In.k (1 of 2)"),
+    (_py(_inner(M, K), _inner(K, name="Out")), _py(_inner(M, name="Out"), _inner(K, name="Out")), "C.In.k (1 of 2)"),
+], ids=["two renames", "to a name in use"])
+def test_one_method_does_not_stand_for_two(edit, original, snippet, lost):
+    done, written = edit(original, snippet)
+    assert done.returncode == 1
+    assert f"leaves out {lost}, so" in done.stderr
+    assert written == original
+
+
+def test_nested_classes_can_be_renamed_in_a_chain(edit):
+    snippet = _py(_inner(M, K, name="On"), _inner(M.replace("m(", "o("), name="Out"))
+    done, written = edit(_py(_inner(M, K), _inner(M.replace("m(", "o("), name="On")), snippet)
+    assert done.returncode == 0, done.stderr
+    assert written == snippet
+
+
+@pytest.mark.parametrize(("name", "original", "snippet"), [
+    ("a.c", "struct C {\n  int v;\n  struct C *next;\n};\n", "struct C {\n  int v;\n};\n"),
+    ("a.cpp", "class C {\n  struct stat st;\n  int a() { return 1; }\n};\n", "class C {\n  int a() { return 9; }\n};\n"),
+])
+def test_a_field_that_mentions_a_type_is_not_a_nested_type(edit, name, original, snippet):
+    done, written = edit(original, snippet, name)
+    assert done.returncode == 0, done.stderr
+    assert written == snippet
+
+
+@pytest.mark.parametrize(("name", "original", "snippet", "lost"), [
+    ("a.c", "struct C {\n  struct Edge { struct C *to; } out;\n  int v;\n};\n", "struct C {\n  int v;\n};\n", "C.Edge"),
+    ("a.rb", "class C\n  def a\n    1\n  end\n  class In; class C; end; end\nend\n", "class C\n  def a\n    9\n  end\nend\n", "C.In"),
+])
+def test_a_namesake_on_the_same_line_does_not_hide_a_nested_type(edit, name, original, snippet, lost):
+    done, written = edit(original, snippet, name)
+    assert done.returncode == 1
+    assert f"leaves out {lost}, so" in done.stderr
+    assert written == original
+
+
+def test_lines_are_named_when_delete_cannot_find_the_member(edit):
+    """The nested class has the name of the class around it, and both a `k`."""
+    done, _written = edit(_py("    def k(self):\n        return 0\n", _inner(K, name="C")), _py(_inner(K, name="C"), "    y = 1\n"))
+    assert done.returncode == 1
+    assert "--lines FROM:TO --delete` (C.k: 2:3)" in done.stderr
+
+
+def test_many_nested_classes_are_compared_in_one_pass(tmp_path):
+    """Not once per class: 3000 took minutes that way."""
+    from fastedit.inference.ast_utils import get_ast_map_from_source
+    from fastedit.inference.chunked_merge import _refuse_lost_methods
+
+    source, renamed = (
+        _py(*(f"    class {name}{i}:\n        def m(self):\n            pass\n" for i in range(3000)))
+        for name in "AB"
+    )
+    nodes = get_ast_map_from_source(source, "a.py", "python")
+    for snippet in (source, renamed):
+        started = time.process_time()
+        _refuse_lost_methods(nodes[0], nodes, snippet, str(tmp_path / "a.py"), "python")
+        assert time.process_time() - started < 15
+
+
 def test_losses_in_two_nested_classes_are_both_named(edit):
     original = _py(A, _inner(M), _inner(M, K, name="On"))
     done, written = edit(original, _py(A.replace("1", "9"), _inner(M, name="On")))
@@ -150,7 +213,7 @@ def test_a_lost_overload_is_named_with_a_way_that_removes_it(tmp_path, edit):
     done, written = edit(original, "class C {\n" + a + c.replace("2", "9") + "}\n", "A.java")
     assert done.returncode == 1
     assert "leaves out C.a (1 of 2), so" in done.stderr
-    assert "`fastedit edit <file> --lines FROM:TO --delete`" in done.stderr
+    assert "`fastedit edit <file> --lines FROM:TO --delete` (C.a: 2:2 or 3:3)" in done.stderr
     assert written == original
     # Another signature in its place is a change, not a loss.
     changed = "class C {\n" + a + b.replace("int x", "long x") + c.replace("2", "9") + "}\n"
