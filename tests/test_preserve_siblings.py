@@ -301,19 +301,16 @@ def test_preserve_siblings_typescript_generic(tmp_path):
 
 
 # ---------------------------------------------------------------------------
-# 5. Regression: preserve_siblings=False (default) still enforces extras check
+# 5. preserve_siblings=False (default): the snippet is the whole class
 # ---------------------------------------------------------------------------
 
-def test_extras_check_fires_without_preserve_siblings(tmp_path):
-    """Without preserve_siblings=True, a snippet that names additional
-    top-level symbols under `replace=Store` must still raise ValueError."""
+def test_a_complete_class_is_written_without_preserve_siblings(tmp_path):
+    """Issue 111 replaces decision #51 (TRDD-DNPINT3Q), which refused every
+    class snippet that holds a method, a complete one included."""
     file_path = tmp_path / "Store.java"
     file_path.write_text(JAVA_ORIGINAL)
 
-    # Snippet that enumerates the whole class — names `get`/`set` in
-    # addition to `Store`. Without the flag, this is the silent-deletion
-    # case we guard against.
-    snippet_with_extras = """\
+    complete_class = """\
 public class Store {
     private java.util.Map<Integer, String> items;
 
@@ -331,16 +328,15 @@ public class Store {
 }
 """
 
-    # Decision #51 (TRDD-DNPINT3Q): methods of the head definition are members, refused with the member tools.
-    with pytest.raises(ValueError, match=r"defines member\(s\)"):
-        chunked_merge(
-            original_code=JAVA_ORIGINAL,
-            snippet=snippet_with_extras,
-            file_path=str(file_path),
-            merge_fn=_no_model,
-            language="java",
-            replace="Store",
-        )
+    result = chunked_merge(
+        original_code=JAVA_ORIGINAL,
+        snippet=complete_class,
+        file_path=str(file_path),
+        merge_fn=_no_model,
+        language="java",
+        replace="Store",
+    )
+    assert complete_class in result.merged_code
 
 
 # ---------------------------------------------------------------------------

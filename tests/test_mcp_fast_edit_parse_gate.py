@@ -556,7 +556,8 @@ def test_issue106_mcp_tools_refuse_to_delete_a_method(tmp_path, monkeypatch):
     snippet = "class go {\n  x = 1\n  b() {\n    return 2\n  }\n}\n"
     for tool in (_fast_edit, _fast_batch_edit, _fast_multi_edit):
         message = tool(path, snippet)
-        assert "drop members" in message
+        assert "leaves out go.a, so" in message
+        assert "Rename a member with fast_rename (`fastedit rename`) first" in message
         assert path.read_text(encoding="utf-8") == _CLASS
 
 
@@ -578,13 +579,12 @@ def test_issue115_mcp_tools_refuse_to_delete_a_nested_class(tmp_path, monkeypatc
      "class go:\n    @property\n    def x(self):\n        return 9\n"),
 ], ids=["method inside a nested class", "setter"])
 def test_issue115_mcp_tools_write_no_loss_inside_or_beside(tmp_path, monkeypatch, original, snippet):
-    """These snippets hold a method, which the tools refuse before they compare."""
     _install_fake_mcp(monkeypatch)
     path = tmp_path / "a.py"
     path.write_text(original, encoding="utf-8")
     for tool in (_fast_edit, _fast_batch_edit, _fast_multi_edit):
         message = tool(path, snippet)
-        assert " snippet defines " in message
+        assert "leaves out go." in message
         assert path.read_text(encoding="utf-8") == original
 
 
@@ -648,3 +648,35 @@ def test_issue112_an_http_backend_takes_no_model_slot(tmp_path, monkeypatch):
     finally:
         slot.release()
     assert path.read_text(encoding="utf-8") == "alpha\nbeta two\ngamma\ndelta\n", message
+
+
+# ---------------------------------------------------------------------------
+# Issue 111: the MCP tools write a complete class, as the CLI does
+# ---------------------------------------------------------------------------
+
+
+def test_issue111_mcp_tools_write_a_complete_class(tmp_path, monkeypatch):
+    _install_fake_mcp(monkeypatch)
+    path = tmp_path / "a.ts"
+    changed = _CLASS.replace("return 1", "return 9")
+    added = _CLASS[:-2] + "  c() {\n    return 3\n  }\n}\n"
+    for snippet in (changed, added):
+        for tool in (_fast_edit, _fast_batch_edit, _fast_multi_edit):
+            path.write_text(_CLASS, encoding="utf-8")
+            message = tool(path, snippet)
+            assert path.read_text(encoding="utf-8") == snippet, message
+
+
+def test_issue111_a_method_is_renamed_first_then_the_class_is_written(tmp_path, monkeypatch):
+    from fastedit.mcp import tools_ast
+
+    context = _install_fake_mcp(monkeypatch)
+    monkeypatch.setattr(tools_ast, "mcp", _FakeMcp(context))
+    path = tmp_path / "a.ts"
+    path.write_text(_CLASS, encoding="utf-8")
+    snippet = _CLASS.replace("a()", "z()").replace("return 1", "return 9")
+    assert "Rename a member with fast_rename (`fastedit rename`) first" in _fast_edit(path, snippet)
+    assert path.read_text(encoding="utf-8") == _CLASS
+    asyncio.run(tools_ast.fast_rename(str(path), "a", "z"))
+    message = _fast_edit(path, snippet)
+    assert path.read_text(encoding="utf-8") == snippet, message

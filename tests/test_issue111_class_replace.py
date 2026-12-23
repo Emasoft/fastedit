@@ -1,0 +1,179 @@
+"""Issue 111: chunked_merge, which the MCP tools, batch-edit and multi-edit use, writes a complete class.
+
+A class snippet with methods is the whole class. It is written as sent, or
+refused when a method, a nested type or another line of the class is missing.
+"""
+
+from __future__ import annotations
+
+import pytest
+
+from fastedit.inference.chunked_merge import chunked_merge
+
+PY = """class C:
+    # about x
+    x = 1
+
+    @prop
+    def a(self):
+        return 1
+
+    class In:
+        y = 1
+
+        def m(self):
+            return 2
+"""
+JAVA = """class C {
+  int x = 1;
+  int a() {
+    return 1;
+  }
+  int b() {
+    return 2;
+  }
+}
+"""
+
+
+def _no_model(*_args, **_kwargs):
+    raise AssertionError("the model must not be called")
+
+
+def _replace(original: str, snippet: str, language: str = "python", target: str = "C"):
+    suffix = {"python": "py", "java": "java", "rust": "rs", "typescript": "ts"}[language]
+    return chunked_merge(original, snippet, f"a.{suffix}", _no_model, language=language, replace=target)
+
+
+@pytest.mark.parametrize(("old", "new"), [
+    ("return 1", "return 9"),
+    ("return 2", "return 9"),
+    ("x = 1\n", "x = 5\n"),
+    ("class C:", "class C(Base):"),
+    ("    @prop\n", "    z = 0\n\n    def n(self):\n        return 0\n\n    @prop\n"),
+    ("    class In:\n", "    class On:\n        def o(self):\n            return 0\n\n    class In:\n"),
+], ids=["method", "nested method", "field", "header", "new method and field", "new nested class"])
+def test_a_complete_class_is_written_as_sent(old, new):
+    snippet = PY.replace(old, new, 1)
+    assert snippet != PY
+    assert _replace(PY, snippet).merged_code == snippet
+
+
+@pytest.mark.parametrize("target", ["C", "Outer.C"])
+def test_a_complete_nested_class_is_written_at_its_level(target):
+    original = "class Outer:\n    y = 1\n\n    class C:\n        def a(self):\n            return 1\n\n    z = 2\n"
+    result = _replace(original, "class C:\n    def a(self):\n        return 9\n", target=target)
+    assert result.merged_code == original.replace("return 1", "return 9")
+
+
+def test_an_exported_class_is_written_as_sent():
+    original = "@D()\nexport class C<T> {\n  x = 1;\n  a() {\n    return 1;\n  }\n}\n"
+    snippet = original.replace("return 1", "return 9")
+    assert _replace(original, snippet, "typescript").merged_code == snippet
+
+
+@pytest.mark.parametrize("original", ["struct C;\n", "struct C {\n}\n", "struct C<T> {\n}\n"])
+def test_an_impl_does_not_replace_the_struct(original):
+    """The symbol map calls both a class."""
+    snippet = "impl C {\n    fn a(&self) -> i32 {\n        1\n    }\n}\n"
+    with pytest.raises(ValueError, match="with 'struct' in the file and with 'impl' in the snippet"):
+        _replace(original, snippet, "rust")
+
+
+def test_a_complete_impl_is_written_as_sent():
+    original = "impl C {\n    fn a(&self) -> i32 {\n        1\n    }\n}\n"
+    snippet = original.replace("        1\n", "        9\n")
+    assert _replace(original, snippet, "rust").merged_code == snippet
+
+
+def test_reordered_members_are_written_once():
+    """The text match kept the old `a` beside the new one."""
+    original = "class C:\n    def a(self):\n        return 1\n    fb = 1\n"
+    snippet = "class C:\n    fc = 1\n    fb = 1\n    def a(self):\n        return 9\n"
+    assert _replace(original, snippet).merged_code == snippet
+
+
+@pytest.mark.parametrize(("old", "new", "message"), [
+    ("    @prop\n    def a(self):\n        return 1\n\n", "", "leaves out C.a, so"),
+    ("def a(", "def z(", "leaves out C.a, so"),
+    ("def m(", "def k(", "leaves out C.In.m, so"),
+    ("class In:", "class On:", "leaves out C.In, so"),
+    ("    # about x\n", "", "leaves out 1 line of 'C' outside its methods, starting with '# about x', and adds 0"),
+    ("    # about x\n    x = 1\n", "    y = 1\n", "leaves out 2 lines of 'C' outside its methods, starting with '# about x', and adds 1"),
+    ("    x = 1\n\n", "\n    class On:\n        def o(self):\n            return 0\n\n", "starting with 'x = 1', and adds 0"),
+    ("class C:", "class D:", "To name it 'D', use fast_rename"),
+    ("        y = 1\n\n", "", "leaves out 1 line of 'C.In' outside its methods, starting with 'y = 1'"),
+], ids=["method", "renamed method", "renamed nested method", "renamed nested class", "comment", "two lines for one", "field for a nested class", "renamed class", "nested field"])
+def test_a_class_that_loses_something_is_refused(old, new, message):
+    snippet = PY.replace(old, new, 1)
+    assert snippet != PY
+    with pytest.raises(ValueError) as info:
+        _replace(PY, snippet)
+    assert message in str(info.value)
+
+
+def test_a_field_that_moves_to_a_nested_class_is_refused():
+    snippet = PY.replace("    x = 1\n", "", 1).replace("        y = 1\n", "        y = 1\n        x = 1\n")
+    with pytest.raises(ValueError, match="leaves out 1 line of 'C' outside its methods"):
+        _replace(PY, snippet)
+
+
+def test_a_method_that_moves_to_a_new_nested_class_is_refused():
+    """The text match wrote this before the members were compared."""
+    original = (
+        "class C:\n    def a(self):\n        return 1\n"
+        "    class In:\n        g = 1\n        def m(self):\n            return 5\n"
+    )
+    snippet = (
+        "class C:\n    def a(self):\n        return 1\n    class In:\n        g = 1\n"
+        "    class On:\n        g = 1\n        def m(self):\n            return 5\n"
+    )
+    with pytest.raises(ValueError, match="leaves out C.In.m, so"):
+        _replace(original, snippet)
+
+
+def test_an_incomplete_snippet_is_refused_before_the_model():
+    with pytest.raises(ValueError, match=r"defines member\(s\) \['a', 'b'\] of 'C'.*send the complete class"):
+        _replace(JAVA, JAVA.replace("return 1", "return 9")[:-2], "java")
+
+
+@pytest.mark.parametrize("name", ["a", "m"])
+def test_a_function_after_the_class_with_the_name_of_a_method_is_refused(name):
+    """It is a second definition, not a member."""
+    with pytest.raises(ValueError, match="additional symbol"):
+        _replace(PY, PY + f"\n\ndef {name}():\n    return 1\n")
+
+
+@pytest.mark.parametrize(("old", "new", "message"), [
+    ("x = 1", "y = 1", "outside its methods: 'int x = 1;'; inside them: 0."),
+    ("class C {", "class C extends B {", "outside its methods: 'class C {'; inside them: 0."),
+    ("return 1", "return 9", "outside its methods: none; inside them: 1."),
+], ids=["field", "definition line", "method"])
+def test_the_note_names_each_changed_line_outside_the_methods(old, new, message):
+    note = _replace(JAVA, JAVA.replace(old, new), "java").note
+    assert message in note
+    assert "send the complete class with it" in note
+
+
+def test_the_note_names_a_lost_field_behind_other_changes():
+    """A field swapped for another line, below a changed method."""
+    original = JAVA[:-2] + "  int y = 1;\n}\n"
+    snippet = original.replace("return 1", "return 9").replace("int y = 1", "int z = 1")
+    assert "outside its methods: 'int y = 1;'; inside them: 1." in _replace(original, snippet, "java").note
+
+
+def test_a_single_changed_line_is_named_without_methods_too():
+    """In a function it is not: there it is an ordinary change. In a class it can be a lost field."""
+    note = _replace("class C:\n    x = 1\n", "class C:\n    y = 1\n").note
+    assert "1 original line is not in the snippet and was changed or removed: 'x = 1'" in note
+
+
+def test_a_class_that_only_grows_has_no_note():
+    assert _replace(JAVA, JAVA[:-2] + "  int c() {\n    return 3;\n  }\n}\n", "java").note == ""
+
+
+def test_a_dropped_decorator_is_part_of_the_method():
+    snippet = PY.replace("    @prop\n", "")
+    result = _replace(PY, snippet)
+    assert result.merged_code == snippet
+    assert "outside its methods: none; inside them: 1." in result.note

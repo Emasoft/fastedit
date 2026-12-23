@@ -607,6 +607,7 @@ def _members_by_class(nodes) -> dict[int, list]:
 
 def _lost_members(
     old_inside: dict[int, list], old_classes, new_inside: dict[int, list], new_classes,
+    *, renames: bool = True,
 ) -> list[tuple[str, int, list]]:
     """Methods and nested types of *old_classes* that *new_classes* no longer have.
 
@@ -618,7 +619,7 @@ def _lost_members(
     that name): overloads share a name. As many new members of a kind as
     missing ones read as a rename, so those are not reported. Nested types are
     compared as well. Fields do not count: a new field must not pass for a
-    renamed method.
+    renamed method. With ``renames=False`` every missing name is reported.
     """
     def by_name(inside, classes, kind) -> dict[str, list]:
         found: dict[str, list] = {}
@@ -640,7 +641,7 @@ def _lost_members(
             name: len(new.get(name, [])) - len(old.get(name, [])) for name in {**old, **new}
         }
         fewer = [name for name, n in change.items() if n < 0]
-        gone = fewer if sum(change.values()) < 0 else []
+        gone = fewer if not renames or sum(change.values()) < 0 else []
         lost += [(name, -change[name], old[name]) for name in gone]
         if kind == "method":
             continue
@@ -658,7 +659,9 @@ def _lost_members(
             owner = {id(n): c.name for c in before for n in everything_in(c)}
             inner += [
                 (f"{owner[id(had[0])]}.{path}", missing, had)
-                for path, missing, had in _lost_members(old_inside, before, new_inside, after)
+                for path, missing, had in _lost_members(
+                    old_inside, before, new_inside, after, renames=renames,
+                )
             ]
         # A type that stays can be in both comparisons. The larger one names
         # all members of a name, so the smaller one adds nothing.
@@ -671,24 +674,101 @@ def _lost_members(
     return lost
 
 
+def _lines_beside_methods(
+    lines: list[str], cls, inside: dict[int, list],
+) -> tuple[Counter, dict[str, Counter]]:
+    """The first lines of a class and its nested types, and their lines outside methods.
+
+    The second item holds fields, comments and the like, of each nested type
+    apart, by its path below the class: a field added to one type must not stand
+    for a field lost in another. The first lines are kept out of it, so a new
+    nested type does not stand for a lost field either. Lines without a letter
+    or digit do not count, nor does a closing `end`.
+    """
+    heads: Counter = Counter()
+    found: dict[str, Counter] = {}
+    todo = [("", cls)]
+    while todo:
+        path, holder = todo.pop()
+        heads[lines[holder.line_start - 1].strip()] += 1
+        elsewhere: set[int] = set()
+        for n in inside.get(id(holder), []):
+            if n.kind == "class":
+                todo.append((f"{path}.{n.name}", n))
+            if n.kind in ("class", "method"):
+                elsewhere.update(range(n.line_start, n.line_end + 1))
+        found.setdefault(path, Counter()).update(
+            line for number in range(holder.line_start + 1, holder.line_end + 1)
+            if number not in elsewhere
+            and (line := lines[number - 1].strip()) != "end"
+            and any(ch.isalnum() for ch in line)
+        )
+    return heads, found
+
+
+def _definition_word(lines: list[str], cls) -> str:
+    """The word before the name of a class: `class`, `struct`, `impl`. Empty when not found."""
+    name = re.escape(cls.name.rsplit(".", 1)[-1])
+    line = next((ln for ln in lines[cls.line_start - 1:cls.line_end] if re.search(rf"\b{name}\b", ln)), "")
+    found = re.search(rf"(\w+)(?:<.*?>)?\s+(?:\w+\.)*{name}\b", line)
+    return found.group(1) if found else ""
+
+
 def _refuse_lost_methods(
     target, nodes, snippet: str, file_path: str, language: str | None,
-) -> None:
+    *, original: str | None = None,
+) -> list[str]:
     """Raise when swapping a whole class would delete methods (issue #106) or
-    nested types (issue #115)."""
+    nested types (issue #115).
+
+    With the text of the file in *original*, a new member does not stand for a
+    missing one, and no type may lose more other lines than it gains (issue #111).
+    Returns the lines outside the methods that the snippet changes or leaves out,
+    for the success message.
+    """
     new_nodes = get_ast_map_from_source(snippet, file_path, language) or []
     head = next((n for n in new_nodes if n.parent is None), None)
     if head is None:
-        return
+        return []
     inside = _members_by_class(nodes)
     lost = [
         (f"{target.name}.{path}", missing, had)
         for path, missing, had in _lost_members(
-            inside, [target], _members_by_class(new_nodes), [head],
+            inside, [target], _members_by_class(new_nodes), [head], renames=original is None,
         )
     ]
     if not lost:
-        return
+        left_out: list[str] = []
+        if original is not None:
+            # The symbol map calls a Rust `struct` and an `impl` both a class.
+            old_word = _definition_word(split_lines(original), target)
+            new_word = _definition_word(split_lines(snippet), head)
+            if old_word != new_word:
+                raise ValueError(
+                    f"'{target.name}' is defined with '{old_word}' in the file and with "
+                    f"'{new_word}' in the snippet, so replacing it would delete the "
+                    f"'{old_word}'. To change it on purpose, use `fastedit edit <file> --lines "
+                    f"{target.line_start}:{target.line_end} --snippet '...'`."
+                )
+            old_heads, old_beside = _lines_beside_methods(split_lines(original), target, inside)
+            new_heads, new_beside = _lines_beside_methods(
+                split_lines(snippet), head, _members_by_class(new_nodes),
+            )
+            left_out += (old_heads - new_heads).elements()
+            for path, old in old_beside.items():
+                new = new_beside.get(path, Counter())
+                missing = old - new
+                count, added = missing.total(), (new - old).total()
+                if count > added:
+                    raise ValueError(
+                        f"snippet for '{target.name}' leaves out {count} "
+                        f"line{'s' if count > 1 else ''} of '{target.name}{path}' outside its "
+                        f"methods, starting with {next(iter(missing))!r}, and adds {added}. To "
+                        f"keep them, restate them. To drop them, first use `fastedit edit "
+                        f"<file> --lines FROM:TO --delete`."
+                    )
+                left_out += missing.elements()
+        return left_out
 
     def delete_finds(path: str, node) -> bool:
         """Whether `delete` with *path* removes *node*, not a namesake."""
@@ -720,38 +800,65 @@ def _refuse_lost_methods(
         remove = f"`fastedit edit <file> --lines FROM:TO --delete` ({path}: {lines})"
     raise ValueError(
         f"snippet for '{target.name}' leaves out {names}, so replacing "
-        f"the class would delete that. To keep it, send only the new lines "
-        f"and a keep-marker. To remove a member, use {remove}. A member that "
+        f"the class would delete that. To keep it, "
+        + ("send only the new lines and a keep-marker" if original is None else "restate it")
+        + f". To remove a member, use {remove}. A member that "
         f"moved to another nested type, or a nested type renamed to a name in "
         f"use, needs an edit of its own."
+        + ("" if original is None else " Rename a member with fast_rename (`fastedit rename`) first. "
+           "In a language with braces, preserve_siblings keeps what "
+           "the snippet leaves out.")
     )
 
 
-def _removed_lines_note(name: str, kind: str, original: str, snippet: str) -> str:
+def _removed_lines_note(
+    name: str, kind: str, original: str, snippet: str, beside: list[str] | None = None,
+) -> str:
     """Say which original lines a whole-symbol swap did not keep (issue #105).
 
     The caller may have meant "add these lines", and a success message alone
     hides the loss. Edited lines are not separated from removed ones here, so
-    the text claims neither. One line with a new one in its place is an ordinary
-    replacement and is not reported, nor is the definition line. Lines are
+    the text claims neither. In a function, one line with a new one in its place
+    is an ordinary replacement and is not reported. In a class it can be a lost
+    field, so it is. The definition line is not reported here. Lines are
     compared without their indentation, so a moved or re-indented line counts
     as kept.
+
+    *beside* is set for a class snippet with methods sent to the library: the
+    lines outside its methods that went. All are named, the definition line too,
+    because one of them can be a lost field. The tools refuse such a snippet
+    with a keep-marker, so the advice is another one.
     """
     body = _raw_content_lines(original)[0][1:]
     new_body = _raw_content_lines(snippet)[0][1:]
     removed = Counter(body) - Counter(new_body)
     count = removed.total()
-    if not count or (count == 1 and Counter(new_body) - Counter(body)):
+    is_function = kind in ("function", "method", "constant", "call")
+    added = bool(Counter(new_body) - Counter(body))
+    if beside is not None:
+        if not count and not beside:
+            return ""
+        outside = ", ".join(repr(line) for line in beside[:10]) or "none"
+        if len(beside) > 10:
+            outside += f" and {len(beside) - 10} more"
+        return (
+            f"\nnote: '{name}' was replaced whole. Original lines changed or removed outside "
+            f"its methods: {outside}; inside them: {(removed - Counter(beside)).total()}. To get "
+            f"one back, undo this edit (for a batch, that undoes all its edits to the file), "
+            f"then send the complete class with it."
+        )
+    if not count or (count == 1 and added and is_function):
         return ""
     first = next(line for line in body if line in removed)
     # A marker followed by a repeated later member is refused for a class.
     again = (
         "it again with a keep-marker in their place"
-        if kind in ("function", "method", "constant", "call")
+        if is_function
         else "only the new lines and a keep-marker"
     )
     lost = (
-        f"1 original line is not in the snippet and was removed: {first!r}"
+        f"1 original line is not in the snippet and was "
+        f"{'changed or removed' if added else 'removed'}: {first!r}"
         if count == 1
         else f"{count} original lines are not in the snippet, so they were changed "
         f"or removed, starting with {first!r}"
@@ -3629,8 +3736,8 @@ def _snippet_head_definition(
     """Name of the snippet's first top-level definition, its members, all top-level names.
 
     TRDD-DNPINT3Q (C): the ``replace=`` guard reads the head definition as
-    the target's replacement, whatever it is named. Members are the nodes
-    whose ``parent`` is the head (a method of class ``T`` has parent ``T``).
+    the target's replacement, whatever it is named. Members are all nodes
+    inside its lines, those of nested classes included.
     The third item lists every top-level definition name in the snippet (one
     parse), so the guard can tell a rename from a head that is a DIFFERENT
     definition placed before the target. Returns ``(None, set(), [])`` when
@@ -3647,7 +3754,11 @@ def _snippet_head_definition(
     head = top[0]
     return (
         head.name,
-        {n.name for n in nodes if n.parent == head.name},
+        {
+            n.name for n in nodes
+            if n.parent is not None
+            and head.line_start <= n.line_start and n.line_end <= head.line_end
+        },
         [n.name for n in top],
     )
 
@@ -4281,6 +4392,10 @@ def chunked_merge(
     # If you want to replace X AND add Y, use fast_batch_edit with two
     # entries: {replace: 'X', ...} and {after: 'X', snippet: 'def Y...'}.
     if replace:
+        # Set for a class snippet that holds methods (issue #111). It is swapped
+        # whole or refused, never merged by the model, which could drop a member.
+        member_refusal: ValueError | None = None
+        renamed_class = False
         extras = _top_level_extras(snippet, language, replace)
         if extras:
             # TRDD-DNPINT3Q (C): when the target is renamed, the snippet's
@@ -4298,22 +4413,28 @@ def chunked_merge(
             )
             if replace.rsplit(".", 1)[-1] not in top_names:
                 extras = [e for e in extras if e != head_name]
-            if extras and all(e in head_members for e in extras):
+            # A second definition can have the name of a member.
+            if extras and len(top_names) == 1 and all(e in head_members for e in extras):
                 # Members nested in the head definition: the model path
                 # merges a whole class and would drop every member the
                 # snippet leaves out, so the guard stays — but its message
                 # must name the tools that DO work for member edits instead
                 # of the batch advice, which cannot express them.
-                raise ValueError(
+                renamed_class = replace.rsplit(".", 1)[-1] not in top_names
+                member_refusal = ValueError(
                     f"replace='{replace}' snippet defines member(s) {extras} "
                     f"of '{head_name}'. A whole-definition replace on the "
                     f"model path would silently drop members the snippet "
                     f"leaves out. Replace one member with "
-                    f"replace='{head_name}.{extras[0]}', remove one with "
-                    f"`fastedit delete <file> {head_name}.{extras[0]}`, or "
-                    f"keep the members you do not restate with a keep-marker "
-                    f"comment in the snippet."
+                    f"replace='{replace}.{extras[0]}', remove one with "
+                    f"`fastedit delete <file> {replace}.{extras[0]}`, or "
+                    f"send the complete class alone, without a keep-marker."
+                    + (
+                        f" To name it '{head_name}', use fast_rename (`fastedit rename`) first."
+                        if renamed_class else ""
+                    )
                 )
+                extras = []
         if extras:
             raise ValueError(
                 f"replace='{replace}' snippet defines additional symbol(s) "
@@ -4335,6 +4456,13 @@ def chunked_merge(
         # caller's `language` rides along as an explicit hint.
         ast_nodes = get_ast_map_from_source(original_code, file_path, language)
         target_node = _resolve_symbol(replace, ast_nodes or [])
+        if member_refusal is not None and (
+            renamed_class
+            or target_node is None
+            or target_node.kind not in _SNIPPET_HEAD_KINDS - {"function", "method"}
+        ):
+            raise member_refusal
+        whole_class = member_refusal is not None
         if target_node is None and language:
             from .explicit_repair import declared_signature_repair
 
@@ -4430,6 +4558,8 @@ def chunked_merge(
                 # decline anyway, so skipping the prepend here changes no
                 # deterministic behavior.
                 and not _narrow_will_engage(snippet, node_size)
+                # Its definition line has the bare name, *replace* can be qualified.
+                and not whole_class
                 and not _snippet_has_target_signature(snippet, replace)
             ):
                 # Multi-line signatures (def foo(\n    a,\n    b,\n):) require
@@ -4473,7 +4603,9 @@ def chunked_merge(
                 language, file_path,
             )
             refusals: list[str] = []
-            edited = None if multi_unit is not None else deterministic_edit(
+            # A class snippet with methods is the whole class (issue #111). The
+            # text-match can keep an old method beside the new one.
+            edited = None if multi_unit is not None or whole_class else deterministic_edit(
                 original_func, snippet,
                 prepend_signature_lines=prepend_signature_lines,
                 refusals=refusals,
@@ -4655,6 +4787,8 @@ def chunked_merge(
                     and (
                         (len(snippet_parse) == 1 and snippet_parse[0] == replace)
                         or _call_snippet_swap
+                        # Its methods are members, not further definitions.
+                        or whole_class
                     )
                 ):
                     # Align snippet indent to match the target function's
@@ -4743,8 +4877,11 @@ def chunked_merge(
                             replace,
                         )
                     else:
-                        _refuse_lost_methods(
+                        beside = _refuse_lost_methods(
                             target_node, ast_nodes, snippet, file_path, language,
+                            # Before issue #111 every snippet with methods was
+                            # refused here, so nothing may be lost now either.
+                            original=original_code if whole_class else None,
                         )
                         _log.info(
                             "Direct-swap for replace='%s' (L%d-L%d): "
@@ -4760,9 +4897,12 @@ def chunked_merge(
                             latency_ms=0.0,
                             note=_removed_lines_note(
                                 replace, target_node.kind, original_func, snippet_text,
+                                beside if whole_class else None,
                             ),
                         )
 
+            if whole_class:
+                raise member_refusal
             _log.info(
                 "Deterministic text-match and direct-swap failed for "
                 "replace='%s', falling back to model",
