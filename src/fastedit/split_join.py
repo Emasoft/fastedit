@@ -96,6 +96,9 @@ def needs_lf_copy(text: str) -> bool:
     return "\r" in text and not pairs == text.count("\r") == text.count("\n")
 
 
+_MAX_EXACT_LINE_PAIRS = 16_000_000  # 4,000 lines on both sides: 0.1 s for code, 1.6 s when all lines are the same
+
+
 def restore_line_ends(edited: str, original: str) -> str:
     """Give *edited*, the result of an edit on an LF copy, the line ends of *original*.
 
@@ -109,7 +112,12 @@ def restore_line_ends(edited: str, original: str) -> str:
     shorter = min(len(was), len(now))
     head = next((i for i in range(shorter) if was[i] != now[i]), shorter)
     tail = next((i for i in range(shorter - head) if was[-1 - i] != now[-1 - i]), shorter - head)
-    middle = difflib.SequenceMatcher(None, was[head:len(was) - tail], now[head:len(now) - tail])
+    was_middle, now_middle = was[head:len(was) - tail], now[head:len(now) - tail]
+    # difflib skips lines that repeat often (autojunk) and then pairs kept lines wrongly.
+    # Exact matching can take the square of the lines, so it has a limit.
+    middle = difflib.SequenceMatcher(
+        None, was_middle, now_middle, autojunk=len(was_middle) * len(now_middle) > _MAX_EXACT_LINE_PAIRS,
+    )
     steps = [(0, head, 0, head)]
     steps += [(head + a, head + b, head + c, head + d) for _tag, a, b, c, d in middle.get_opcodes()]
     steps.append((len(was) - tail, len(was), len(now) - tail, len(now)))

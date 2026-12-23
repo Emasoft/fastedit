@@ -93,6 +93,14 @@ def test_each_line_gets_its_end(edited, original, expected):
     assert restore_line_ends(edited, original) == expected
 
 
+def test_lines_that_repeat_often_keep_their_ends():
+    """The review of pull request 138: a line on top and a changed last line, with 200 repeated lines between them."""
+    lines = ["    a()"] * 100 + ["    b()"] * 100
+    body = "".join(line + ("\n" if i % 2 else "\r\n") for i, line in enumerate(lines))
+    edited = "def f():\n    log()\n" + "\n".join(lines) + "\n    return 2\n"
+    assert restore_line_ends(edited, f"def f():\r\n{body}    return 1\r\n") == f"def f():\r\n    log()\r\n{body}    return 2\r\n"
+
+
 def test_the_model_gets_lf_lines_and_the_file_keeps_its_ends():
     chunks = []
 
