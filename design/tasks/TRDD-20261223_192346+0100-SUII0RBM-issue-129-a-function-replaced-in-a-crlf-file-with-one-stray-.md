@@ -4,7 +4,7 @@ title: Issue 129 a function replaced in a CRLF file with one stray CR gets LF li
 column: dev
 status: tasked
 created: 2026-12-23T19:23:46+0100
-updated: 2026-12-23T22:31:59+0100
+updated: 2026-12-23T23:02:35+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix
@@ -36,3 +36,4 @@ In a file with CRLF line ends and one stray CR the library writes a replaced fun
 ## STATE — 2026-12-23
 
 - The defect is wider than the title: in any file that mixes line ends the edited function can come back with LF, unchanged lines included, and a blank line can disappear when a new CR meets a kept LF. Prototype: the edit runs on an LF copy, as for issue 124, and one step gives the line ends back. A kept line keeps its end, a changed line gets the end of the one it replaces, an added line that of the line above. The test test_mixed_file_replace_b_matches_known_good_byte_exact_result records the old defect and must change.
+- Code commit d4fbe4f. Full suite 4,287 passed, 0 failed. Four random rounds: text differs 7 to 0 of 104 in the library, an unchanged line with another end 40 to 3. The three are a JavaScript class in which a method changes its place.

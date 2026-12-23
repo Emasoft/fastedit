@@ -1,10 +1,10 @@
 ---
 trdd-id: W2TJNJJQ
 title: Issue 128 replacing a TOML table removes the blank line before the next table
-column: todo
+column: dev
 status: tasked
 created: 2026-12-23T19:23:44+0100
-updated: 2026-12-23T19:23:44+0100
+updated: 2026-12-23T23:02:33+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix
@@ -32,3 +32,10 @@ The line range of a table takes in the blank line below it, and the whole range 
 ## Approval log
 
 - 2026-12-23T19:23:44+0100 — MANDATE issued by main-agent@fastedit (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
+- 2026-12-23T23:01:24+0100 — column → dev by main-agent@fastedit.
+
+## STATE — 2026-12-23
+
+- Cause traced: the TOML entry in the format table does not turn on trim_trailing_blank_lines, which Markdown uses. Turning it on is the whole change. A wider version that also moved the comment above the next table was tried and rejected, because a snippet that repeats the comment would write it twice. That is issue 135 now; the spacing of move is issue 136, a snippet with two tables issue 137.
+- Other formats, one replace each: Markdown, JSON, Python, JavaScript, CSS, Ruby and HTML keep the blank line. YAML went to the merge model, INI has no symbols. The ranges of XML, SQL, CSS and HTML symbols hold no blank line at the end. Dockerfile, GraphQL and COBOL gave no symbols in the probe, so they are untested, and so is the test format.
+- Known effect: moving a table leaves one more blank line than today, as in Markdown (issue 136).
