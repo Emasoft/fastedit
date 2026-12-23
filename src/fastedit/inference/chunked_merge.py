@@ -799,6 +799,12 @@ def _class_lines(
 # its parameters. In other languages it can be an overload.
 _REDEFINING_LANGUAGES = frozenset({"python", "ruby", "javascript"})
 
+# Lines that can stand before each member: decorators, attributes, labels such
+# as `public:`, and comments. Not a private field `#a = 1` or `@Input() a = 1`.
+_BESIDE_A_MEMBER = re.compile(
+    r"@[\w.]+(?:\(.*\))?|#?\[.*\]|[^=]*:|(?://|/\*|\*|#(?![\w\[])).*"
+)
+
 _LEADING_DECORATORS = re.compile(r"\s*(?:@[\w.]+(?:\([^()]*\))?\s*)*")
 
 
@@ -819,10 +825,9 @@ def _misplaced_member(original: str, edited: str, snippet: str, language: str | 
         lines, inside = split_lines(text), _members_by_class(nodes)
         _heads, others, _in_methods = _class_lines(lines, head, inside)
         by_name: Counter = Counter()
-        # A decorator or a label such as `public:` can stand before each member.
         by_line = Counter(
             (path, line) for path, of_type in others.items() for line in of_type.elements()
-            if not line.startswith(("@", "[", "#")) and not line.endswith(":")
+            if not _BESIDE_A_MEMBER.fullmatch(line)
         )
         todo = [("", head)]
         while todo:
@@ -858,7 +863,7 @@ def _misplaced_member(original: str, edited: str, snippet: str, language: str | 
 
 def _refuse_lost_methods(
     target, nodes, snippet: str, file_path: str, language: str | None,
-    *, original: str | None = None,
+    *, original: str | None = None, discarded: str | None = None,
 ) -> str:
     """Raise when swapping a whole class would delete methods (issue #106) or
     nested types (issue #115).
@@ -867,7 +872,22 @@ def _refuse_lost_methods(
     missing one, and no type may lose more other lines than it gains (issue #111).
     Returns the note for the success message, with every line outside the methods
     that the snippet changes or leaves out: one of them can be a lost field.
+
+    *discarded* says why a text match was thrown away before (issue #121). It
+    would have kept what the snippet leaves out, as a keep-marker still can.
     """
+    if discarded is not None:
+        try:
+            return _refuse_lost_methods(
+                target, nodes, snippet, file_path, language, original=original,
+            )
+        except ValueError as exc:
+            what = str(exc).split(" To keep ", 1)[0]
+            raise ValueError(
+                f"the snippet cannot be merged into '{target.name}', because {discarded}. As the "
+                f"whole new class it loses something: {what} To keep what it leaves out, put a "
+                f"keep-marker in its place."
+            ) from None
     new_nodes = get_ast_map_from_source(
         normalize_bare_cr_for_ast(snippet), file_path, language,
     ) or []
@@ -4791,15 +4811,14 @@ def chunked_merge(
                 edited is not None
                 and target_node.kind in _SNIPPET_HEAD_KINDS - {"function", "method"}
                 and not any(_is_marker_line(ln) for ln in split_lines(snippet))
-                and _deterministic_result_is_faithful(
-                    original_func, edited, snippet, prepend_signature_lines,
-                )
-                and _misplaced_member(original_func, edited, snippet, language)
+                and (fault := _misplaced_member(original_func, edited, snippet, language))
             ):
                 _refuse_lost_methods(
-                    target_node, ast_nodes, snippet, file_path, language, original=original_code,
+                    target_node, ast_nodes, snippet, file_path, language,
+                    original=original_code, discarded=fault,
                 )
-                edited = None
+                # Nothing is missing, so it is the whole class, for the swap below.
+                edited, whole_class = None, True
             if refusals:
                 # The model cannot know which of the two edits was meant either.
                 raise ValueError(
@@ -5101,7 +5120,7 @@ def chunked_merge(
                             ),
                         )
 
-            if whole_class:
+            if member_refusal is not None:
                 raise member_refusal
             _log.info(
                 "Deterministic text-match and direct-swap failed for "

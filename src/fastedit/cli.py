@@ -848,7 +848,8 @@ def _try_deterministic_replace(path, original_code, original_lines, snippet, rep
             if reason is not None:
                 # The swap below must not take what the match would have kept.
                 _refuse_lost_methods(
-                    target_node, ast_nodes, snippet, str(path), language, original=original_code,
+                    target_node, ast_nodes, snippet, str(path), language,
+                    original=original_code, discarded=reason,
                 )
         if reason is not None:
             # Issue #106: a complete new class. chunked_merge refuses every class

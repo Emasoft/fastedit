@@ -140,3 +140,32 @@ def test_the_same_line_in_two_nested_classes_is_no_double():
 def test_a_new_field_still_joins_the_others(tmp_path, edit):
     original = "class C {\n  a() {\n    return 1\n  }\n  b() {\n    return 2\n  }\n}\n"
     assert edit(tmp_path, original, "class C {\n  x = 1\n}\n", "typescript", "ts") == original[:-2] + "  x = 1\n}\n"
+
+
+@pytest.mark.parametrize(("language", "field"), [
+    ("typescript", "@Input() a = 1;"), ("java", "@Column int a;"), ("c_sharp", "[Key] int a;"), ("javascript", "#a = 1;"),
+])
+def test_a_field_with_an_annotation_or_a_private_one_counts(language, field):
+    head, a, b, end = "class C {\n", f"  {field}\n", "  int b;\n" if language in ("java", "c_sharp") else "  b = 1;\n", "}\n"
+    fault = _misplaced_member(head + a + b + end, head + a + b + a + end, head + b + a + end, language)
+    assert fault == f"{field!r} would be there twice"
+
+
+@BOTH
+def test_the_refusal_gives_the_reason_and_a_way_that_works(tmp_path, edit):
+    original = "class C:\n    fa = 1\n    def b(self):\n        return 2\n    fb = 1\n"
+    snippet = "class C:\n    fc = 1\n    fb = 1\n    fa = 1\n"
+    with pytest.raises(ValueError, match="because 'fa = 1' would be there twice.*leaves out C.b.*put a keep-marker") as info:
+        edit(tmp_path, original, snippet, "python", "py")
+    assert "preserve_siblings" not in str(info.value)
+    marked = "class C:\n    fc = 1\n    # ... existing code ...\n    fb = 1\n"
+    merged = edit(tmp_path, original, marked, "python", "py")
+    assert "def b(self):" in merged
+    assert merged.count("fa = 1") == 1
+
+
+@BOTH
+def test_a_discarded_merge_with_a_nested_class_does_not_go_to_the_model(tmp_path, edit):
+    original = "class C:\n    fa = 1\n    fb = 1\n"
+    snippet = "class C:\n    fc = 1\n    fb = 1\n    class In:\n        g = 1\n    fa = 1\n"
+    assert edit(tmp_path, original, snippet, "python", "py") == snippet
