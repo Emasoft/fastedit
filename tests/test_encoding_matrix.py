@@ -200,14 +200,16 @@ class TestEncodingMatrixEditReplace:
         assert after.count(b"\n") == 0
 
     def test_mixed_file_replace_b_matches_known_good_byte_exact_result(self, tmp_path: Path) -> None:
-        """On the mixed-endings fixture, replacing b with an LF snippet is a full byte-exact known result."""
+        """On the mixed-endings fixture, b keeps its line ends when an LF snippet replaces it.
+
+        Before issue 129 the function came back with LF, also `def b():`, which the snippet only repeats.
+        """
         target = tmp_path / "f.py"
         target.write_bytes(MIXED_SRC)
         run_cli("edit", str(target), "--replace", "b", "--snippet", "def b():\n    return 99\n")
         after = target.read_bytes()
         assert MIXED_SRC.count(b"\r") == 3
-        assert after.count(b"\r") == 1
-        assert after == b"def a():\r\n    return 1\n\ndef b():\n    return 99\n"
+        assert after == b"def a():\r\n    return 1\n\ndef b():\r    return 99\r\n"
 
     def test_bom_file_replace_symbol_on_first_line_bom_survives_exactly_once(
         self, tmp_path: Path
