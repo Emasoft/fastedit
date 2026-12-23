@@ -106,6 +106,10 @@ def _stale_temp_files(
         logger.info("Temp sweep: cannot list %s: %s", directory, e)
         return
     for entry in entries:
+        # The name first: one stat per entry on every write made a rollback of
+        # 1,000 files in one folder call stat a million times (issue #110).
+        if matcher.fullmatch(entry.name) is None:
+            continue
         try:
             # lstat semantics: a symlink to a regular file is still a
             # symlink here and is skipped, never followed.
@@ -113,8 +117,6 @@ def _stale_temp_files(
         except OSError:
             continue  # vanished mid-sweep: a concurrent fastedit got it
         if not stat.S_ISREG(st.st_mode):
-            continue
-        if matcher.fullmatch(entry.name) is None:
             continue
         if now - st.st_mtime < _TEMP_MIN_AGE_SECS:
             continue  # seconds old: possibly a live run's in-flight temp
