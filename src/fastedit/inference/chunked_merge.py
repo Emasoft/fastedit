@@ -799,15 +799,6 @@ def _class_lines(
 # its parameters. In other languages it can be an overload.
 _REDEFINING_LANGUAGES = frozenset({"python", "ruby", "javascript"})
 
-# Lines that can stand before each member: attributes, labels such as `public:`,
-# and comments. Not a private field `#a = 1`.
-_BESIDE_A_MEMBER = re.compile(r"#?\[(?:[^\[\]]|\[[^\[\]]*\])*\]|[^=]*:|(?://|/\*|\*|#(?![\w\[])).*")
-
-
-# A field with a value: what stands before a type annotation and the `=`. Not a
-# line of a call, `retries=3,`, which another field can have too.
-_FIELD_WITH_VALUE = re.compile(r"([\w$#@.\s]*[\w$?!])\s*(?::[^=]*)?=(?![=>~]).*(?<!,)")
-
 
 def _without_decorators(line: str) -> str:
     """The rest of *line* after its leading decorators, such as `@Input() a = f(0)`."""
@@ -831,6 +822,73 @@ def _without_decorators(line: str) -> str:
     return rest
 
 
+def _declared_name(text: str) -> str:
+    """The name that a field declares, or the text of another statement.
+
+    `private List<String> x = a()`, `x: int = 1` and `@Input() x` all declare `x`.
+    """
+    rest = _without_decorators(text)
+    depth, end = 0, len(rest)
+    for at, ch in enumerate(rest):
+        if ch in "([<":
+            depth += 1
+        elif ch in ")]>":
+            depth -= 1
+        elif not depth and (
+            ch in "={" or (ch == ":" and rest[at + 1:at + 2] != ":" and rest[at - 1:at] != ":")
+        ):
+            end = at
+            break
+        elif not depth and ch == ",":  # `int a, b;` declares two.
+            return " ".join(rest.split())
+    declared = rest[:end].strip()
+    names = re.findall(r"[#$\w]+", declared)
+    # `[key] = 1` has no name, and a statement such as `attr(:a)` stands for itself.
+    if not names or declared.endswith((")", "]")):
+        return " ".join(declared.split()) or rest
+    return names[-1]
+
+
+def _declared_fields(source: str, nodes, language: str | None) -> dict[int, list[str]]:
+    """The names of the fields directly in each class, by the ``id`` of the class node.
+
+    A class is left out when its body is not found in the syntax tree, as an
+    Elixir module, where a second `@a` takes the place of the first anyway.
+    """
+    from ..data_gen.ast_analyzer import parse_code
+    from .ast_utils import _CLASS_LIKE_NODE_TYPES, _FUNCTION_LIKE_NODE_TYPES
+
+    class_types = _CLASS_LIKE_NODE_TYPES.get(language or "", set())
+    members = class_types | _FUNCTION_LIKE_NODE_TYPES.get(language or "", set())
+    waiting = [n for n in nodes if n.kind == "class" and n.name_line]
+    found: dict[int, list[str]] = {}
+    todo = [parse_code(source, language).root_node] if waiting else []
+    while todo:
+        at = todo.pop()
+        todo += reversed(at.children)
+        if at.type not in class_types:
+            continue
+        first, last = at.start_point[0] + 1, at.end_point[0] + 1
+        cls = next((
+            n for n in waiting if n.line_start <= first <= n.name_line <= last == n.line_end
+        ), None)
+        body = at.child_by_field_name("body") or next(
+            (c for c in at.children if c.type.endswith(("body", "body_statement", "declaration_list"))), None,
+        )
+        if cls is None or body is None:
+            continue
+        waiting.remove(cls)
+        found[id(cls)] = [
+            # A call such as `attr :a` declares by its arguments.
+            " ".join(text.split()) if "call" in c.type else _declared_name(text)
+            for c in body.children
+            if c.is_named and c.type not in members
+            and not any(word in c.type for word in ("comment", "specifier", "decorator", "attribute_item"))
+            and (text := c.text.decode(errors="replace"))
+        ]
+    return found
+
+
 def _misplaced_member(original: str, edited: str, snippet: str, language: str | None) -> str | None:
     """What is wrong with the members of a class after a text match (issue #121).
 
@@ -846,17 +904,15 @@ def _misplaced_member(original: str, edited: str, snippet: str, language: str | 
         if head is None:
             return Counter(), Counter()
         lines, inside = split_lines(text), _members_by_class(nodes)
-        _heads, others, _in_methods = _class_lines(lines, head, inside)
         by_name: Counter = Counter()
-        by_line = Counter(
-            # A field by its name: its value can change on the way (`x = 1`, `x = 2`).
-            (path, field[1] if (field := _FIELD_WITH_VALUE.fullmatch(rest)) else line)
-            for path, of_type in others.items() for line in of_type.elements()
-            if (rest := _without_decorators(line)) and not _BESIDE_A_MEMBER.fullmatch(rest)
-        )
+        # A field by its name: its value or type can change on the way. A line of
+        # a value, as an argument of a call, is no field.
+        fields = _declared_fields(text, nodes, language)
+        by_line: Counter = Counter()
         todo = [("", head)]
         while todo:
             path, holder = todo.pop()
+            by_line.update((path, field) for field in fields.get(id(holder), []))
             for n in inside.get(id(holder), []):
                 if n.kind not in ("class", "method"):
                     continue

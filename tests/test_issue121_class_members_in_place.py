@@ -169,6 +169,10 @@ def test_a_field_with_a_new_value_is_written_once(tmp_path, edit):
     ("python", "x: int = 1", "x: str = 'a'"), ("java", "private int x = 1;", "private int x = 2;"),
     ("typescript", "readonly x?: number = 1", "readonly x?: string = f(0)"), ("javascript", "#x = 1", "#x = 2"),
     ("kotlin", "val x: Int = 1", "val x: Int = 2"), ("ruby", "X = 1", "X = 2"), ("typescript", "@Input() x = 1", "@Input() x = 2"),
+    ("java", "List<String> x = a();", "List<String> x = b();"), ("java", "int[] x = a();", "int[] x = b();"),
+    ("java", "int x = 1;", "long x = 2;"), ("java", "@Column(name = \"y\") int x;", "@Column(name = \"z\") int x;"),
+    ("cpp", "std::string x = \"a\";", "std::string x = \"b\";"), ("c_sharp", "[Key] public List<int> x = a();", "public List<int> x = b();"),
+    ("c_sharp", "int X { get; set; } = 1;", "int X { get; } = 2;"), ("swift", "var x: Int = 1", "let x: Int = 2"), ("scala", "val x: Int = 1", "val x: Long = 2"),
 ])
 def test_a_field_is_compared_by_its_name(language, old, new):
     head, end = {"python": ("class C:\n", ""), "ruby": ("class C\n", "end\n")}.get(language, ("class C {\n", "}\n"))
@@ -176,17 +180,37 @@ def test_a_field_is_compared_by_its_name(language, old, new):
     assert "would be there twice" in _misplaced_member(head + old + end, head + new + old + end, head + new + end, language)
 
 
-def test_a_line_of_a_call_is_no_field():
-    head, one, two = "class C:\n", "    a = f(\n        retries=3,\n    )\n", "    b = f(\n        retries=5,\n    )\n"
+@pytest.mark.parametrize(("language", "one", "two"), [
+    ("cpp", "std::string x;", "std::string y;"), ("java", "@Column(name = \"n\") List<Map<A, B>> x;", "@Column(name = \"n\") List<Map<A, B>> y;"),
+    ("typescript", "static x: string = 'a'", "static y: string = 'a'"), ("typescript", "[x] = 1;", "[y] = 1;"), ("c_sharp", "[K(N = 1)] int x;", "[K(N = 1)] int y;"),
+    ("python", "x: dict[str, int] = {}", "y: dict[str, int] = {}"), ("python", "register(x)", "track(x)"), ("python", "a[0] = 1", "b[0] = 1"), ("ruby", "attr :x", "attr :y"), ("ruby", "attr(:x)", "attr(:y)"),
+    ("java", "int x, a;", "int y, a;"), ("rust", "x: Vec<u8>,", "y: Vec<u8>,"),
+])
+def test_two_fields_of_one_kind_are_no_double(language, one, two):
+    head, end = {"python": ("class C:\n", ""), "ruby": ("class C\n", "end\n"), "rust": ("struct C {\n", "}\n"), "cpp": ("class C {\n", "};\n")}.get(language, ("class C {\n", "}\n"))
+    one, two = f"  {one}\n", f"  {two}\n"
+    assert _misplaced_member(head + one + end, head + one + two + end, head + two + end, language) is None
+    assert "would be there twice" in _misplaced_member(head + one + end, head + one + two + one + end, head + two + one + end, language)
+
+
+@pytest.mark.parametrize("comma", [",", ""])
+def test_a_line_of_a_call_is_no_field(comma):
+    head = "class C:\n"
+    one, two = (f"    {name} = f(\n        retries={n}{comma}\n    )\n" for name, n in (("a", 3), ("b", 5)))
     assert _misplaced_member(head + one, head + one + two, head + two, "python") is None
 
 
-@pytest.mark.parametrize("line", [
-    "@Input()", "@Get(path('/a'))", "@a.b @c(1)", "[Key]", "[Key(a[0])]", "#[serde(default)]", "public:", "// about a", "# about a", "* text",
+@pytest.mark.parametrize(("language", "line"), [
+    ("typescript", "@Input()"), ("typescript", "@Get(path('/a'))"), ("typescript", "@a.b @c(1)"), ("typescript", "// about a"),
+    ("typescript", "/** about a */"), ("java", "@Column"), ("c_sharp", "[Key]"), ("c_sharp", "[Key(a[0])]"), ("cpp", "public:"),
+    ("python", "# about a"), ("rust", "#[serde(default)]"),
 ])
-def test_a_line_that_can_stand_before_each_member_does_not_count(line):
-    head, a, b, end = "class C {\n", f"  {line}\n  a = 1\n", f"  {line}\n  b = 1\n", "}\n"
-    assert _misplaced_member(head + a + end, head + a + b + end, head + b + end, "typescript") is None
+def test_a_line_that_can_stand_before_each_member_does_not_count(language, line):
+    head, end = {"python": ("class C:\n", ""), "cpp": ("class C {\n", "};\n"), "rust": ("struct C {\n", "}\n")}.get(language, ("class C {\n", "}\n"))
+    field = {"python": "{} = 1", "typescript": "{} = 1", "rust": "{}: i32,"}.get(language, "int {};")
+    a, b = (f"  {line}\n  {field.format(name)}\n" for name in "ab")
+    assert _misplaced_member(head + a + end, head + a + b + end, head + b + end, language) is None
+    assert "would be there twice" in _misplaced_member(head + a + end, head + a + a + end, head + a + end, language)
 
 
 def test_the_refusal_of_a_snippet_with_a_method_names_the_member(tmp_path):
