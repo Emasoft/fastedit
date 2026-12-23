@@ -81,6 +81,15 @@ def test_a_class_around_the_method_is_refused(marker, target):
         )
 
 
+@pytest.mark.parametrize("marker", ["", "  // ... existing code ...\n"])
+def test_a_class_around_the_constructor_is_refused(marker):
+    """For `K.K` the class and the constructor in it have the same name."""
+    source = "class K {\n  int x;\n  K() {\n    x = 1;\n  }\n}\n"
+    snippet = "class K {\n" + marker + "  K() {\n    x = 9;\n  }\n}\n"
+    with pytest.raises(ValueError, match=r"defines member\(s\) \['K'\] of 'K'"):
+        chunked_merge(source, snippet, "a.java", _no_model, language="java", replace="K.K")
+
+
 def test_a_keep_marker_works_with_the_qualified_name():
     source, _old, _new = _two_classes("python")
     result = chunked_merge(

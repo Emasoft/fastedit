@@ -4430,6 +4430,21 @@ def chunked_merge(
         # whole or refused, never merged by the model, which could drop a member.
         member_refusal: ValueError | None = None
         renamed_class = False
+        # In-memory parse (race-free). See comment above the `after:` fast
+        # path for why we do not consult the tldr daemon here. B3: the
+        # caller's `language` rides along as an explicit hint. The parser does
+        # not take a bare CR for a line end, so the lines would not match.
+        ast_nodes = get_ast_map_from_source(
+            normalize_bare_cr_for_ast(original_code), file_path, language,
+        )
+        try:
+            target_node = _resolve_symbol(replace, ast_nodes or [])
+        except ValueError:  # Ambiguous: reported below, after the snippet's own faults.
+            target_node = None
+        targets_class = (
+            target_node is not None
+            and target_node.kind in _SNIPPET_HEAD_KINDS - {"function", "method"}
+        )
         # A snippet defines `K.go` as `go` (issue #123), unless that sits in a
         # class of the snippet: then the class is what would replace the method.
         last_name = replace.rsplit(".", 1)[-1]
@@ -4443,9 +4458,10 @@ def chunked_merge(
             # It asks `tldr`, which can time out on a busy machine or be missing,
             # and then a class would reach the model without its guard.
             n.name for n in get_ast_map_from_source(snippet, file_path, language) or []
-            # A constructor beside a marker names no other member.
+            # A constructor beside a marker names no other member of its class. For
+            # the target `K.K`, the constructor, the class is one definition too many.
             if n.kind == "method" and not (
-                n.name == n.parent and any(_is_marker_line(ln) for ln in split_lines(snippet))
+                targets_class and n.name == n.parent and any(_is_marker_line(ln) for ln in split_lines(snippet))
             )
         ]
         if extras:
@@ -4505,19 +4521,12 @@ def chunked_merge(
         # if <2 context anchors or unsafe gap detected.
         from .text_match import _bracket_balance, deterministic_edit
 
-        # In-memory parse (race-free). See comment above the `after:` fast
-        # path for why we do not consult the tldr daemon here. B3: the
-        # caller's `language` rides along as an explicit hint. The parser does
-        # not take a bare CR for a line end, so the lines would not match.
-        ast_nodes = get_ast_map_from_source(
-            normalize_bare_cr_for_ast(original_code), file_path, language,
-        )
         target_node = _resolve_symbol(replace, ast_nodes or [])
         if member_refusal is not None and (
             renamed_class
             or target_node is None
             or target_node.name not in top_names
-            or target_node.kind not in _SNIPPET_HEAD_KINDS - {"function", "method"}
+            or not targets_class
         ):
             raise member_refusal
         whole_class = member_refusal is not None
