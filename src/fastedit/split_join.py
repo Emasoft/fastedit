@@ -100,8 +100,9 @@ def restore_line_ends(edited: str, original: str) -> str:
     """Give *edited*, the result of an edit on an LF copy, the line ends of *original*.
 
     A line that stays in place keeps its end, and a changed line gets the end of
-    the one it replaces. An added line gets the end of the line above it. Only a
-    blank line with LF takes the CR of the line above, if both would make one CRLF.
+    the one it replaces. An added line gets the end of the line above it, and on
+    top of the file that of the old first line. Only a blank line with LF takes
+    the CR of the line above, if both would make one CRLF.
     """
     old = split_lines_keepends(original)
     was, now = split_lines(original), split_lines(edited)
