@@ -629,18 +629,24 @@ def _lost_members(old_nodes, old_classes, new_nodes, new_classes) -> list[tuple[
         change = {
             name: len(new.get(name, [])) - len(old.get(name, [])) for name in {**old, **new}
         }
-        if sum(change.values()) < 0:
-            lost += [(name, -n, len(old[name])) for name, n in change.items() if n < 0]
+        fewer = [name for name, n in change.items() if n < 0]
+        gone = fewer if sum(change.values()) < 0 else []
+        lost += [(name, -change[name], len(old[name])) for name in gone]
         if kind == "class":
             for name in old:
-                # With fewer of them than before, one is lost or renamed.
-                if len(new.get(name, [])) >= len(old[name]):
-                    lost += [
-                        (f"{name}.{path}", missing, had)
-                        for path, missing, had in _lost_members(
-                            old_nodes, old[name], new_nodes, new[name],
-                        )
-                    ]
+                if name in gone:
+                    continue
+                after = new.get(name, [])
+                if name in fewer:
+                    # A type of another name took its place, and must have
+                    # kept its members.
+                    after = after + [n for other in new if change[other] > 0 for n in new[other]]
+                lost += [
+                    (f"{name}.{path}", missing, had)
+                    for path, missing, had in _lost_members(
+                        old_nodes, old[name], new_nodes, after,
+                    )
+                ]
     return lost
 
 

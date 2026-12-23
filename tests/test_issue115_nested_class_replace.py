@@ -105,6 +105,34 @@ def test_nested_classes_with_one_name_can_change_places(edit):
     assert written == original
 
 
+def test_a_renamed_nested_class_does_not_hide_a_lost_method(edit):
+    o = M.replace("m(", "o(")
+    for original, snippet in [
+        (_py(A, _inner(M, K), _inner(o)), _py(A, _inner(M), _inner(o, name="Out"))),
+        (_py(A, _inner(M, K)), _py(A, _inner(M, name="Out"))),
+    ]:
+        done, written = edit(original, snippet)
+        assert done.returncode == 1
+        assert "leaves out C.In.k, so" in done.stderr
+        assert written == original
+    for original, complete in [
+        (_py(A, _inner(M, K), _inner(o)), _py(A, _inner(M, K), _inner(o, name="Out"))),
+        # Renamed to a name that is there already.
+        (_py(A, _inner(M, K), _inner(o, name="Out")), _py(A, _inner(M, K, name="Out"), _inner(o, name="Out"))),
+    ]:
+        done, written = edit(original, complete)
+        assert done.returncode == 0, done.stderr
+        assert written == complete
+
+
+def test_losses_in_two_nested_classes_are_both_named(edit):
+    original = _py(A, _inner(M), _inner(M, K, name="On"))
+    done, written = edit(original, _py(A.replace("1", "9"), _inner(M, name="On")))
+    assert done.returncode == 1
+    assert "leaves out C.In, C.On.k, so" in done.stderr
+    assert written == original
+
+
 def test_the_ways_named_by_the_refusal_work(tmp_path, edit):
     original = _py(A, _inner(M))
     done, written = edit(original, _py("    # ... existing code ...\n", "    x = 1\n"))
