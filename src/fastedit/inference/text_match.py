@@ -1655,7 +1655,7 @@ def deterministic_edit(
                 orig_balance, merged_balance,
             )
             return None
-        if original_func.endswith(("\n", "\r")) and not merged.endswith("\n"):
+        if original_func.endswith("\n") and not merged.endswith("\n"):
             merged += "\n"
         return merged
 

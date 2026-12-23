@@ -24,8 +24,10 @@ from ..lang_attributes import format_for_path
 from ..split_join import (
     detect_line_ending,
     mask_string_spans,
+    needs_lf_copy,
     normalize_bare_cr_for_ast,
     normalize_line_endings,
+    restore_line_ends,
     split_lines,
     split_lines_keepends,
 )
@@ -4293,18 +4295,13 @@ def _guard_snippet_fan_out(merge):
 
 
 def _on_lf_copy(edit):
-    """Run *edit* on an LF copy of a file whose only line end is a bare CR (issue #124).
-
-    Both are one character, so the result only needs its line ends back. A file
-    that mixes line ends goes through as it is.
-    """
+    """Run *edit* on an LF copy of a file with bare CR or mixed line ends (issues #124, #129)."""
     @functools.wraps(edit)
     def on_lf_copy(original_code: str, snippet: str, *args, **kwargs) -> ChunkedMergeResult:
-        if "\r" not in original_code or "\n" in original_code:
+        if not needs_lf_copy(original_code):
             return edit(original_code, snippet, *args, **kwargs)
-        result = edit(original_code.replace("\r", "\n"), snippet, *args, **kwargs)
-        merged = result.merged_code.replace("\n", "\r")
-        return dataclasses.replace(result, merged_code=merged)
+        result = edit(normalize_line_endings(original_code, "\n"), snippet, *args, **kwargs)
+        return dataclasses.replace(result, merged_code=restore_line_ends(result.merged_code, original_code))
 
     return on_lf_copy
 

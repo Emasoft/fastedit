@@ -138,7 +138,7 @@ def test_the_model_gets_and_returns_lf_lines():
     ("# ... existing code ...\n    n()\n", "a(h)\n    return h\n    n()\n"),
 ], ids=["between", "top", "bottom"])
 def test_a_keep_marker_edit_in_a_file_with_cr_and_lf_glues_no_lines(body, expected):
-    """Only the lines are checked: which line ends the function gets in a mixed file is issue 129."""
+    """Only the lines are checked here; the line ends of a mixed file are in test_issue129_mixed_line_ends.py."""
     source = _cr("def go(h):\n    a(h)\n    return h\n") + "def last():\n    return 1\n"
     merged = _single(source, "def go(h):\n    " + body, "py", "python", {"replace": "go"})
     assert merged.replace("\r", "\n") == "def go(h):\n    " + expected + "def last():\n    return 1\n"

@@ -676,9 +676,21 @@ def _try_deterministic_replace(path, original_code, original_lines, snippet, rep
     )
     from .split_join import (
         detect_line_ending,
+        needs_lf_copy,
         normalize_bare_cr_for_ast,
         normalize_line_endings,
+        restore_line_ends,
     )
+    if needs_lf_copy(original_code):
+        # As in chunked_merge: the edit runs on an LF copy (issue #129).
+        lf_code = normalize_line_endings(original_code, "\n")
+        result = _try_deterministic_replace(
+            path, lf_code, split_lines_keepends(lf_code), snippet, replace_sym, language, backups,
+            indent_override=indent_override,
+        )
+        if result is not None:
+            result.merged_code = restore_line_ends(result.merged_code, original_code)
+        return result
 
     total_lines = len(original_lines)
 

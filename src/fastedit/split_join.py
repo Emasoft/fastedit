@@ -11,6 +11,7 @@ below) and therefore read-only: split only, no join.
 
 from __future__ import annotations
 
+import difflib
 import functools
 import json
 import re
@@ -87,6 +88,44 @@ def normalize_line_endings(text: str, target: str) -> str:
     """
     canonical = text.replace("\r\n", "\n").replace("\r", "\n")
     return canonical if target == "\n" else canonical.replace("\n", target)
+
+
+def needs_lf_copy(text: str) -> bool:
+    """True for a file with bare CR or mixed line ends: an edit runs on an LF copy of it (issues #124, #129)."""
+    pairs = text.count("\r\n")
+    return "\r" in text and not pairs == text.count("\r") == text.count("\n")
+
+
+def restore_line_ends(edited: str, original: str) -> str:
+    """Give *edited*, the result of an edit on an LF copy, the line ends of *original*.
+
+    A line that stays in place keeps its end, and a changed line gets the end of
+    the one it replaces. An added line gets the end of the line above it. Only a
+    blank line with LF takes the CR of the line above, if both would make one CRLF.
+    """
+    old = split_lines_keepends(original)
+    was, now = split_lines(original), split_lines(edited)
+    shorter = min(len(was), len(now))
+    head = next((i for i in range(shorter) if was[i] != now[i]), shorter)
+    tail = next((i for i in range(shorter - head) if was[-1 - i] != now[-1 - i]), shorter - head)
+    middle = difflib.SequenceMatcher(None, was[head:len(was) - tail], now[head:len(now) - tail])
+    steps = [(0, head, 0, head)]
+    steps += [(head + a, head + b, head + c, head + d) for _tag, a, b, c, d in middle.get_opcodes()]
+    steps.append((len(was) - tail, len(was), len(now) - tail, len(now)))
+    ends = {}
+    for a, b, c, d in steps:
+        ends.update((new, old[line][len(was[line]):]) for line, new in zip(range(a, b), range(c, d), strict=False))
+
+    result, above = [], old[0][len(was[0]):] if old else ""
+    for j, line in enumerate(split_lines_keepends(edited)):
+        end = line[len(now[j]):]
+        if end:
+            end = ends.get(j) or above or end
+            if end == "\n" and above == "\r" and not now[j]:
+                end = above  # CR and LF together would be one CRLF, and the empty line would be gone
+            above = end
+        result.append(now[j] + end)
+    return "".join(result)
 
 
 # Issue 36: the ONLY line terminators are CRLF, LF and a bare CR. str.splitlines
