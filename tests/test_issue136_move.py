@@ -56,18 +56,14 @@ def test_members_and_classes_keep_the_gaps_of_their_place(tmp_path, symbol, afte
     assert _move(tmp_path, CLASS, symbol, after).merged_code == expected
 
 
-def test_members_with_uneven_indentation_can_be_moved(tmp_path):
-    source = "class K {\n  go() {\n    return 1;\n  }\n    on() {\n      return 2;\n    }\n}\n"
-    moved = _move(tmp_path, source, "K.go", "K.on", "js").merged_code
-    assert moved == "class K {\n    on() {\n      return 2;\n    }\n  go() {\n    return 1;\n  }\n}\n"
-
-
 @pytest.mark.parametrize(("source", "symbol", "after", "reason"), [
-    (CLASS, "K.on", "K", "would not stand beside"), (CLASS + "\n\ndef last():\n    return 6\n", "K.go", "last", "would not stand beside"),
-    (CLASS, "K", "K.go", "is a part of it"), ("if X:\n    def f():\n        return 1\n\n\ndef g():\n    return 2\n", "f", "g", "would not stand beside"),
-    ("class K:\n    def go(self):\n        return 1\n\n    if X:\n        y = 1\n\n        def on(self):\n            return 2\n", "K.on", "K.go", "would not stand beside"),
+    (CLASS, "K.on", "K", "their indentation differs"), (CLASS + "\n\ndef last():\n    return 6\n", "K.go", "last", "their indentation differs"),
+    (CLASS, "K", "K.go", "is a part of it"), ("if X:\n    def f():\n        return 1\n\n\ndef g():\n    return 2\n", "f", "g", "their indentation differs"),
+    ("class K:\n    def go(self):\n        return 1\n\n    if X:\n        y = 1\n\n        def on(self):\n            return 2\n", "K.on", "K.go", "their indentation differs"),
     ("if X:\n    y = 1\n\n    def f():\n        return 1\n\n\nclass K:\n    def go(self):\n        return 2\n", "f", "K.go", "would not stand beside"),
-], ids=["method after its class", "method after a function", "class after its method", "function in an if block", "method in an if block of its class", "function in an if block after a method"])
+    ("if X:\n    def f():\n        return 1\n\n    register(f)\n\n\ndef g():\n    return 2\n", "g", "f", "their indentation differs"),
+    ("class K:\n    if X:\n        def on(self):\n            return 1\n\n        y = 1\n\n    def go(self):\n        return 2\n", "K.go", "K.on", "their indentation differs"),
+], ids=["method after its class", "method after a function", "class after its method", "function in an if block", "method in an if block of its class", "function in an if block after a method", "function above a statement", "method above a statement"])
 def test_a_move_that_changes_the_meaning_is_refused_and_writes_nothing(tmp_path, monkeypatch, source, symbol, after, reason):
     monkeypatch.setenv("FASTEDIT_BACKUP_DIR", str(tmp_path / "backups"))
     path = tmp_path / "a.py"
