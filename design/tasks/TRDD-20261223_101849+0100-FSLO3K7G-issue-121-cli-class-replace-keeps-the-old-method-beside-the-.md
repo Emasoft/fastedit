@@ -4,7 +4,7 @@ title: Issue 121 CLI class replace keeps the old method beside the new one
 column: todo
 status: tasked
 created: 2026-12-23T10:18:49+0100
-updated: 2026-12-23T15:44:31+0100
+updated: 2026-12-23T16:06:19+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix
@@ -29,6 +29,7 @@ GitHub issue 121. On the command line, edit --replace of a class can write a met
 
 - Cause confirmed: deterministic_edit returns the duplicate for the example of the issue. It binds the snippet line fb = 1 to line 4 of the class and adds the new method a after it, while the old a before that line stays.
 - Rule: for a class snippet without a keep-marker, the text match is discarded when a method or nested type of the file or the snippet is no longer in its class, or when a line is there more often than in either. Members are compared with their definition line, so a setter or an overload is no double. Decorators and labels do not count. After that the class is swapped only when the snippet leaves nothing out, else the edit is refused. In both routes. Prototype on 1872 small Python cases, command line: 17 doubled and 11 with invalid Python before, none after; 13 valid merges are refused now, those looked at had moved a method into another class without a word. Java unchanged.
+- Corrects the entry with the rule: after a discarded match the class is swapped under the rule of issue 111, so a field can still go when another line is added in its class; the message names it. Lines are compared per class. In Python, Ruby and JavaScript a method with other parameters counts as a double, elsewhere it can be an overload; PHP classes do not parse on their own and are not covered. On 1162 small Python cases with changed signatures, command line: 9 doubled and 6 invalid before, none after.
 
 ## Acceptance checklist
 
