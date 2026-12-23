@@ -16,6 +16,7 @@ import itertools
 import math
 import os
 import re
+import textwrap
 from collections import Counter
 
 from ..lang_attributes import format_for_path
@@ -794,9 +795,156 @@ def _class_lines(
     return heads, others, in_methods
 
 
+# A second method of the same name takes the place of the first here, whatever
+# its parameters. In other languages it can be an overload.
+_REDEFINING_LANGUAGES = frozenset({"python", "ruby", "javascript"})
+
+
+def _without_decorators(line: str) -> str:
+    """The rest of *line* after its leading decorators, such as `@Input() a = f(0)`."""
+    rest = line.lstrip()
+    while found := re.match(r"@[\w.]+", rest):
+        rest = rest[found.end():]
+        if rest.startswith("("):
+            depth, quote, end = 0, "", len(rest)
+            for at, ch in enumerate(rest):
+                if quote:
+                    quote = "" if ch == quote else quote
+                elif ch in "\"'`":
+                    quote = ch
+                elif ch in "()":
+                    depth += 1 if ch == "(" else -1
+                    if not depth:
+                        end = at + 1
+                        break
+            rest = rest[end:]
+        rest = rest.lstrip()
+    return rest
+
+
+def _declared_name(text: str) -> str:
+    """The name that a field declares, or the text of another statement.
+
+    `private List<String> x = a()`, `x: int = 1` and `@Input() x` all declare `x`.
+    """
+    rest = _without_decorators(text)
+    depth, end = 0, len(rest)
+    for at, ch in enumerate(rest):
+        if ch in "([<":
+            depth += 1
+        elif ch in ")]>":
+            depth -= 1
+        elif not depth and (
+            ch in "={" or (ch == ":" and rest[at + 1:at + 2] != ":" and rest[at - 1:at] != ":")
+        ):
+            end = at
+            break
+        elif not depth and ch == ",":  # `int a, b;` declares two.
+            return " ".join(rest.split())
+    declared = rest[:end].strip()
+    names = re.findall(r"[#$\w]+", declared)
+    # `[key] = 1` has no name, and a statement such as `attr(:a)` stands for itself.
+    if not names or declared.endswith((")", "]")):
+        return " ".join(declared.split()) or rest
+    return names[-1]
+
+
+def _declared_fields(source: str, nodes, language: str | None) -> dict[int, list[str]]:
+    """The names of the fields directly in each class, by the ``id`` of the class node.
+
+    A class is left out when its body is not found in the syntax tree, as an
+    Elixir module, where a second `@a` takes the place of the first anyway.
+    """
+    from ..data_gen.ast_analyzer import parse_code
+    from .ast_utils import _CLASS_LIKE_NODE_TYPES, _FUNCTION_LIKE_NODE_TYPES
+
+    class_types = _CLASS_LIKE_NODE_TYPES.get(language or "", set())
+    members = class_types | _FUNCTION_LIKE_NODE_TYPES.get(language or "", set())
+    waiting = [n for n in nodes if n.kind == "class" and n.name_line]
+    found: dict[int, list[str]] = {}
+    todo = [parse_code(source, language).root_node] if waiting else []
+    while todo:
+        at = todo.pop()
+        todo += reversed(at.children)
+        if at.type not in class_types:
+            continue
+        first, last = at.start_point[0] + 1, at.end_point[0] + 1
+        cls = next((
+            n for n in waiting if n.line_start <= first <= n.name_line <= last == n.line_end
+        ), None)
+        body = at.child_by_field_name("body") or next(
+            (c for c in at.children if c.type.endswith(("body", "body_statement", "declaration_list"))), None,
+        )
+        if cls is None or body is None:
+            continue
+        waiting.remove(cls)
+        found[id(cls)] = [
+            # A call such as `attr :a` declares by its arguments.
+            " ".join(text.split()) if "call" in c.type else _declared_name(text)
+            for c in body.children
+            if c.is_named and c.type not in members
+            and not any(word in c.type for word in ("comment", "specifier", "decorator", "attribute_item"))
+            and (text := c.text.decode(errors="replace"))
+        ]
+    return found
+
+
+def _misplaced_member(original: str, edited: str, snippet: str, language: str | None) -> str | None:
+    """What is wrong with the members of a class after a text match (issue #121).
+
+    With the members in another order, the match keeps an old one and adds the
+    new one. And it can put a line into a nested class, which ends that class
+    before its last methods. A setter or an overload has another definition line
+    than the member it joins, so it is no double.
+    """
+    def members(text: str) -> tuple[Counter, Counter]:
+        text = normalize_bare_cr_for_ast(textwrap.dedent(text))
+        nodes = get_ast_map_from_source(text, "", language) or []
+        head = next((n for n in nodes if n.parent is None), None)
+        if head is None:
+            return Counter(), Counter()
+        lines, inside = split_lines(text), _members_by_class(nodes)
+        by_name: Counter = Counter()
+        # A field by its name: its value or type can change on the way. A line of
+        # a value, as an argument of a call, is no field.
+        fields = _declared_fields(text, nodes, language)
+        by_line: Counter = Counter()
+        todo = [("", head)]
+        while todo:
+            path, holder = todo.pop()
+            by_line.update((path, field) for field in fields.get(id(holder), []))
+            for n in inside.get(id(holder), []):
+                if n.kind not in ("class", "method"):
+                    continue
+                by_name[f"{path}.{n.name}"] += 1
+                definition: list[str] = []  # From the first decorator to the line of the name.
+                for line in lines[n.line_start - 1:n.line_end]:
+                    rest = _without_decorators(line)
+                    decorators = line[:len(line) - len(rest)]
+                    at = re.search(rf"\b{re.escape(n.name)}\b", rest)
+                    if at and language in _REDEFINING_LANGUAGES:
+                        rest = rest[:at.end()]
+                    definition.append((decorators + rest).strip())
+                    if at:
+                        break
+                by_line[(path, " ".join(definition))] += 1
+                if n.kind == "class":
+                    todo.append((f"{path}.{n.name}", n))
+        return by_name, by_line
+
+    (old, old_lines), (new, new_lines), (got, got_lines) = map(members, (original, snippet, edited))
+    for name in old | new:
+        if got[name] < max(old[name], new[name]):
+            return f"{name[1:]!r} would leave its class"
+    for key, count in got_lines.items():
+        if count > max(old_lines[key], new_lines[key]):
+            return f"{key[1]!r} would be there twice"
+    return None
+
+
 def _refuse_lost_methods(
     target, nodes, snippet: str, file_path: str, language: str | None,
-    *, original: str | None = None,
+    *, original: str | None = None, discarded: str | None = None,
 ) -> str:
     """Raise when swapping a whole class would delete methods (issue #106) or
     nested types (issue #115).
@@ -805,7 +953,30 @@ def _refuse_lost_methods(
     missing one, and no type may lose more other lines than it gains (issue #111).
     Returns the note for the success message, with every line outside the methods
     that the snippet changes or leaves out: one of them can be a lost field.
+
+    *discarded* says why a text match was thrown away before (issue #121). It
+    would have kept what the snippet leaves out. A keep-marker still can, but
+    beside a changed method it also keeps the old lines of that.
     """
+    if discarded is not None:
+        try:
+            return _refuse_lost_methods(
+                target, nodes, snippet, file_path, language, original=original,
+            )
+        except ValueError as exc:
+            what = str(exc).split(" To keep ", 1)[0]
+            new = get_ast_map_from_source(snippet, file_path, language) or []
+            way = "put a keep-marker in its place"
+            if any(n.kind == "method" for n in new):
+                own = {n.name for n in _members_by_class(nodes).get(id(target), []) if n.kind == "method"}
+                both = next((n.name for n in new if n.name in own and n.parent == new[0].name), None)
+                way = "restate it, or change one member at a time" + (
+                    f", with '{target.name}.{both}' as the target" if both else ""
+                )
+            raise ValueError(
+                f"the snippet cannot be merged into '{target.name}', because {discarded}. As the "
+                f"whole new class it loses something: {what} To keep what it leaves out, {way}."
+            ) from None
     new_nodes = get_ast_map_from_source(
         normalize_bare_cr_for_ast(snippet), file_path, language,
     ) or []
@@ -4725,6 +4896,18 @@ def chunked_merge(
                 prepend_signature_lines=prepend_signature_lines,
                 refusals=refusals,
             )
+            if (
+                edited is not None
+                and target_node.kind in _SNIPPET_HEAD_KINDS - {"function", "method"}
+                and not any(_is_marker_line(ln) for ln in split_lines(snippet))
+                and (fault := _misplaced_member(original_func, edited, snippet, language))
+            ):
+                _refuse_lost_methods(
+                    target_node, ast_nodes, snippet, file_path, language,
+                    original=original_code, discarded=fault,
+                )
+                # Nothing is missing, so it is the whole class, for the swap below.
+                edited, whole_class = None, True
             if refusals:
                 # The model cannot know which of the two edits was meant either.
                 raise ValueError(
@@ -5026,7 +5209,7 @@ def chunked_merge(
                             ),
                         )
 
-            if whole_class:
+            if member_refusal is not None:
                 raise member_refusal
             _log.info(
                 "Deterministic text-match and direct-swap failed for "

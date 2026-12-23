@@ -1,10 +1,10 @@
 ---
 trdd-id: FSLO3K7G
 title: Issue 121 CLI class replace keeps the old method beside the new one
-column: todo
+column: dev
 status: tasked
 created: 2026-12-23T10:18:49+0100
-updated: 2026-12-23T16:06:19+0100
+updated: 2026-12-23T16:35:14+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix
@@ -24,6 +24,7 @@ GitHub issue 121. On the command line, edit --replace of a class can write a met
 ## Approval log
 
 - 2026-12-23T10:18:49+0100 — MANDATE issued by main-agent@fastedit (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
+- 2026-12-23T16:35:14+0100 — column → dev by main-agent@fastedit.
 
 ## STATE — 2026-12-23
 

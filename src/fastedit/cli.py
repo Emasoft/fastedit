@@ -658,6 +658,7 @@ def _try_deterministic_replace(path, original_code, original_lines, snippet, rep
         ChunkedMergeResult,
         _deterministic_result_unfaithful_reason,
         _kept_lines_note,
+        _misplaced_member,
         _normalize_merged_eol,
         _qualified_symbol_names,
         _refuse_lost_methods,
@@ -842,6 +843,14 @@ def _try_deterministic_replace(path, original_code, original_lines, snippet, rep
         and not snippet_has_keep_marker(snippet, original_func, language)
     ):
         reason = _deterministic_result_unfaithful_reason(original_func, edited, snippet)
+        if reason is None:
+            reason = _misplaced_member(original_func, edited, snippet, language)
+            if reason is not None:
+                # The swap below must not take what the match would have kept.
+                _refuse_lost_methods(
+                    target_node, ast_nodes, snippet, str(path), language,
+                    original=original_code, discarded=reason,
+                )
         if reason is not None:
             # Issue #106: a complete new class. chunked_merge refuses every class
             # snippet that holds methods, so the swap below has to write it. The
