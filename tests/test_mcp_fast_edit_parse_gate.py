@@ -554,7 +554,7 @@ def test_issue106_mcp_tools_refuse_to_delete_a_method(tmp_path, monkeypatch):
     snippet = "class go {\n  x = 1\n  b() {\n    return 2\n  }\n}\n"
     for tool in (_fast_edit, _fast_batch_edit, _fast_multi_edit):
         message = tool(path, snippet)
-        assert "drop members" in message
+        assert "leaves out method(s) ['a']" in message
         assert path.read_text(encoding="utf-8") == _CLASS
 
 
@@ -595,3 +595,30 @@ def test_issue112_a_model_failure_does_not_hide_the_files_already_written(tmp_pa
     assert "2 of 3 file(s); 1 file(s) not written" in message
     assert "b.mjs: the shared model process ended" in message
     assert "file unchanged" in message
+
+
+# ---------------------------------------------------------------------------
+# Issue 111: the MCP tools write a complete class, as the CLI does
+# ---------------------------------------------------------------------------
+
+
+def test_issue111_mcp_tools_write_a_complete_class(tmp_path, monkeypatch):
+    _install_fake_mcp(monkeypatch)
+    path = tmp_path / "a.ts"
+    added = _CLASS[:-2] + "  c() {\n    return 3\n  }\n}\n"
+    renamed = _CLASS.replace("a()", "z()")
+    for snippet in (_CLASS.replace("return 1", "return 9"), added, renamed):
+        for tool in (_fast_edit, _fast_batch_edit, _fast_multi_edit):
+            path.write_text(_CLASS, encoding="utf-8")
+            message = tool(path, snippet)
+            assert path.read_text(encoding="utf-8") == snippet, message
+
+
+def test_issue111_a_marker_beside_methods_is_still_refused(tmp_path, monkeypatch):
+    _install_fake_mcp(monkeypatch)
+    path = tmp_path / "a.ts"
+    path.write_text(_CLASS, encoding="utf-8")
+    snippet = "class go {\n  x = 1\n  // ... existing code ...\n  b() {\n    return 2\n  }\n}\n"
+    message = _fast_edit(path, snippet)
+    assert message.startswith("Error")
+    assert path.read_text(encoding="utf-8") == _CLASS

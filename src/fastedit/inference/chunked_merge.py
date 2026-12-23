@@ -626,8 +626,9 @@ def _removed_lines_note(name: str, kind: str, original: str, snippet: str) -> st
 
     The caller may have meant "add these lines", and a success message alone
     hides the loss. Edited lines are not separated from removed ones here, so
-    the text claims neither. One line with a new one in its place is an ordinary
-    replacement and is not reported, nor is the definition line. Lines are
+    the text claims neither. In a function, one line with a new one in its place
+    is an ordinary replacement and is not reported. In a class it can be a lost
+    field, so it is. The definition line is never reported. Lines are
     compared without their indentation, so a moved or re-indented line counts
     as kept.
     """
@@ -635,17 +636,20 @@ def _removed_lines_note(name: str, kind: str, original: str, snippet: str) -> st
     new_body = _raw_content_lines(snippet)[0][1:]
     removed = Counter(body) - Counter(new_body)
     count = removed.total()
-    if not count or (count == 1 and Counter(new_body) - Counter(body)):
+    is_function = kind in ("function", "method", "constant", "call")
+    added = bool(Counter(new_body) - Counter(body))
+    if not count or (count == 1 and added and is_function):
         return ""
     first = next(line for line in body if line in removed)
     # A marker followed by a repeated later member is refused for a class.
     again = (
         "it again with a keep-marker in their place"
-        if kind in ("function", "method", "constant", "call")
+        if is_function
         else "only the new lines and a keep-marker"
     )
     lost = (
-        f"1 original line is not in the snippet and was removed: {first!r}"
+        f"1 original line is not in the snippet and was "
+        f"{'changed or removed' if added else 'removed'}: {first!r}"
         if count == 1
         else f"{count} original lines are not in the snippet, so they were changed "
         f"or removed, starting with {first!r}"
@@ -4175,6 +4179,9 @@ def chunked_merge(
     # If you want to replace X AND add Y, use fast_batch_edit with two
     # entries: {replace: 'X', ...} and {after: 'X', snippet: 'def Y...'}.
     if replace:
+        # Set for a class snippet that holds methods: only the model must not
+        # merge it (issue #111). Raised where the model would be next.
+        member_refusal: ValueError | None = None
         extras = _top_level_extras(snippet, language, replace)
         if extras:
             # TRDD-DNPINT3Q (C): when the target is renamed, the snippet's
@@ -4198,7 +4205,7 @@ def chunked_merge(
                 # snippet leaves out, so the guard stays — but its message
                 # must name the tools that DO work for member edits instead
                 # of the batch advice, which cannot express them.
-                raise ValueError(
+                member_refusal = ValueError(
                     f"replace='{replace}' snippet defines member(s) {extras} "
                     f"of '{head_name}'. A whole-definition replace on the "
                     f"model path would silently drop members the snippet "
@@ -4208,6 +4215,7 @@ def chunked_merge(
                     f"keep the members you do not restate with a keep-marker "
                     f"comment in the snippet."
                 )
+                extras = []
         if extras:
             raise ValueError(
                 f"replace='{replace}' snippet defines additional symbol(s) "
@@ -4229,6 +4237,12 @@ def chunked_merge(
         # caller's `language` rides along as an explicit hint.
         ast_nodes = get_ast_map_from_source(original_code, file_path, language)
         target_node = _resolve_symbol(replace, ast_nodes or [])
+        if member_refusal is not None and (
+            target_node is None
+            or target_node.kind not in _SNIPPET_HEAD_KINDS - {"function", "method"}
+            or any(_is_marker_line(ln) for ln in split_lines(snippet))
+        ):
+            raise member_refusal
         if target_node is None and language:
             from .explicit_repair import declared_signature_repair
 
@@ -4549,6 +4563,8 @@ def chunked_merge(
                     and (
                         (len(snippet_parse) == 1 and snippet_parse[0] == replace)
                         or _call_snippet_swap
+                        # Its methods are members, not further definitions.
+                        or member_refusal is not None
                     )
                 ):
                     # Align snippet indent to match the target function's
@@ -4657,6 +4673,8 @@ def chunked_merge(
                             ),
                         )
 
+            if member_refusal is not None:
+                raise member_refusal
             _log.info(
                 "Deterministic text-match and direct-swap failed for "
                 "replace='%s', falling back to model",

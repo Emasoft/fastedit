@@ -5,9 +5,8 @@ body, the guard at chunked_merge.py must:
 
   - PASS silently when the snippet contains only fields/variables (no silent-
     deletion risk — a full-class direct swap is the intended operation).
-  - FIRE (ValueError) when the snippet contains methods/functions that are
-    NOT the target class itself — those are a silent-deletion risk unless the
-    caller uses `preserve_siblings=True`.
+  - write a snippet with methods too, and name a field it leaves out. It is
+    refused only when more methods are missing than new (issues 106 and 111).
 
 These tests pin both halves of the invariant across Python, Java, Rust, and
 TypeScript so future changes to the guard can't regress one half in favor of
@@ -15,8 +14,6 @@ the other.
 """
 
 from __future__ import annotations
-
-import pytest
 
 from fastedit.inference.chunked_merge import chunked_merge
 
@@ -83,20 +80,20 @@ def test_python_field_only_does_not_fire_guard(tmp_path):
     )
 
 
-def test_python_methods_fires_guard(tmp_path):
-    """Python: class with nested methods must raise ValueError."""
+def test_python_class_with_methods_is_written_and_the_lost_field_named(tmp_path):
+    """Issue 111 replaces decision #51 (TRDD-DNPINT3Q), which refused every such snippet."""
     file_path = tmp_path / "cache.py"
     file_path.write_text(PY_ORIGINAL)
-    # Decision #51 (TRDD-DNPINT3Q): methods of the head definition are members, refused with the member tools.
-    with pytest.raises(ValueError, match=r"defines member\(s\)"):
-        chunked_merge(
-            original_code=PY_ORIGINAL,
-            snippet=PY_METHODS_SNIPPET,
-            file_path=str(file_path),
-            merge_fn=_no_model,
-            language="python",
-            replace="Cache",
-        )
+    result = chunked_merge(
+        original_code=PY_ORIGINAL,
+        snippet=PY_METHODS_SNIPPET,
+        file_path=str(file_path),
+        merge_fn=_no_model,
+        language="python",
+        replace="Cache",
+    )
+    assert result.merged_code == PY_METHODS_SNIPPET
+    assert "changed or removed: 'size = 10'" in result.note
 
 
 # ---------------------------------------------------------------------------
@@ -149,19 +146,21 @@ def test_java_field_only_does_not_fire_guard(tmp_path):
     )
 
 
-def test_java_methods_fires_guard(tmp_path):
+def test_java_class_with_methods_keeps_the_field_it_leaves_out(tmp_path):
+    """Issue 111 replaces decision #51 (TRDD-DNPINT3Q), which refused every such snippet."""
     file_path = tmp_path / "Cache.java"
     file_path.write_text(JAVA_ORIGINAL)
-    # Decision #51 (TRDD-DNPINT3Q): methods of the head definition are members, refused with the member tools.
-    with pytest.raises(ValueError, match=r"defines member\(s\)"):
-        chunked_merge(
-            original_code=JAVA_ORIGINAL,
-            snippet=JAVA_METHODS_SNIPPET,
-            file_path=str(file_path),
-            merge_fn=_no_model,
-            language="java",
-            replace="Cache",
-        )
+    result = chunked_merge(
+        original_code=JAVA_ORIGINAL,
+        snippet=JAVA_METHODS_SNIPPET,
+        file_path=str(file_path),
+        merge_fn=_no_model,
+        language="java",
+        replace="Cache",
+    )
+    lines = result.merged_code.splitlines()
+    assert "    private int size = 10;" in lines
+    assert set(JAVA_METHODS_SNIPPET.splitlines()) <= set(lines)
 
 
 # ---------------------------------------------------------------------------
@@ -260,16 +259,18 @@ def test_typescript_field_only_does_not_fire_guard(tmp_path):
     assert result.merged_code == TS_FIELD_ONLY_SNIPPET
 
 
-def test_typescript_methods_fires_guard(tmp_path):
+def test_typescript_class_with_methods_keeps_the_field_it_leaves_out(tmp_path):
+    """Issue 111 replaces decision #51 (TRDD-DNPINT3Q), which refused every such snippet."""
     file_path = tmp_path / "cache.ts"
     file_path.write_text(TS_ORIGINAL)
-    # Decision #51 (TRDD-DNPINT3Q): methods of the head definition are members, refused with the member tools.
-    with pytest.raises(ValueError, match=r"defines member\(s\)"):
-        chunked_merge(
-            original_code=TS_ORIGINAL,
-            snippet=TS_METHODS_SNIPPET,
-            file_path=str(file_path),
-            merge_fn=_no_model,
-            language="typescript",
-            replace="Cache",
-        )
+    result = chunked_merge(
+        original_code=TS_ORIGINAL,
+        snippet=TS_METHODS_SNIPPET,
+        file_path=str(file_path),
+        merge_fn=_no_model,
+        language="typescript",
+        replace="Cache",
+    )
+    lines = result.merged_code.splitlines()
+    assert "    size: number = 10;" in lines
+    assert set(TS_METHODS_SNIPPET.splitlines()) <= set(lines)
