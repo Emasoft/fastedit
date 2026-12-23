@@ -565,3 +565,56 @@ def test_issue106_mcp_tools_place_a_field_at_the_end_of_the_class(tmp_path, monk
         path.write_text(_CLASS, encoding="utf-8")
         message = tool(path, "class go {\n  x = 1\n}\n")
         assert path.read_text(encoding="utf-8") == _CLASS[:-2] + "  x = 1\n}\n", message
+
+
+# ---------------------------------------------------------------------------
+# Issue 112: a failure of the shared model belongs to one edit
+# ---------------------------------------------------------------------------
+
+
+def test_issue112_a_model_failure_does_not_hide_the_files_already_written(tmp_path, monkeypatch):
+    from fastedit.model_server import ModelRequestError
+
+    _install_fake_mcp(monkeypatch)
+    merge = tools_edit.batch_chunked_merge
+
+    def failing(*args, **kwargs):
+        if kwargs["file_path"].endswith("b.mjs"):
+            raise ModelRequestError("the shared model process ended")
+        return merge(*args, **kwargs)
+
+    monkeypatch.setattr(tools_edit, "batch_chunked_merge", failing)
+    paths = [tmp_path / name for name in ("a.mjs", "b.mjs", "c.mjs")]
+    for path in paths:
+        path.write_text(_OLD_GO, encoding="utf-8")
+    message = asyncio.run(tools_edit.fast_multi_edit(json.dumps([
+        {"file_path": str(path), "edits": [{"snippet": _NEW_GO, "replace": "go"}]}
+        for path in paths
+    ])))
+    assert [path.read_text(encoding="utf-8") for path in paths] == [_NEW_GO, _OLD_GO, _NEW_GO]
+    assert "2 of 3 file(s); 1 file(s) not written" in message
+    assert "b.mjs: the shared model process ended" in message
+    assert "file unchanged" in message
+
+
+def test_issue112_an_http_backend_takes_no_model_slot(tmp_path, monkeypatch):
+    from fastedit.inference.merge import MergeResult
+    from fastedit.resource_hub import acquire_slot
+
+    context = _install_fake_mcp(monkeypatch)
+
+    class Http:
+        def merge_auto(self, _original, _snippet, _language=None):
+            return MergeResult("alpha\nbeta two\ngamma\ndelta\n", True, 1, 1.0, 1.0)
+
+    context.update(backend_kind="llm", backend=Http())
+    monkeypatch.setenv("FASTEDIT_HUB_DIR", str(tmp_path / "hub"))
+    monkeypatch.setenv("FASTEDIT_SLOT_WAIT_TIMEOUT_S", "0.1")
+    path = tmp_path / "a.txt"
+    path.write_text("alpha\nbeta\ngamma\ndelta\n", encoding="utf-8")
+    slot = acquire_slot("model")  # As the shared process does while it is loaded.
+    try:
+        message = asyncio.run(tools_edit.fast_edit(str(path), "alpha\nbeta two\ngamma\ndelta\n"))
+    finally:
+        slot.release()
+    assert path.read_text(encoding="utf-8") == "alpha\nbeta two\ngamma\ndelta\n", message

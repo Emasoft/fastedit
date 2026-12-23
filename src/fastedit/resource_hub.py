@@ -42,7 +42,7 @@ OBSERVABILITY
     otherwise linger as a ghost.
 
 LIMITS
-    Defaults: max_model_instances=2, max_heavy_jobs=2, heavy_file_bytes=
+    Defaults: max_model_instances=1, max_heavy_jobs=2, heavy_file_bytes=
     10_000_000, slot_wait_timeout_s=600. ``~/.fastedit/limits.json``
     overrides per key; ``FASTEDIT_MAX_MODEL_INSTANCES`` /
     ``FASTEDIT_MAX_HEAVY_JOBS`` / ``FASTEDIT_HEAVY_FILE_BYTES`` /
@@ -132,7 +132,7 @@ class Limits:
 
 
 _DEFAULT_LIMITS = Limits(
-    max_model_instances=2,
+    max_model_instances=1,
     max_heavy_jobs=2,
     heavy_file_bytes=10_000_000,
     slot_wait_timeout_s=600.0,
@@ -477,7 +477,7 @@ def _status_line(kind: str, count: int, waited: float, pids: list[int]) -> str:
     )
 
 
-def acquire_slot(kind: str, file: str | None = None) -> SlotLease:
+def acquire_slot(kind: str, file: str | None = None, *, reentrant: bool = True) -> SlotLease:
     """Acquire one slot of *kind*, queueing (polling) when all are busy.
 
     Non-blocking first pass over every slot; when all are held, print the
@@ -488,6 +488,10 @@ def acquire_slot(kind: str, file: str | None = None) -> SlotLease:
 
     *file* is recorded in the state file for observability (the target
     path of the edit that took the slot).
+
+    With ``reentrant=False`` a slot that this thread already holds is not
+    shared but waited for. A pool runs unrelated work on the same thread, so
+    there the thread does not tell whose slot it is.
     """
     count = (
         load_limits().max_model_instances
@@ -499,7 +503,7 @@ def acquire_slot(kind: str, file: str | None = None) -> SlotLease:
     owner_thread_id = threading.get_ident()
     with _REGISTRY_LOCK:
         for (held_kind, _path, held_thread_id), lease in _REGISTRY.items():
-            if held_kind == kind and held_thread_id == owner_thread_id:
+            if reentrant and held_kind == kind and held_thread_id == owner_thread_id:
                 lease._depth += 1
                 return lease
 

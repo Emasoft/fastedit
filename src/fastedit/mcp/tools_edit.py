@@ -21,6 +21,8 @@ from ..inference.chunked_merge import (
 )
 from ..io_utils import UnsupportedEncodingError, read_source
 from ..lang_attributes import DocxError, build_docx_bytes, read_docx
+from ..model_server import ModelRequestError
+from ..resource_hub import SlotWaitTimeout
 from ..update_check import get_update_notice_async
 from ..write_gates import (
     _all_chunks_rejected,
@@ -62,23 +64,6 @@ async def heavy_window_or_refusal(path: Path):
         yield None
     finally:
         lease.release()
-
-
-def _merge_under_model_slot(merge_callable, /, **kwargs):
-    """Run one merge under a global model slot (the non-pool backends).
-
-    The mlx backend serializes through ``ModelPool.acquire`` (which wraps
-    the hub's model slot around engine load + merge). Backend kinds with no
-    pool — vllm (an HTTP engine) and llm — bypass the pool, so their merge
-    call sites wrap THIS helper instead: the slot spans exactly the model
-    work, keeping the machine-wide instance ceiling true for every backend.
-    Runs inside a worker thread (the caller's ``asyncio.to_thread``), so the
-    hub's queue poll never blocks the event loop.
-    """
-    from ..resource_hub import acquire_slot
-
-    with acquire_slot("model"):
-        return merge_callable(**kwargs)
 
 
 async def _maybe_append_update_notice(message: str) -> str:
@@ -342,7 +327,6 @@ async def fast_edit(
                         )
                 else:
                     result = await asyncio.to_thread(
-                        _merge_under_model_slot,
                         lambda **kw: chunked_merge(
                             merge_fn=backend.merge_auto, **kw,
                         ),
@@ -370,7 +354,7 @@ async def fast_edit(
                     replace=replace or None,
                     preserve_siblings=preserve_siblings,
                 )
-        except ValueError as e:
+        except (ValueError, ModelRequestError, SlotWaitTimeout) as e:
             return f"Error: {e}"
 
         tok_per_sec = (
@@ -574,7 +558,6 @@ async def fast_batch_edit(
                     )
             else:
                 result = await asyncio.to_thread(
-                    _merge_under_model_slot,
                     lambda **kw: batch_chunked_merge(
                         merge_fn=backend.merge_auto, **kw,
                     ),
@@ -583,7 +566,7 @@ async def fast_batch_edit(
                     file_path=file_path,
                     language=language,
                 )
-        except ValueError as e:
+        except (ValueError, ModelRequestError, SlotWaitTimeout) as e:
             return f"Error: {e}"
 
         tok_per_sec = (
@@ -773,7 +756,6 @@ async def fast_multi_edit(
                         )
                 else:
                     result = await asyncio.to_thread(
-                        _merge_under_model_slot,
                         lambda **kw: batch_chunked_merge(
                             merge_fn=backend.merge_auto, **kw,
                         ),
@@ -782,7 +764,7 @@ async def fast_multi_edit(
                         file_path=fp,
                         language=language,
                     )
-            except ValueError as e:
+            except (ValueError, ModelRequestError, SlotWaitTimeout) as e:
                 # Refuse this target only: returning here dropped the report
                 # of the targets already written.
                 results.append(f"{fp}: {e} — file unchanged")

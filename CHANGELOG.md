@@ -25,6 +25,16 @@ All notable changes to FastEdit are documented in this file. Format: [Keep a Cha
   - The CLI swapped a class with the snippet even when methods were left out, with exit code 0. The MCP tools did so when the snippet had no method at all. Both now refuse when more methods are missing than new, name them, and say how to keep or remove them. As many new methods as missing ones read as a rename and are written.
   - A new line before the closing `}` or `end` of the snippet could land before the first closing line of the same text, inside a method. A closing line at the indentation of the snippet's first line now matches the end of the symbol. This also places a new line after a keep-marker correctly.
 
+### Changed
+- **One merge model for the whole machine (#112):** every CLI command that needed the model loaded its own copy, and an MCP server kept its copy for as long as it ran, outside the limit on loaded models. The first merge that needs the model now starts one background process, and all CLI commands and MCP servers of the user share it through a private local socket.
+  - It runs one merge at a time and exits after 5 idle minutes. Until then it keeps the memory of one model, also after a single CLI command, which used to free it at once.
+  - A merge or a model load that takes longer than 5 minutes, or that ends the process, is an error for that edit only. Waiting edits go on with a new process.
+  - A program that stays open across an update of fastedit keeps sharing the model. If the update changed the messages between the two, its model edits stop with an error that asks for a restart of that program.
+  - An edit that waits longer than 5 seconds says so on stderr: for the process to start, or for the model while it loads or serves another edit. If the process does not start within 60 seconds, the edit loads the model itself.
+  - An MCP server no longer loads the model for an edit that does not need it. `FASTEDIT_POOL_SIZE` is ignored.
+  - The default of `max_model_instances` is 1 instead of 2. It no longer counts edits that use an HTTP backend, so their number is not limited.
+  - Without the shared process (Windows, `FASTEDIT_SHARED_MODEL=0`, or when it cannot start), the model is loaded in the process that needs it. An MCP server then unloads it after each edit, which is slower than before.
+
 ### Added
 - **`lines-edit`: several line ranges in one all-or-nothing edit (#92):** `fastedit lines-edit FILE --edits '[{"lines": "1:1", "snippet": "..."}, {"lines": "9:9", "delete": true}]'`. Every range is numbered in the file as read and the ranges may not overlap. The merged result is parse-checked once, so a paired open and close line, which each leave the file unparsable when edited alone, can change together. Nothing is written unless the whole result passes.
 

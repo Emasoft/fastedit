@@ -1,10 +1,10 @@
 ---
 trdd-id: 1B6N20RB
 title: Issue 106 class replace deletes a method or writes a field inside one
-column: dev
-status: tasked
+column: complete
+status: archived
 created: 2026-12-22T22:54:45+0100
-updated: 2026-12-23T00:19:12+0100
+updated: 2026-12-23T00:58:04+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix
@@ -15,7 +15,7 @@ mandated-by: none
 approved: true
 approval-judge: main-agent@fastedit
 approval-datetime: 2026-12-22T22:54:45+0100
-implementation-commits: [75b19ba, 89121d9, c465e77]
+implementation-commits: [75b19ba, 89121d9, c465e77, 349c6ef]
 ---
 
 # Issue 106 class replace deletes a method or writes a field inside one
@@ -26,6 +26,7 @@ GitHub issue 106. The CLI swaps a class before the lost-member check that the li
 
 - 2026-12-22T22:54:45+0100 — MANDATE issued by main-agent@fastedit (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
 - 2026-12-22T23:13:11+0100 — column → dev by main-agent@fastedit.
+- 2026-12-23T00:58:04+0100 — COMPLETE by main-agent@fastedit. archived as complete (from column dev).
 
 ## STATE — 2026-12-22
 
@@ -36,3 +37,8 @@ GitHub issue 106. The CLI swaps a class before the lost-member check that the li
 - Added beyond the proposal: the CLI writes a complete class itself when the splice fails its check, and the library swap has the same lost-method check. A single dropped line is named on stderr.
 - The 32 edits per language, CLI: Java 10, Python 7, Ruby 8 (4 refused before), TypeScript 7. The success message reports two or more missing lines, or one with nothing in its place.
 - Suite on dc0e146: 3891 passed, 0 failed. One removed line is not reported when the snippet adds any line elsewhere. Four of the 32 edits (Ruby) were refused before and are written now.
+- Merged to main with PR 113, whose review found methods of a same-named nested class being counted (349c6ef). Suite on 349c6ef: 3892 passed, 0 failed. Issue 106 closed. Done.
+
+## Acceptance checklist
+
+- [x] both cases of issue 106 give the right class or a refusal in the CLI and the MCP tools, with tests; the advice in the swap note works for a class; full suite passes

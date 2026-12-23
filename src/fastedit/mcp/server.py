@@ -26,7 +26,7 @@ import logging
 import os
 import sys
 from collections import defaultdict
-from typing import Any
+from concurrent.futures import ThreadPoolExecutor
 
 from mcp.server.fastmcp import FastMCP
 
@@ -38,78 +38,39 @@ from .backup import (  # noqa: F401 — re-export for existing importers
 
 logger = logging.getLogger("fastedit.mcp")
 
+# Its own thread: merges that wait for the model slot can fill the default
+# pool, and the unload that frees the slot would then wait behind them.
+_UNLOADER = ThreadPoolExecutor(max_workers=1, thread_name_prefix="fastedit-unload")
+
 
 class ModelPool:
-    """Async-safe pool of MLX engines with lazy loading.
+    """Hands each MCP call a stand-in for the machine's one merge model.
 
-    Provides ``async with pool.acquire() as engine:`` for safe concurrent
-    access.  The pool lazily creates engines on first acquire and hands
-    them out round-robin, so a multi-engine pool actually parallelizes
-    instead of funneling every acquire into engine 0.
+    This used to load its own engines and keep them for as long as the server
+    ran, outside the machine-wide limit (issue #112). The model now lives in
+    the shared process, which is only reached when a merge needs it, so a
+    deterministic edit loads nothing. ``size`` is accepted for
+    ``FASTEDIT_POOL_SIZE`` but adds no copies.
     """
 
     def __init__(self, model_path: str, size: int = 1):
         self._model_path = model_path
-        self._size = size
-        self._engines: list[Any] = []
-        self._semaphore = asyncio.Semaphore(size)
-        self._lock = asyncio.Lock()
-        self._loaded = False
-        # B40: next engine index for round-robin handout. Monotonically
-        # increasing; wrapped modulo len(self._engines) at read time.
-        self._next_engine = 0
-
-    async def _ensure_loaded(self):
-        if self._loaded:
-            return
-        async with self._lock:
-            if self._loaded:
-                return
-
-            def _build_engines() -> list[Any]:
-                from ..inference.mlx_engine import MLXEngine
-                return [MLXEngine(self._model_path) for _ in range(self._size)]
-
-            # Constructing an MLXEngine loads model weights: seconds of
-            # synchronous disk + MLX work. Run it on a worker thread so the
-            # event loop keeps serving other requests during the load.
-            self._engines = await asyncio.to_thread(_build_engines)
-            self._loaded = True
-            logger.info("MLX pool loaded: %d engine(s) from %s", self._size, self._model_path)
+        if size > 1:
+            logger.warning("FASTEDIT_POOL_SIZE=%d is ignored: all merges share one model", size)
 
     @contextlib.asynccontextmanager
     async def acquire(self):
-        # GLOBAL GOVERNOR: the model slot is taken BEFORE the pool's own
-        # semaphore and held across the whole lease — spanning engine loads
-        # (this pool's lazy _ensure_loaded) and the merge work the caller
-        # runs inside the lease. The flock lives in ~/.fastedit (the hub
-        # shared with every CLI run), so N fastedit PROCESSES can never
-        # load more than max_model_instances models concurrently, and an
-        # over-subscribed caller queues with a status line until a slot
-        # frees or the queue budget elapses (loud SlotWaitTimeout). The
-        # flock attempts are non-blocking (the hub polls), so the wait
-        # runs on a worker thread: a blocked event loop would stall every
-        # other MCP request for the whole queue wait.
-        from ..resource_hub import acquire_slot
+        from ..model_server import SharedEngine
 
-        lease = await asyncio.to_thread(acquire_slot, "model")
+        engine = SharedEngine(self._model_path)
         try:
-            await self._ensure_loaded()
-            await self._semaphore.acquire()
-            # B40: hand out engines round-robin instead of always engines[0].
-            # Read and advance the index under the existing lock so the handout
-            # is atomic; the lock is held only for the handout, the lease is
-            # still bounded by the semaphore, and lazy creation uses the same
-            # lock so index arithmetic can never race engine creation.
-            async with self._lock:
-                engine = self._engines[self._next_engine % len(self._engines)]
-                self._next_engine += 1
-            try:
-                yield engine
-            finally:
-                self._semaphore.release()
+            yield engine
         finally:
-            lease.release()
+            # Frees a model this server had to load itself; seconds of work.
+            # A cancelled call is cancelled again at every await. Without the
+            # shield that would take a waiting unload out of the queue, and the
+            # server would keep the model and its slot until it ends.
+            await asyncio.shield(asyncio.wrap_future(_UNLOADER.submit(engine.close)))
 
 
 @contextlib.asynccontextmanager
@@ -121,6 +82,7 @@ async def lifespan(server: FastMCP):
         from ..inference.llm_engine import LLMEngine
         api_base = os.environ.get("FASTEDIT_LLM_API_BASE", "http://127.0.0.1:8000/v1")
         model = os.environ.get("FASTEDIT_LLM_MODEL", "fastedit")
+        # ubs:ignore -- placeholder default for a local server, not a secret
         api_key = os.environ.get("FASTEDIT_LLM_API_KEY", "not-needed")
         max_tokens = int(os.environ.get("FASTEDIT_LLM_MAX_TOKENS", "16384"))
         backend = LLMEngine(

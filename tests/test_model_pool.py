@@ -1,186 +1,225 @@
-"""Step 20 (B40): ``ModelPool.acquire`` must hand out engines round-robin.
+"""Issue 112: the MCP pool holds no model of its own.
 
-The bug: ``acquire()`` always returned ``self._engines[0]``, so a pool of
-N engines never parallelized — every concurrent edit queued on the same
-model instance and the extra engines only burned memory.
-
-Contract locked down here (hermetic: no model download, no real MLX
-engine). ``ModelPool._ensure_loaded`` lazily builds engines by importing
-``MLXEngine`` from ``fastedit.inference.mlx_engine`` at call time, so the
-smallest seam is that module import: the fixture installs a stub module
-into ``sys.modules`` whose ``MLXEngine`` is a factory, so the real
-lazy-creation code path runs against fakes. A ``sys.modules`` stub (not a
-string-target attribute patch) is required for order-independence: other
-suites pop ``fastedit.inference.mlx_engine`` from ``sys.modules`` to force
-fresh re-imports, so patching a module attribute could land on a stale
-module object while the first ``_ensure_loaded`` re-imports the real one
-(and, with it, mlx and the network).
-
-1. Lazy creation is preserved: nothing is built until the first acquire,
-   exactly ``size`` engines are built, and only once.
-2. Sequential acquisitions cycle across ALL engines in creation order
-   (round-robin): 4 acquisitions over a 3-engine pool → [0, 1, 2, 0].
-3. A 1-engine pool always yields that one engine.
-4. Overlapping acquisitions get DIFFERENT engines when engines are free
-   (2 concurrent acquires on a 2-engine pool → engines 0 and 1; 3
-   concurrent acquires on a 3-engine pool → 0, 1, 2).
-5. Over-subscribed concurrency still serializes safely on the semaphore
-   (2 concurrent acquires on a 1-engine pool → both get the single
-   engine, never inside the body at the same time).
+It used to load ``size`` engines and keep them for as long as the server ran.
 """
-
-from __future__ import annotations
-
 import asyncio
-import sys
-import types
+import logging
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
 
+import anyio
 import pytest
 
+from fastedit import model_server
+from fastedit.inference.merge import MergeResult
+from fastedit.mcp import server
 from fastedit.mcp.server import ModelPool
-
-MODEL_PATH = "models/fake-merge-model"
+from fastedit.model_server import ModelRequestError
+from fastedit.resource_hub import SlotWaitTimeout, acquire_slot
 
 
 class FakeEngine:
-    """Stands in for MLXEngine: distinct instances, never loads a model."""
+    built = 0
 
-    def __init__(self, model_path: str, **_kwargs):
-        self.model_path = model_path
+    def __init__(self, _path):
+        type(self).built += 1
 
-
-@pytest.fixture
-def built_engines(monkeypatch) -> list[FakeEngine]:
-    """Redirect lazy engine construction to fakes via the import seam.
-
-    ``_ensure_loaded`` does ``from ..inference.mlx_engine import MLXEngine``
-    inside the method body, so a ``sys.modules`` stub takes effect at
-    acquire time — no production change, no mlx import, no model, no
-    network. ``monkeypatch`` restores the previous ``sys.modules`` entry
-    after each test.
-    """
-    created: list[FakeEngine] = []
-
-    def factory(model_path: str, **kwargs):
-        engine = FakeEngine(model_path, **kwargs)
-        created.append(engine)
-        return engine
-
-    stub = types.ModuleType("fastedit.inference.mlx_engine")
-    stub.MLXEngine = factory  # type: ignore[attr-defined]
-    monkeypatch.setitem(sys.modules, "fastedit.inference.mlx_engine", stub)
-    return created
+    def merge_auto(self, original, snippet, language=None):
+        return MergeResult(original + snippet, True, 1, 1.0, 1.0)
 
 
-def _engine_indexes(pool: ModelPool, acquired: list[FakeEngine]) -> list[int]:
-    """Map acquired fake engines to their creation order (pool index)."""
-    order = {id(engine): i for i, engine in enumerate(pool._engines)}
-    return [order[id(engine)] for engine in acquired]
+@pytest.fixture(autouse=True)
+def _engine_in_this_process(monkeypatch):
+    monkeypatch.setenv("FASTEDIT_SHARED_MODEL", "0")
+    monkeypatch.setenv("FASTEDIT_SLOT_WAIT_TIMEOUT_S", "2")
+    monkeypatch.setattr(model_server, "_build_mlx_engine", FakeEngine)
+    FakeEngine.built = 0
 
 
-def test_engines_are_built_lazily_and_only_once(built_engines):
-    pool = ModelPool(model_path=MODEL_PATH, size=3)
-    assert built_engines == []  # construction must wait for first acquire
-
+def _merge(pool):
     async def scenario():
         async with pool.acquire() as engine:
-            assert isinstance(engine, FakeEngine)
-        async with pool.acquire() as engine:  # second acquire: no rebuild
-            assert isinstance(engine, FakeEngine)
+            return await asyncio.to_thread(engine.merge_auto, "a", "b")
+
+    return asyncio.run(scenario())
+
+
+def test_acquire_alone_loads_nothing():
+    async def scenario():
+        async with ModelPool("model").acquire():
+            pass
 
     asyncio.run(scenario())
-    assert len(built_engines) == 3  # exactly ``size`` engines, once
-    assert all(e.model_path == MODEL_PATH for e in built_engines)
+    assert FakeEngine.built == 0
 
 
-def test_sequential_acquires_cycle_round_robin(built_engines):
-    pool = ModelPool(model_path=MODEL_PATH, size=3)
-
-    async def scenario():
-        acquired = []
-        for _ in range(4):
-            async with pool.acquire() as engine:
-                acquired.append(engine)
-        return acquired
-
-    acquired = asyncio.run(scenario())
-    assert _engine_indexes(pool, acquired) == [0, 1, 2, 0]
+def test_a_server_gives_its_model_and_its_slot_back_after_each_edit():
+    pool = ModelPool("model")
+    assert _merge(pool).merged_code == "ab"
+    acquire_slot("model").release()  # Another process can load a model now.
+    assert _merge(pool).merged_code == "ab"
+    assert FakeEngine.built == 2
 
 
-def test_single_engine_pool_always_yields_it(built_engines):
-    pool = ModelPool(model_path=MODEL_PATH, size=1)
-
-    async def scenario():
-        acquired = []
-        for _ in range(3):
-            async with pool.acquire() as engine:
-                acquired.append(engine)
-        return acquired
-
-    acquired = asyncio.run(scenario())
-    assert len(built_engines) == 1
-    assert all(engine is built_engines[0] for engine in acquired)
+def test_a_larger_pool_adds_no_copies(caplog):
+    with caplog.at_level(logging.WARNING, logger="fastedit.mcp"):
+        pool = ModelPool("model", size=3)
+    assert "FASTEDIT_POOL_SIZE=3 is ignored" in caplog.text
+    _merge(pool)
+    assert FakeEngine.built == 1
 
 
-def test_overlapping_acquires_get_different_engines(built_engines):
-    pool = ModelPool(model_path=MODEL_PATH, size=2)
+@pytest.mark.parametrize("threads", [1, 4])
+def test_edits_at_once_never_load_a_second_model(monkeypatch, threads):
+    """The pool reuses a thread before the model of its last edit is unloaded."""
+    loaded, most = set(), []
 
-    async def scenario():
-        acquired = []
+    class Counted(FakeEngine):
+        def __init__(self, path):
+            super().__init__(path)
+            loaded.add(id(self))
+            most.append(len(loaded))
 
-        async def hold():
-            async with pool.acquire() as engine:
-                acquired.append(engine)
-                await asyncio.sleep(0.01)  # hold both leases open at once
+    unload = model_server.SharedEngine._unload
 
-        await asyncio.gather(hold(), hold())
-        return acquired
+    def slow_unload(self):
+        time.sleep(0.05)
+        if self._own_engine is not None:
+            loaded.discard(id(self._own_engine))
+        unload(self)
 
-    acquired = asyncio.run(scenario())
-    assert len(acquired) == 2
-    assert acquired[0] is not acquired[1]
-    assert _engine_indexes(pool, acquired) == [0, 1]
+    monkeypatch.setenv("FASTEDIT_SLOT_WAIT_TIMEOUT_S", "10")
+    monkeypatch.setattr(model_server, "_build_mlx_engine", Counted)
+    monkeypatch.setattr(model_server.SharedEngine, "_unload", slow_unload)
+    pool = ModelPool("model")
 
-
-def test_full_pool_overlap_hands_out_every_engine_once(built_engines):
-    pool = ModelPool(model_path=MODEL_PATH, size=3)
+    async def edit():
+        async with pool.acquire() as engine:
+            return await asyncio.to_thread(engine.merge_auto, "a", "b")
 
     async def scenario():
-        acquired = []
+        asyncio.get_running_loop().set_default_executor(ThreadPoolExecutor(threads))
+        return await asyncio.gather(*(edit() for _ in range(6)))
 
-        async def hold():
-            async with pool.acquire() as engine:
-                acquired.append(engine)
-                await asyncio.sleep(0.01)
-
-        await asyncio.gather(hold(), hold(), hold())
-        return acquired
-
-    acquired = asyncio.run(scenario())
-    assert sorted(_engine_indexes(pool, acquired)) == [0, 1, 2]
+    assert [r.merged_code for r in asyncio.run(scenario())] == ["ab"] * 6
+    assert most == [1] * 6
 
 
-def test_over_subscribed_acquires_serialize_on_the_single_engine(built_engines):
-    pool = ModelPool(model_path=MODEL_PATH, size=1)
-    inside = 0
-    max_inside = 0
+def test_a_cancelled_edit_keeps_its_slot_until_its_model_is_unloaded(monkeypatch):
+    loading, go_on = threading.Event(), threading.Event()
+
+    class Slow(FakeEngine):
+        def __init__(self, path):
+            super().__init__(path)
+            loading.set()
+            go_on.wait(10)
+
+    monkeypatch.setattr(model_server, "_build_mlx_engine", Slow)
+
+    async def edit():
+        async with ModelPool("model").acquire() as engine:
+            await asyncio.to_thread(engine.merge_auto, "a", "b")
 
     async def scenario():
-        nonlocal inside, max_inside
-        acquired = []
+        task = asyncio.create_task(edit())
+        await asyncio.to_thread(loading.wait, 10)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        monkeypatch.setenv("FASTEDIT_SLOT_WAIT_TIMEOUT_S", "0.1")
+        try:
+            with pytest.raises(SlotWaitTimeout):  # The model is still loading.
+                acquire_slot("model")
+        finally:
+            go_on.set()
 
-        async def hold():
-            nonlocal inside, max_inside
-            async with pool.acquire() as engine:
-                acquired.append(engine)
-                inside += 1
-                max_inside = max(max_inside, inside)
-                await asyncio.sleep(0.01)
-                inside -= 1
+    asyncio.run(scenario())  # Ends after the thread of the merge has ended.
+    acquire_slot("model").release()
 
-        await asyncio.gather(hold(), hold())
-        return acquired
 
-    acquired = asyncio.run(scenario())
-    assert acquired[0] is acquired[1]  # only one engine exists
-    assert max_inside == 1  # semaphore still serialized the bodies
+def test_a_failed_load_can_be_tried_again(monkeypatch):
+    class Broken(FakeEngine):
+        def __init__(self, path):
+            super().__init__(path)
+            if self.built == 1:
+                raise RuntimeError("no such model")
+
+    engine = model_server.SharedEngine("model", Broken)
+    with pytest.raises(RuntimeError, match="no such model"):
+        engine.merge_auto("a", "b")
+    assert engine.merge_auto("a", "b").merged_code == "ab"
+    engine.close()
+    acquire_slot("model").release()
+
+
+def test_a_call_cancelled_at_every_await_still_unloads_its_model():
+    """As the MCP library cancels: the unload is still queued at the next await."""
+    go_on = threading.Event()
+
+    async def scenario():
+        server._UNLOADER.submit(go_on.wait, 10)
+        with anyio.CancelScope() as scope:
+            async with ModelPool("model").acquire() as engine:
+                await asyncio.to_thread(engine.merge_auto, "a", "b")
+                scope.cancel()
+        assert scope.cancelled_caught
+        go_on.set()
+
+    asyncio.run(scenario())
+    acquire_slot("model").release()
+
+
+def test_no_merge_starts_while_the_model_is_unloaded(monkeypatch):
+    """The thread of a cancelled call can be between two chunks at that time."""
+    unloading, go_on = threading.Event(), threading.Event()
+    unload = model_server.SharedEngine._unload
+
+    def slow_unload(self):
+        unloading.set()
+        go_on.wait(10)
+        unload(self)
+
+    engine = model_server.SharedEngine("model", FakeEngine)
+    engine.merge_auto("a", "b")
+    monkeypatch.setattr(model_server.SharedEngine, "_unload", slow_unload)
+    thread = threading.Thread(target=engine.close)
+    thread.start()
+    assert unloading.wait(10)
+    try:
+        with pytest.raises(ModelRequestError, match="this edit has ended"):
+            engine.merge_auto("a", "b")
+    finally:
+        go_on.set()
+        thread.join()
+    acquire_slot("model").release()
+
+
+def test_an_edit_that_ended_while_it_waited_for_the_slot_loads_nothing(monkeypatch):
+    waiting, outcome = threading.Event(), []
+    acquire = model_server.acquire_slot
+
+    def announced(*args, **kwargs):
+        waiting.set()
+        return acquire(*args, **kwargs)
+
+    monkeypatch.setattr(model_server, "acquire_slot", announced)
+    monkeypatch.setenv("FASTEDIT_SLOT_WAIT_TIMEOUT_S", "10")
+    engine = model_server.SharedEngine("model", FakeEngine)
+
+    def merge():
+        try:
+            outcome.append(engine.merge_auto("a", "b"))
+        except ModelRequestError as e:
+            outcome.append(str(e))
+
+    slot = acquire_slot("model")
+    thread = threading.Thread(target=merge)
+    thread.start()
+    assert waiting.wait(10)
+    engine.close()
+    slot.release()
+    thread.join()
+    assert outcome == ["this edit has ended, so its merge does not run"]
+    assert FakeEngine.built == 0
+    acquire_slot("model").release()

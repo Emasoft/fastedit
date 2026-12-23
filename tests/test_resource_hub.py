@@ -254,7 +254,7 @@ class _ForeignHolder:
 class TestLimits:
     def test_defaults(self, hub):
         limits = hub.load_limits()
-        assert limits.max_model_instances == 2
+        assert limits.max_model_instances == 1
         assert limits.max_heavy_jobs == 2
         assert limits.heavy_file_bytes == 10_000_000
         assert limits.slot_wait_timeout_s == 600
@@ -281,7 +281,7 @@ class TestLimits:
         monkeypatch.setenv("FASTEDIT_HEAVY_FILE_BYTES", "1")
         limits = hub.load_limits()
         assert limits.heavy_file_bytes == 1
-        assert limits.max_model_instances == 2  # default untouched
+        assert limits.max_model_instances == 1  # default untouched
 
     def test_bad_json_fails_loud(self, hub):
         hub.limits_file().write_text("{not json")
@@ -540,7 +540,7 @@ class TestDoctorHubSection:
             run_doctor()
         out = capsys.readouterr().out
         assert "resource hub" in out
-        assert "max_model_instances=2" in out
+        assert "max_model_instances=1" in out
         assert "max_heavy_jobs=2" in out
         assert "600" in out  # queue-wait budget
         assert "heavy-0" in out  # active holder named

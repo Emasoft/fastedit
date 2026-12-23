@@ -134,6 +134,9 @@ def _isolated_hub_dir(tmp_path_factory):
     hub_root = tmp_path_factory.mktemp("fastedit-hub")
     previous = os.environ.get("FASTEDIT_HUB_DIR")
     os.environ["FASTEDIT_HUB_DIR"] = str(hub_root)
+    # No test starts the shared model process by accident (issue #112); its own
+    # tests switch it on.
+    os.environ.setdefault("FASTEDIT_SHARED_MODEL", "0")
     yield hub_root
     if previous is None:
         del os.environ["FASTEDIT_HUB_DIR"]
