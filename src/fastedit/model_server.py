@@ -53,7 +53,7 @@ _LENGTH = struct.Struct(">I")
 _MAX_MESSAGE = 256 * 1024 * 1024
 _START_TIMEOUT_S = 60.0  # Python alone can take many seconds on a busy machine.
 _START_TRIES = 3
-_START_NOTE_S = 5.0
+_WAIT_NOTE_S = 5.0
 _READ_TIMEOUT_S = 30.0
 _ATTEMPTS = 10
 # Raise it when the messages change: the code of a client can be older than the
@@ -168,12 +168,29 @@ def _receive(connection: socket.socket) -> dict[str, Any]:
     (length,) = _LENGTH.unpack(exactly(_LENGTH.size))
     if length > _MAX_MESSAGE:
         raise ConnectionError(f"a message of {length} bytes is too large")
-    return json.loads(exactly(length).decode("utf-8", "surrogatepass"))
+    try:
+        return json.loads(exactly(length).decode("utf-8", "surrogatepass"))
+    except ValueError as e:
+        raise ConnectionError(f"not a message of the shared model: {e}") from e
 
 
 # ---------------------------------------------------------------------------
 # Server
 # ---------------------------------------------------------------------------
+
+
+def _is_silent(connection: socket.socket, seconds: float) -> bool:
+    """Whether nothing arrives on *connection* within *seconds*.
+
+    Not with ``select()``: it refuses descriptors above 1023, and a multi-edit
+    holds an open lock file for each of its targets.
+    """
+    connection.settimeout(seconds)
+    try:
+        connection.recv(1, socket.MSG_PEEK)
+    except (TimeoutError, BlockingIOError):  # The second one for zero seconds.
+        return True
+    return False
 
 
 def _client_is_gone(connection: socket.socket) -> bool:
@@ -281,7 +298,7 @@ def serve(model_path: str, build_engine: Callable[[str], Any]) -> int:
                 connection.settimeout(_READ_TIMEOUT_S)
                 try:
                     request = _receive(connection)
-                    if request.get("protocol") != _PROTOCOL:
+                    if request.get("protocol", 0) < _PROTOCOL:
                         # Not "unavailable": this process keeps the model slot, so
                         # the client would wait for it in vain.
                         _send(connection, {
@@ -290,8 +307,9 @@ def serve(model_path: str, build_engine: Callable[[str], Any]) -> int:
                             "type": "protocol",
                         })
                         continue
-                    if request.get("identity") != identity:
-                        # Not this client's model or code: make room for its own.
+                    if request.get("protocol") != _PROTOCOL or request.get("identity") != identity:
+                        # Not this client's model or code, or a newer client:
+                        # make room for its own process.
                         _log("exit: a client has another model or fastedit version")
                         _send(connection, {"replaced": True})
                         return 0
@@ -349,11 +367,15 @@ def _start_server(model_path: str) -> subprocess.Popen:
         )
 
 
+def _tell(text: str) -> None:
+    print(text, file=sys.stderr, flush=True)
+
+
 def _connect(model_path: str) -> socket.socket:
     """Connect to the shared process, starting it when there is none."""
     path = str(socket_path())
     deadline = time.monotonic() + _START_TIMEOUT_S
-    note_at = time.monotonic() + _START_NOTE_S
+    note_at = time.monotonic() + _WAIT_NOTE_S
     server = None
     failed_starts = 0
     while True:
@@ -380,7 +402,7 @@ def _connect(model_path: str) -> socket.socket:
         if time.monotonic() > deadline:
             raise ModelServerUnavailable("the model process did not start in time")
         if time.monotonic() > note_at:
-            print("waiting for the shared model process to start...", file=sys.stderr, flush=True)
+            _tell("waiting for the shared model process to start...")
             note_at = deadline + 1  # Once is enough.
         time.sleep(0.05)
 
@@ -403,13 +425,21 @@ def _request(model_path: str, args: tuple, kwargs: dict[str, Any]) -> dict[str, 
     # waiting edit for one time limit after another.
     wait = load_limits().slot_wait_timeout_s + limit
     deadline = time.monotonic() + wait
-    replaced = False
+
+    def left() -> float:
+        return max(deadline - time.monotonic(), 0.01)
+
+    replaced = told = False
     for _attempt in range(_ATTEMPTS):
         started = False
         try:
             with _connect(model_path) as connection:
-                connection.settimeout(max(deadline - time.monotonic(), 0.01))
+                connection.settimeout(left())
                 _send(connection, message)
+                if not told and _is_silent(connection, min(_WAIT_NOTE_S, left())):
+                    _tell("waiting for the shared model: it is loading, or busy with another edit...")
+                    told = True
+                connection.settimeout(left())
                 reply = _receive(connection)
                 if reply.get("started"):
                     started = True

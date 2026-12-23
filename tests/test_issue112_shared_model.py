@@ -4,6 +4,7 @@ import json
 import os
 import shutil
 import signal
+import socket
 import subprocess
 import sys
 import textwrap
@@ -174,7 +175,7 @@ def test_a_stuck_merge_is_stopped_and_the_next_client_is_served(shared, monkeypa
 
     thread = threading.Thread(target=stuck)
     thread.start()
-    while len(_events(shared, "start")) < 2:
+    while thread.is_alive() and len(_events(shared, "start")) < 2:
         time.sleep(0.02)
     assert _engine().merge_auto("a", "b").merged_code == "abNone"
     thread.join()
@@ -576,25 +577,80 @@ def test_a_slow_start_is_still_shared(shared, monkeypatch):
 def test_edits_queued_behind_a_missing_slot_fail_with_the_first(shared, monkeypatch):
     monkeypatch.setenv("FASTEDIT_SLOT_WAIT_TIMEOUT_S", "4")
     slot = acquire_slot("model")
-    waits = []
-    receive = model_server._receive
-
-    def counted(connection):
-        reply = receive(connection)
-        waits.append(reply)
-        return reply
-
-    monkeypatch.setattr(model_server, "_receive", counted)
+    sent = []
+    send = model_server._send
+    monkeypatch.setattr(
+        model_server, "_send", lambda *message: (sent.append(message), send(*message)),
+    )
     try:
         assert _merge_at_once(4) == ["ModelRequestError"] * 4
     finally:
         slot.release()
-    # Every edit got its answer on the first try: none was sent again.
-    assert [reply["type"] for reply in waits] == ["timeout"] * 4
+    # Each edit is sent once: it does not wait for the same slot again.
+    assert len(sent) == 4
     assert OwnEngine.built == 0
 
 
 def test_a_long_wait_for_the_start_is_announced(shared, monkeypatch, capsys):
-    monkeypatch.setattr(model_server, "_START_NOTE_S", 0.0)
+    monkeypatch.setattr(model_server, "_WAIT_NOTE_S", 0.0)
     _engine().merge_auto("a", "b")
     assert capsys.readouterr().err.count("waiting for the shared model process to start") == 1
+
+
+def test_a_newer_client_replaces_an_older_process(shared, monkeypatch):
+    """After an update the old process still runs, and must make room by itself."""
+    _engine().merge_auto("a", "b")
+    server = shared.with_name("server.py")
+    server.write_text("from fastedit import model_server\nmodel_server._PROTOCOL = 2\n" + server.read_text())
+    monkeypatch.setattr(model_server, "_PROTOCOL", 2)
+    assert _engine().merge_auto("a", "b").merged_code == "abNone"
+    assert len(_events(shared, "load")) == 2
+    assert OwnEngine.built == 0
+
+
+def test_an_edit_says_that_it_waits_for_another_one(shared, monkeypatch, capsys):
+    monkeypatch.setenv("FASTEDIT_MODEL_REQUEST_TIMEOUT_S", "3")
+    monkeypatch.setattr(model_server, "_WAIT_NOTE_S", 0.5)
+    _engine().merge_auto("a", "b")
+    capsys.readouterr()
+
+    def stuck():
+        with contextlib.suppress(ModelRequestError):
+            _engine().merge_auto("a", "hang")
+
+    thread = threading.Thread(target=stuck)
+    thread.start()
+    while thread.is_alive() and len(_events(shared, "start")) < 2:
+        time.sleep(0.02)
+    assert _engine().merge_auto("a", "b").merged_code == "abNone"
+    thread.join()
+    assert "busy with another edit" in capsys.readouterr().err
+
+
+def test_a_broken_answer_is_not_taken_for_a_bad_snippet():
+    one, two = socket.socketpair()
+    with one, two:
+        one.sendall(model_server._LENGTH.pack(3) + b"{x}")
+        with pytest.raises(ConnectionError, match="not a message"):
+            model_server._receive(two)
+
+
+def test_waiting_works_with_more_than_1024_open_files():
+    """A multi-edit holds an open lock file for each of its targets."""
+    import fcntl  # Not on Windows, where this file is only skipped.
+    import resource
+
+    limits = resource.getrlimit(resource.RLIMIT_NOFILE)
+    if limits[1] not in (-1, resource.RLIM_INFINITY) and limits[1] < 1200:
+        pytest.skip("this system allows fewer open files")
+    resource.setrlimit(resource.RLIMIT_NOFILE, (max(limits[0], 1200), limits[1]))
+    one, two = socket.socketpair()
+    try:
+        with one, two, socket.socket(fileno=fcntl.fcntl(two, fcntl.F_DUPFD, 1100)) as high:
+            assert model_server._is_silent(high, 0.05)
+            assert model_server._is_silent(high, 0)
+            model_server._send(one, {"type": "result"})
+            assert not model_server._is_silent(high, 5)
+            assert model_server._receive(high) == {"type": "result"}
+    finally:
+        resource.setrlimit(resource.RLIMIT_NOFILE, limits)
