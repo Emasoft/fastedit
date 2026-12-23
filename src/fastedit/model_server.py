@@ -27,7 +27,6 @@ from __future__ import annotations
 
 import contextlib
 import dataclasses
-import functools
 import hashlib
 import json
 import os
@@ -43,7 +42,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from .resource_hub import acquire_slot, hub_dir, load_limits
+from .resource_hub import SlotWaitTimeout, acquire_slot, hub_dir, load_limits
 
 try:
     import fcntl
@@ -53,8 +52,13 @@ except ImportError:  # pragma: no cover -- Windows
 _LENGTH = struct.Struct(">I")
 _MAX_MESSAGE = 256 * 1024 * 1024
 _START_TIMEOUT_S = 20.0
+_START_TRIES = 3
 _READ_TIMEOUT_S = 30.0
 _ATTEMPTS = 10
+# Raise it when the messages change: the code of a client can be older than the
+# code of the process it starts.
+_PROTOCOL = 1
+_MODEL_SUFFIXES = frozenset({".safetensors", ".json", ".jinja", ".model", ".txt"})
 _MAX_LOG_BYTES = 1_000_000
 # macOS allows 104 bytes for the path of a Unix socket, the final NUL included.
 _MAX_SOCKET_PATH = 103
@@ -123,9 +127,13 @@ def socket_path() -> Path:
     return directory / f"{name}.sock"
 
 
-@functools.lru_cache(maxsize=8)
 def _identity(model_path: str) -> str:
-    """Changes when the engine code or the model changes."""
+    """Changes when the engine code or the model on disk changes.
+
+    A client reads it for every request and never keeps it: an MCP server that
+    runs across an update of fastedit would otherwise disagree with every new
+    process, and load its own model for each edit.
+    """
     digest = hashlib.sha256()
     package = Path(__file__).parent
     for name in _ENGINE_FILES:
@@ -133,6 +141,8 @@ def _identity(model_path: str) -> str:
     model = Path(model_path)
     digest.update(os.fsencode(model))
     for file in sorted(model.glob("*")) if model.is_dir() else []:
+        if file.suffix not in _MODEL_SUFFIXES:
+            continue
         status = file.stat()
         digest.update(f"{file.name}:{status.st_size}:{status.st_mtime_ns}".encode())
     return digest.hexdigest()
@@ -232,6 +242,7 @@ def serve(model_path: str, build_engine: Callable[[str], Any]) -> int:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except OSError:
         os.close(lock)
+        _log("exit: another process already serves")
         return 0
     path = socket_path()
     listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -248,6 +259,7 @@ def serve(model_path: str, build_engine: Callable[[str], Any]) -> int:
             try:
                 connection, _ = listener.accept()
             except TimeoutError:
+                _log(f"exit: idle for {idle:g}s")
                 return 0
             with connection:
                 connection.settimeout(_READ_TIMEOUT_S)
@@ -255,8 +267,15 @@ def serve(model_path: str, build_engine: Callable[[str], Any]) -> int:
                     request = _receive(connection)
                     if request.get("identity") != identity:
                         # Not this client's model or code: make room for its own.
+                        _log("exit: a client has another model or fastedit version")
                         _send(connection, {"replaced": True})
                         return 0
+                    if request.get("protocol") != _PROTOCOL:
+                        _send(connection, {
+                            "unavailable": "fastedit was updated while this program ran; "
+                                           "restart it to share the model again",
+                        })
+                        continue
                     if _client_is_gone(connection):
                         continue
                     idle, limit = float(request["idle"]), float(request["limit"])
@@ -265,7 +284,13 @@ def serve(model_path: str, build_engine: Callable[[str], Any]) -> int:
                             lease = acquire_slot("model")
                             with _time_limit(connection, "loading the model", limit), _logged("load"):
                                 engine = build_engine(model_path)
+                        except SlotWaitTimeout as e:
+                            # The client would only wait for the same slot again.
+                            _log(f"exit: {e}")
+                            _send(connection, {"error": str(e), "type": "timeout"})
+                            return 1
                         except Exception as e:  # noqa: BLE001 -- reported to the client, which falls back
+                            _log(f"exit: the model does not load: {e!r}")
                             _send(connection, {"unavailable": str(e) or type(e).__name__})
                             return 1
                     _send(connection, {"started": True})
@@ -307,6 +332,7 @@ def _connect(model_path: str) -> socket.socket:
     path = str(socket_path())
     deadline = time.monotonic() + _START_TIMEOUT_S
     server = None
+    failed_starts = 0
     while True:
         connection = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         try:
@@ -319,10 +345,14 @@ def _connect(model_path: str) -> socket.socket:
             raise
         if server is None or server.poll() is not None:
             if server is not None and server.returncode:
-                raise ModelServerUnavailable(
-                    f"the model process ended with exit code {server.returncode}; "
-                    f"see {_run_dir() / 'model-server.log'}"
-                )
+                # One failure can be the merge of another client, which got to
+                # the new process first and ended it.
+                failed_starts += 1
+                if failed_starts == _START_TRIES:
+                    raise ModelServerUnavailable(
+                        f"the model process ended with exit code {server.returncode}; "
+                        f"see {_run_dir() / 'model-server.log'}"
+                    )
             server = _start_server(model_path)
         if time.monotonic() > deadline:
             raise ModelServerUnavailable("the model process did not start in time")
@@ -339,7 +369,8 @@ def _request(model_path: str, args: tuple, kwargs: dict[str, Any]) -> dict[str, 
     # The process can outlive the client that started it, so every client
     # sends its own settings. The last merge sets the idle time.
     message = {
-        "identity": _identity(model_path), "args": args, "kwargs": kwargs,
+        "protocol": _PROTOCOL, "identity": _identity(model_path),
+        "args": args, "kwargs": kwargs,
         "idle": _idle_seconds(), "limit": limit,
     }
     # For all tries together: a model that hangs on every load must not hold a
