@@ -4,7 +4,7 @@ title: Issue 121 CLI class replace keeps the old method beside the new one
 column: todo
 status: tasked
 created: 2026-12-23T10:18:49+0100
-updated: 2026-12-23T10:18:49+0100
+updated: 2026-12-23T11:06:22+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix
@@ -24,3 +24,7 @@ GitHub issue 121. On the command line, edit --replace of a class can write a met
 ## Approval log
 
 - 2026-12-23T10:18:49+0100 — MANDATE issued by main-agent@fastedit (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
+
+## STATE — 2026-12-23
+
+- Cause confirmed: deterministic_edit returns the duplicate for the example of the issue. It binds the snippet line fb = 1 to line 4 of the class and adds the new method a after it, while the old a before that line stays.
