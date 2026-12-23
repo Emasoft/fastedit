@@ -10,7 +10,7 @@ import subprocess
 
 import pytest
 
-from fastedit.inference.chunked_merge import chunked_merge
+from fastedit.inference.chunked_merge import _says_something, chunked_merge
 
 PY = """class C:
     # about x
@@ -43,7 +43,7 @@ def _no_model(*_args, **_kwargs):
 
 
 def _replace(original: str, snippet: str, language: str = "python", target: str = "C"):
-    suffix = {"python": "py", "java": "java", "rust": "rs", "typescript": "ts", "cpp": "cpp", "php": "php"}[language]
+    suffix = {"python": "py", "java": "java", "rust": "rs", "typescript": "ts", "cpp": "cpp", "php": "php", "c_sharp": "cs"}[language]
     return chunked_merge(original, snippet, f"a.{suffix}", _no_model, language=language, replace=target)
 
 
@@ -182,6 +182,61 @@ def test_a_decorator_that_moves_to_another_type_is_named():
     result = _replace(original, snippet)
     assert result.merged_code == snippet
     assert "outside its methods: '@cached'; inside them: 0." in result.note
+
+
+@pytest.mark.parametrize("row", ['",",', '"",', "(),", "[],", "# ------", "-1,"])
+def test_a_row_without_letters_counts(row):
+    original = f"class C:\n    X = [\n        {row}\n        'a',\n    ]\n\n    def a(self):\n        return 1\n"
+    with pytest.raises(ValueError, match="leaves out 1 line of 'C' outside its methods"):
+        _replace(original, original.replace(f"        {row}\n", ""))
+
+
+@pytest.mark.parametrize(("line", "content"), [
+    ("}", False), ("});", False), (") {", False), ("{", False), ("],", False), ("end", False), ('"""', False), ("", False),
+    ("/**", False), ("*", False), ("*/", False), ("//", False), ("#", False), ("--", False), ("# --", True), ("()", True), ("{},", True), ("x", True), ('"("', True), ("+", True),
+])
+def test_which_lines_say_something(line, content):
+    assert _says_something(line) is content
+
+
+def test_a_line_that_moves_to_another_method_is_counted():
+    original = "class C:\n    @property\n    def a(self):\n        return 1\n\n    def b(self):\n        return 2\n"
+    snippet = original.replace("    @property\n", "").replace("    def b", "    @property\n    def b")
+    result = _replace(original, snippet)
+    assert result.merged_code == snippet
+    assert "outside its methods: none; inside them: 1." in result.note
+
+
+def test_a_shorter_doc_comment_above_a_method_can_be_written():
+    original = JAVA.replace("  int a()", "  /**\n   * One.\n   */\n  int a()")
+    snippet = JAVA.replace("  int a()", "  /** The one. */\n  int a()")
+    assert _replace(original, snippet, "java").merged_code == snippet
+
+
+def test_a_blank_line_in_the_head_is_not_named():
+    original = "@dec\n\n" + PY
+    assert _replace(original, "@dec\n" + PY).note == ""
+
+
+def test_text_after_the_class_can_be_moved_as_the_message_says():
+    original = "class C {\n  int a() { return 1; }\n} class D { }\n"
+    snippet = "class C {\n  int a() { return 9; }\n}\n"
+    with pytest.raises(ValueError, match="first move the text after the class to a line of its own"):
+        _replace(original, snippet, "java")
+    merged = _replace(original.replace("} class D", "}\nclass D"), snippet, "java").merged_code
+    assert merged == snippet + "class D { }\n"
+
+
+@pytest.mark.parametrize(("language", "end"), [("java", "}"), ("c_sharp", "}"), ("cpp", "};")])
+def test_a_constructor_beside_a_marker_is_merged_as_before(language, end):
+    original = f"class C {{\n  int x;\n  C() {{ x = 1; }}\n{end}\n"
+    snippet = f"class C {{\n  // ... existing code ...\n  C() {{ x = 9; }}\n{end}\n"
+    assert _replace(original, snippet, language).merged_code == original.replace("1", "9")
+
+
+def test_a_class_with_only_a_constructor_is_written_as_sent():
+    original = "class C {\n  int x;\n  C() { x = 1; }\n}\n"
+    assert _replace(original, original.replace("1", "9"), "java").merged_code == original.replace("1", "9")
 
 
 def test_a_line_of_strings_without_letters_counts():

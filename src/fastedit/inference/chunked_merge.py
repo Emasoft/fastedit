@@ -676,14 +676,15 @@ def _lost_members(
 
 
 def _says_something(line: str) -> bool:
-    """Whether a line is content, not only brackets or a closing word.
+    """Whether a line is content, not only the start or end of a block.
 
-    A line of strings counts, as `"(": ")",` in a table of brackets.
+    A row of a table can be `(),` or `"",`, so brackets count when one opens
+    and closes there, and quotes always, but for the end of a docstring. The
+    bare delimiters of a comment do not count.
     """
-    return line != "end" and (
-        any(ch.isalnum() for ch in line)
-        or (any(ch in line for ch in "\"'`") and bool(line.strip("\"'`,; ")))
-    )
+    if line in ("", "end", '"""', "'''"):
+        return False
+    return not re.fullmatch(r"[\])},;:\s]*[\[({,;:\s]*|/?\*+/?|/{2,}!?|#+!?|-{2,}", line)
 
 
 def _class_lines(
@@ -717,6 +718,7 @@ def _class_lines(
         heads.update(
             (path, text(clipped(holder, number)))
             for number in range(holder.line_start, name_line + 1)
+            if _says_something(text(clipped(holder, number)))
         )
         rest = {holder.line_end: bytearray(clipped(holder, holder.line_end))}
         for n in inside.get(id(holder), []):
@@ -724,7 +726,8 @@ def _class_lines(
                 todo.append((f"{path}.{n.name}", n))
             elif n.kind == "method":
                 in_methods.update(
-                    line for number in range(n.line_start, n.line_end + 1)
+                    # With its method: a line can move from one to another.
+                    (path, n.name, line) for number in range(n.line_start, n.line_end + 1)
                     if _says_something(line := text(clipped(n, number)))
                 )
             else:
@@ -790,11 +793,17 @@ def _refuse_lost_methods(
             missing = old - new
             count, added = missing.total(), (new - old).total()
             if count > added:
+                last_line = split_lines(original)[target.line_end - 1].encode()
+                after = last_line[target.end_col or len(last_line):].decode().strip()
+                keep = (
+                    "first move the text after the class to a line of its own"
+                    if not path and after in missing else "restate them"
+                )
                 raise ValueError(
                     f"snippet for '{target.name}' leaves out {count} "
                     f"line{'s' if count > 1 else ''} of '{target.name}{path}' outside its "
                     f"methods, starting with {next(iter(missing))!r}, and adds {added}. To "
-                    f"keep them, restate them. To drop them, first use `fastedit edit "
+                    f"keep them, {keep}. To drop them, first use `fastedit edit "
                     f"<file> --lines FROM:TO --delete`."
                 )
             gone += missing.elements()
@@ -4424,7 +4433,10 @@ def chunked_merge(
             # It asks `tldr`, which can time out on a busy machine or be missing,
             # and then a class would reach the model without its guard.
             n.name for n in get_ast_map_from_source(snippet, file_path, language) or []
-            if n.kind == "method"
+            # A constructor beside a marker names no other member.
+            if n.kind == "method" and not (
+                n.name == replace and any(_is_marker_line(ln) for ln in split_lines(snippet))
+            )
         ]
         if extras:
             # TRDD-DNPINT3Q (C): when the target is renamed, the snippet's
@@ -4457,7 +4469,8 @@ def chunked_merge(
                     f"leaves out. Replace one member with "
                     f"replace='{replace}.{extras[0]}', remove one with "
                     f"`fastedit delete <file> {replace}.{extras[0]}`, or "
-                    f"send the complete class alone, without a keep-marker."
+                    f"send the complete class alone, without a keep-marker, if it "
+                    f"parses on its own (a PHP class does not)."
                     + (
                         f" To name it '{head_name}', first use fast_rename (`fastedit rename`), "
                         f"which changes that name in the whole file."

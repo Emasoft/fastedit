@@ -28,7 +28,7 @@ All notable changes to FastEdit are documented in this file. Format: [Keep a Cha
   - **A complete class through the MCP tools (#111):** `fast_edit`, `fast_batch_edit`, `fast_multi_edit`, `batch-edit` and `multi-edit` refused every class snippet that holds a method. A complete class is now written as sent, also a nested one such as `Outer.C`.
     - It is refused when an old method or nested type name is missing, when the class or a nested type loses more other lines than it gains, when the class itself is renamed, and when the word before its name changes, such as `class` to `interface` or a Rust `struct` to an `impl`. Rename a member first: change its definition with `--lines`, or use `fast_rename`, which changes the name in the whole file. A keep-marker beside a method stays refused.
     - The success message names the changed or removed lines outside the methods, decorators and the definition line included. On the command line the note about removed lines now also appears for a single changed line of a class.
-    - The guard for class snippets no longer depends on the `tldr` program, which can time out on a busy machine. A Scala class then went to the merge model.
+    - The guard for class snippets asks the own parser when the `tldr` program gives no answer, as after a time-out. A Scala class could then reach the merge model.
     - `replace` in a file whose lines end with a bare CR no longer writes over the first line of the file. Other routes still have that defect (#124).
     - Known limit: a field that is left out while another line is added to the same type is written, and named in that message.
     - Known limit: a class header written over fewer lines is refused, because its lines can hold fields, as in Kotlin.
