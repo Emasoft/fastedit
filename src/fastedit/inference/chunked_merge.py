@@ -22,6 +22,7 @@ from ..lang_attributes import format_for_path
 from ..split_join import (
     detect_line_ending,
     mask_string_spans,
+    normalize_bare_cr_for_ast,
     normalize_line_endings,
     split_lines,
     split_lines_keepends,
@@ -674,70 +675,93 @@ def _lost_members(
     return lost
 
 
-def _lines_beside_methods(
-    lines: list[str], cls, inside: dict[int, list],
-) -> tuple[Counter, dict[str, Counter]]:
-    """The heads of a class and its nested types, and their other text outside methods.
+def _says_something(line: str) -> bool:
+    """Whether a line is content, not only brackets or a closing word.
 
-    The second item holds fields, comments and the like, of each nested type
-    apart, by its path below the class: a field added to one type must not stand
-    for a field lost in another. The heads, from the first decorator to the line
-    of the name, are kept out of it, so a new nested type does not stand for a
-    lost field either. Lines without a letter or digit do not count, nor does a
-    closing `end`. A field can share a line with a method, so members are taken
-    out by column.
+    A line of strings counts, as `"(": ")",` in a table of brackets.
     """
+    return line != "end" and (
+        any(ch.isalnum() for ch in line)
+        or (any(ch in line for ch in "\"'`") and bool(line.strip("\"'`,; ")))
+    )
+
+
+def _class_lines(
+    lines: list[str], cls, inside: dict[int, list],
+) -> tuple[Counter, dict[str, Counter], Counter]:
+    """The lines of a class, stripped: heads, others outside methods, those of methods.
+
+    Of each nested type apart, by its path below the class: a field added to one
+    type must not stand for a field lost in another, nor a decorator. A head goes
+    from the first decorator to the line of the name. It is kept out of the
+    others, so a new nested type does not stand for a lost field. A field can
+    share a line with a member, so members are taken out by column. The class is
+    replaced by whole lines, so what stands beside it on its first and last line
+    belongs to it.
+    """
+    def clipped(node, number: int) -> bytes:
+        raw = lines[number - 1].encode()
+        raw = raw[:node.end_col] if number == node.line_end else raw
+        return raw[node.start_col or 0:] if number == node.line_start and node is not cls else raw
+
+    def text(raw: bytes) -> str:
+        return raw.decode(errors="replace").strip()
+
     heads: Counter = Counter()
-    found: dict[str, Counter] = {}
+    others: dict[str, Counter] = {}
+    in_methods: Counter = Counter()
     todo = [("", cls)]
     while todo:
         path, holder = todo.pop()
-        one_line = holder.line_start == holder.line_end
-        head = lines[holder.line_start - 1].encode()[
-            holder.start_col or 0:holder.end_col if one_line else None
-        ]
-        heads[head.decode(errors="replace").strip()] += 1
         name_line = holder.name_line or holder.line_start
-        heads.update(line.strip() for line in lines[holder.line_start:name_line])
-        # Text of others on the last line is not this class's.
-        last_line = lines[holder.line_end - 1].encode()[:holder.end_col]
-        rest = {holder.line_end: bytearray(last_line)}
+        heads.update(
+            (path, text(clipped(holder, number)))
+            for number in range(holder.line_start, name_line + 1)
+        )
+        rest = {holder.line_end: bytearray(clipped(holder, holder.line_end))}
         for n in inside.get(id(holder), []):
             if n.kind == "class":
                 todo.append((f"{path}.{n.name}", n))
-            if n.kind not in ("class", "method"):
+            elif n.kind == "method":
+                in_methods.update(
+                    line for number in range(n.line_start, n.line_end + 1)
+                    if _says_something(line := text(clipped(n, number)))
+                )
+            else:
                 continue
             for number in range(n.line_start, n.line_end + 1):
                 line = rest.setdefault(number, bytearray(lines[number - 1].encode()))
                 first = (n.start_col or 0) if number == n.line_start else 0
                 last = len(line) if number < n.line_end or n.end_col is None else n.end_col
                 line[first:last] = b"\0" * (last - first)
-        found.setdefault(path, Counter()).update(
-            text for number in range(name_line + 1, holder.line_end + 1)
-            for piece in (
-                rest[number].decode(errors="replace") if number in rest else lines[number - 1]
-            ).split("\0")
-            if (text := piece.strip()) != "end" and any(ch.isalnum() for ch in text)
-        )
-    return heads, found
+        pieces = [
+            text(piece) for number in range(name_line + 1, holder.line_end + 1)
+            for piece in rest.get(number, lines[number - 1].encode()).split(b"\0")
+        ]
+        if holder is cls and holder.end_col is not None:
+            pieces.append(text(lines[holder.line_end - 1].encode()[holder.end_col:]))
+        others.setdefault(path, Counter()).update(p for p in pieces if _says_something(p))
+    return heads, others, in_methods
 
 
 def _refuse_lost_methods(
     target, nodes, snippet: str, file_path: str, language: str | None,
     *, original: str | None = None,
-) -> list[str]:
+) -> str:
     """Raise when swapping a whole class would delete methods (issue #106) or
     nested types (issue #115).
 
     With the text of the file in *original*, a new member does not stand for a
     missing one, and no type may lose more other lines than it gains (issue #111).
-    Returns the lines outside the methods that the snippet changes or leaves out,
-    for the success message.
+    Returns the note for the success message, with every line outside the methods
+    that the snippet changes or leaves out: one of them can be a lost field.
     """
-    new_nodes = get_ast_map_from_source(snippet, file_path, language) or []
+    new_nodes = get_ast_map_from_source(
+        normalize_bare_cr_for_ast(snippet), file_path, language,
+    ) or []
     head = next((n for n in new_nodes if n.parent is None), None)
     if head is None:
-        return []
+        return ""
     inside = _members_by_class(nodes)
     lost = [
         (f"{target.name}.{path}", missing, had)
@@ -746,35 +770,46 @@ def _refuse_lost_methods(
         )
     ]
     if not lost:
-        left_out: list[str] = []
-        if original is not None:
-            # The symbol map calls a Rust `struct` and an `impl` both a class.
-            if target.word != head.word:
-                raise ValueError(
-                    f"'{target.name}' is defined with '{target.word}' in the file and with "
-                    f"'{head.word}' in the snippet, so replacing it would delete the "
-                    f"'{target.word}'. To change it on purpose, use `fastedit edit <file> --lines "
-                    f"{target.line_start}:{target.line_end} --snippet '...'`."
-                )
-            old_heads, old_beside = _lines_beside_methods(split_lines(original), target, inside)
-            new_heads, new_beside = _lines_beside_methods(
-                split_lines(snippet), head, _members_by_class(new_nodes),
+        if original is None:
+            return ""
+        # The symbol map calls a Rust `struct` and an `impl` both a class.
+        if target.word != head.word:
+            raise ValueError(
+                f"'{target.name}' is defined with '{target.word}' in the file and with "
+                f"'{head.word}' in the snippet, so replacing it would delete the "
+                f"'{target.word}'. To change it on purpose, use `fastedit edit <file> --lines "
+                f"{target.line_start}:{target.line_end} --snippet '...'`."
             )
-            left_out += (old_heads - new_heads).elements()
-            for path, old in old_beside.items():
-                new = new_beside.get(path, Counter())
-                missing = old - new
-                count, added = missing.total(), (new - old).total()
-                if count > added:
-                    raise ValueError(
-                        f"snippet for '{target.name}' leaves out {count} "
-                        f"line{'s' if count > 1 else ''} of '{target.name}{path}' outside its "
-                        f"methods, starting with {next(iter(missing))!r}, and adds {added}. To "
-                        f"keep them, restate them. To drop them, first use `fastedit edit "
-                        f"<file> --lines FROM:TO --delete`."
-                    )
-                left_out += missing.elements()
-        return left_out
+        old_heads, old_others, old_in_methods = _class_lines(split_lines(original), target, inside)
+        new_heads, new_others, new_in_methods = _class_lines(
+            split_lines(snippet), head, _members_by_class(new_nodes),
+        )
+        gone = [line for _path, line in (old_heads - new_heads).elements()]
+        for path, old in old_others.items():
+            new = new_others.get(path, Counter())
+            missing = old - new
+            count, added = missing.total(), (new - old).total()
+            if count > added:
+                raise ValueError(
+                    f"snippet for '{target.name}' leaves out {count} "
+                    f"line{'s' if count > 1 else ''} of '{target.name}{path}' outside its "
+                    f"methods, starting with {next(iter(missing))!r}, and adds {added}. To "
+                    f"keep them, restate them. To drop them, first use `fastedit edit "
+                    f"<file> --lines FROM:TO --delete`."
+                )
+            gone += missing.elements()
+        in_methods = (old_in_methods - new_in_methods).total()
+        if not gone and not in_methods:
+            return ""
+        outside = ", ".join(repr(line) for line in gone[:10]) or "none"
+        if len(gone) > 10:
+            outside += f" and {len(gone) - 10} more"
+        return (
+            f"\nnote: '{target.name}' was replaced whole. Original lines changed or removed "
+            f"outside its methods: {outside}; inside them: {in_methods}. To get one back, undo "
+            f"this edit (for a batch, that undoes all its edits to the file), then send the "
+            f"complete class with it."
+        )
 
     def delete_finds(path: str, node) -> bool:
         """Whether `delete` with *path* removes *node*, not a namesake."""
@@ -819,9 +854,7 @@ def _refuse_lost_methods(
     )
 
 
-def _removed_lines_note(
-    name: str, kind: str, original: str, snippet: str, beside: list[str] | None = None,
-) -> str:
+def _removed_lines_note(name: str, kind: str, original: str, snippet: str) -> str:
     """Say which original lines a whole-symbol swap did not keep (issue #105).
 
     The caller may have meant "add these lines", and a success message alone
@@ -831,11 +864,6 @@ def _removed_lines_note(
     field, so it is. The definition line is not reported here. Lines are
     compared without their indentation, so a moved or re-indented line counts
     as kept.
-
-    *beside* is set for a class snippet with methods sent to the library: the
-    lines outside its methods that went. All are named, the definition line too,
-    because one of them can be a lost field. The tools refuse such a snippet
-    with a keep-marker, so the advice is another one.
     """
     body = _raw_content_lines(original)[0][1:]
     new_body = _raw_content_lines(snippet)[0][1:]
@@ -843,24 +871,6 @@ def _removed_lines_note(
     count = removed.total()
     is_function = kind in ("function", "method", "constant", "call")
     added = bool(Counter(new_body) - Counter(body))
-    if beside is not None:
-        # With the first line, which can be a decorator that went.
-        gone = Counter(_raw_content_lines(original)[0]) - Counter(_raw_content_lines(snippet)[0])
-        if not gone and not beside:
-            return ""
-        outside = ", ".join(repr(line) for line in beside[:10]) or "none"
-        if len(beside) > 10:
-            outside += f" and {len(beside) - 10} more"
-        # A lone bracket can belong to a field, so it is not counted for a method.
-        in_methods = sum(
-            n for line, n in (gone - Counter(beside)).items() if any(ch.isalnum() for ch in line)
-        )
-        return (
-            f"\nnote: '{name}' was replaced whole. Original lines changed or removed outside "
-            f"its methods: {outside}; on the lines of its methods: {in_methods}. To get "
-            f"one back, undo this edit (for a batch, that undoes all its edits to the file), "
-            f"then send the complete class with it."
-        )
     if not count or (count == 1 and added and is_function):
         return ""
     first = next(line for line in body if line in removed)
@@ -4410,7 +4420,12 @@ def chunked_merge(
         # whole or refused, never merged by the model, which could drop a member.
         member_refusal: ValueError | None = None
         renamed_class = False
-        extras = _top_level_extras(snippet, language, replace)
+        extras = _top_level_extras(snippet, language, replace) or [
+            # It asks `tldr`, which can time out on a busy machine or be missing,
+            # and then a class would reach the model without its guard.
+            n.name for n in get_ast_map_from_source(snippet, file_path, language) or []
+            if n.kind == "method"
+        ]
         if extras:
             # TRDD-DNPINT3Q (C): when the target is renamed, the snippet's
             # first top-level definition IS the target's replacement —
@@ -4468,8 +4483,11 @@ def chunked_merge(
 
         # In-memory parse (race-free). See comment above the `after:` fast
         # path for why we do not consult the tldr daemon here. B3: the
-        # caller's `language` rides along as an explicit hint.
-        ast_nodes = get_ast_map_from_source(original_code, file_path, language)
+        # caller's `language` rides along as an explicit hint. The parser does
+        # not take a bare CR for a line end, so the lines would not match.
+        ast_nodes = get_ast_map_from_source(
+            normalize_bare_cr_for_ast(original_code), file_path, language,
+        )
         target_node = _resolve_symbol(replace, ast_nodes or [])
         if member_refusal is not None and (
             renamed_class
@@ -4766,7 +4784,11 @@ def chunked_merge(
                 _is_marker_line(ln) for ln in split_lines(snippet)
             ):
                 from pathlib import Path as _Path
-                snippet_parse = _try_tldr_snippet_parse(
+                # A whole class is swapped only when it can be compared, which
+                # takes this parser. A PHP class without `<?php` gives nothing.
+                snippet_parse = [
+                    n.name for n in get_ast_map_from_source(snippet, file_path, language) or []
+                ] if whole_class else _try_tldr_snippet_parse(
                     snippet, _Path(file_path).suffix,
                 )
                 snippet_balance = _bracket_balance(snippet)
@@ -4892,7 +4914,7 @@ def chunked_merge(
                             replace,
                         )
                     else:
-                        beside = _refuse_lost_methods(
+                        class_note = _refuse_lost_methods(
                             target_node, ast_nodes, snippet, file_path, language,
                             # Before issue #111 every snippet with methods was
                             # refused here, so nothing may be lost now either.
@@ -4910,9 +4932,8 @@ def chunked_merge(
                             chunk_regions=[],
                             model_tokens=0,
                             latency_ms=0.0,
-                            note=_removed_lines_note(
+                            note=class_note if whole_class else _removed_lines_note(
                                 replace, target_node.kind, original_func, snippet_text,
-                                beside if whole_class else None,
                             ),
                         )
 

@@ -6,6 +6,8 @@ refused when a method, a nested type or another line of the class is missing.
 
 from __future__ import annotations
 
+import subprocess
+
 import pytest
 
 from fastedit.inference.chunked_merge import chunked_merge
@@ -41,7 +43,7 @@ def _no_model(*_args, **_kwargs):
 
 
 def _replace(original: str, snippet: str, language: str = "python", target: str = "C"):
-    suffix = {"python": "py", "java": "java", "rust": "rs", "typescript": "ts"}[language]
+    suffix = {"python": "py", "java": "java", "rust": "rs", "typescript": "ts", "cpp": "cpp", "php": "php"}[language]
     return chunked_merge(original, snippet, f"a.{suffix}", _no_model, language=language, replace=target)
 
 
@@ -135,7 +137,7 @@ def test_a_field_on_the_line_of_a_member_counts(line):
     changed = original.replace("int x = 1;", "int x = 5;").replace("return 1", "return 9")
     result = _replace(original, changed, "java")
     assert result.merged_code == changed
-    assert "outside its methods: 'int x = 1;'; on the lines of its methods: " in result.note
+    assert "outside its methods: 'int x = 1;'; inside them: " in result.note
 
 
 @pytest.mark.parametrize(("old", "new"), [
@@ -147,7 +149,70 @@ def test_a_decorator_that_names_the_class_can_change(old, new):
     snippet = original.replace(old, new).replace("return 1", "return 9")
     result = _replace(original, snippet)
     assert result.merged_code == snippet
-    assert """outside its methods: '@register("C")'; on the lines of its methods: 1.""" in result.note
+    assert """outside its methods: '@register("C")'; inside them: 1.""" in result.note
+
+
+@pytest.mark.parametrize("tail", [" class D { int y; }", " // end of C"])
+def test_text_after_the_class_on_its_last_line_counts(tail):
+    """The class is replaced by whole lines, so the text beside it would go."""
+    for original in (JAVA[:-1] + tail + "\n", "class C { int a() { return 1; } }" + tail + "\n"):
+        with pytest.raises(ValueError, match="leaves out 1 line of 'C' outside its methods"):
+            _replace(original, original.replace(tail, ""), "java")
+        changed = original.replace("return 1", "return 9")
+        if "class D" in tail:
+            # Two classes on a line need a line edit: one snippet holds one class.
+            with pytest.raises(ValueError, match="additional symbol"):
+                _replace(original, changed, "java")
+        else:
+            assert _replace(original, changed, "java").merged_code == changed
+
+
+def test_a_lost_export_is_named():
+    original = "export class C {\n  x = 1;\n  a() {\n    return 1;\n  }\n}\n"
+    note = _replace(original, original.replace("export ", ""), "typescript").note
+    assert "outside its methods: 'export class C {'; inside them: 0." in note
+
+
+def test_a_decorator_that_moves_to_another_type_is_named():
+    original = (
+        "class C:\n    @cached\n    class In:\n        pass\n\n    class On:\n        pass\n\n"
+        "    def a(self):\n        return 1\n"
+    )
+    snippet = original.replace("    @cached\n", "").replace("    class On", "    @cached\n    class On")
+    result = _replace(original, snippet)
+    assert result.merged_code == snippet
+    assert "outside its methods: '@cached'; inside them: 0." in result.note
+
+
+def test_a_line_of_strings_without_letters_counts():
+    original = 'class C:\n    X = {\n        "+": "-",\n        "<": ">",\n    }\n\n    def a(self):\n        return 1\n'
+    with pytest.raises(ValueError, match="leaves out 1 line of 'C' outside its methods, starting with .*<.*>"):
+        _replace(original, original.replace('        "<": ">",\n', ""))
+
+
+@pytest.mark.parametrize(("old", "new"), [
+    ("struct alignas(16) C", "struct alignas(32) C"), ("class [[nodiscard]] C", "class C"),
+])
+def test_a_changed_attribute_is_not_another_kind_of_type(old, new):
+    original = old + " {\n  int a() { return 1; }\n};\n"
+    snippet = original.replace(old, new)
+    result = _replace(original, snippet, "cpp")
+    assert result.merged_code == snippet
+    assert f"outside its methods: '{old} {{'; inside them: 0." in result.note
+
+
+@pytest.mark.parametrize("lost", ["", "  private $x = 1;\n"])
+def test_a_php_class_that_cannot_be_compared_is_refused(lost):
+    """Without its `<?php`, taken off as a repeated line, the snippet does not parse."""
+    original = "<?php\nclass C {\n  private $x = 1;\n  function a() { return 1; }\n}\n"
+    with pytest.raises(ValueError, match=r"defines member\(s\) \['a'\] of 'C'"):
+        _replace(original, original.replace("return 1", "return 9").replace(lost, ""), "php")
+
+
+def test_a_class_in_a_file_with_bare_cr_line_ends():
+    """The parser sees one line there, so the old body stayed beside the new one."""
+    snippet = JAVA.replace("return 1", "return 9")
+    assert _replace(JAVA.replace("\n", "\r"), snippet, "java").merged_code == snippet.replace("\n", "\r")
 
 
 def test_a_method_that_moves_to_a_new_nested_class_is_refused():
@@ -169,6 +234,30 @@ def test_an_incomplete_snippet_is_refused_before_the_model():
         _replace(JAVA, JAVA.replace("return 1", "return 9")[:-2], "java")
 
 
+@pytest.mark.parametrize("failure", [
+    subprocess.TimeoutExpired("tldr", 5), FileNotFoundError("tldr"),
+], ids=["timeout", "missing"])
+@pytest.mark.parametrize(("suffix", "language", "method", "close"), [
+    ("scala", "scala", "  def {}(): Int = {{\n    1\n  }}\n", "}\n"),
+    ("kt", "kotlin", "  fun {}(): Int {{\n    return 1\n  }}\n", "}\n"),
+    ("cs", "c_sharp", "  int {}() {{\n    return 1;\n  }}\n", "}\n"),
+    ("ts", "typescript", "  {}() {{\n    return 1\n  }}\n", "}\n"),
+])
+def test_the_guard_does_not_need_tldr(monkeypatch, failure, suffix, language, method, close):
+    """On a busy machine `tldr` timed out, and the class went to the model."""
+    def fail(*_args, **_kwargs):
+        raise failure
+
+    monkeypatch.setattr("fastedit.inference.snippet_analysis.subprocess.run", fail)
+    original = "class C {\n" + method.format("a") + method.format("b") + close
+    lost = "class C {\n" + method.format("a") + close
+    with pytest.raises(ValueError, match="leaves out C.b, so"):
+        chunked_merge(original, lost, f"a.{suffix}", _no_model, language=language, replace="C")
+    changed = original.replace("1", "9")
+    result = chunked_merge(original, changed, f"a.{suffix}", _no_model, language=language, replace="C")
+    assert result.merged_code == changed
+
+
 @pytest.mark.parametrize("name", ["a", "m"])
 def test_a_function_after_the_class_with_the_name_of_a_method_is_refused(name):
     """It is a second definition, not a member."""
@@ -177,9 +266,9 @@ def test_a_function_after_the_class_with_the_name_of_a_method_is_refused(name):
 
 
 @pytest.mark.parametrize(("old", "new", "message"), [
-    ("x = 1", "y = 1", "outside its methods: 'int x = 1;'; on the lines of its methods: 0."),
-    ("class C {", "class C extends B {", "outside its methods: 'class C {'; on the lines of its methods: 0."),
-    ("return 1", "return 9", "outside its methods: none; on the lines of its methods: 1."),
+    ("x = 1", "y = 1", "outside its methods: 'int x = 1;'; inside them: 0."),
+    ("class C {", "class C extends B {", "outside its methods: 'class C {'; inside them: 0."),
+    ("return 1", "return 9", "outside its methods: none; inside them: 1."),
 ], ids=["field", "definition line", "method"])
 def test_the_note_names_each_changed_line_outside_the_methods(old, new, message):
     note = _replace(JAVA, JAVA.replace(old, new), "java").note
@@ -191,7 +280,7 @@ def test_the_note_names_a_lost_field_behind_other_changes():
     """A field swapped for another line, below a changed method."""
     original = JAVA[:-2] + "  int y = 1;\n}\n"
     snippet = original.replace("return 1", "return 9").replace("int y = 1", "int z = 1")
-    assert "outside its methods: 'int y = 1;'; on the lines of its methods: 1." in _replace(original, snippet, "java").note
+    assert "outside its methods: 'int y = 1;'; inside them: 1." in _replace(original, snippet, "java").note
 
 
 def test_a_single_changed_line_is_named_without_methods_too():
@@ -203,7 +292,7 @@ def test_a_single_changed_line_is_named_without_methods_too():
 def test_a_bracket_of_a_field_is_not_counted_for_a_method():
     original = "class C:\n    x = [\n        1,\n    ]\n\n    def a(self):\n        return 1\n"
     snippet = original.replace("    x = [\n        1,\n    ]\n", "    x = (1,)\n    y = 2\n")
-    assert "outside its methods: 'x = [', '1,'; on the lines of its methods: 0." in _replace(original, snippet).note
+    assert "outside its methods: 'x = [', '1,'; inside them: 0." in _replace(original, snippet).note
 
 
 def test_a_renamed_method_is_refused_with_a_way_that_spares_other_classes():
@@ -226,4 +315,4 @@ def test_a_dropped_decorator_is_part_of_the_method():
     snippet = PY.replace("    @prop\n", "")
     result = _replace(PY, snippet)
     assert result.merged_code == snippet
-    assert "outside its methods: none; on the lines of its methods: 1." in result.note
+    assert "outside its methods: none; inside them: 1." in result.note

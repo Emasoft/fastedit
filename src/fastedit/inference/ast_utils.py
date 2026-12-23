@@ -249,8 +249,11 @@ def get_ast_map_from_source(
         )
         if name is None:
             return "", None
-        before = source_bytes[node.start_byte:name.start_byte].decode("utf-8", errors="replace")
-        words = re.findall(r"\w+", re.sub(r"<[^<>]*>\s*$", "", before))
+        # The keyword is a bare token; modifiers and attributes are named nodes.
+        words = [
+            c.type for c in node.children
+            if c.start_byte < name.start_byte and not c.is_named and c.type.isalpha()
+        ]
         return words[-1] if words else "", name.start_point[0] + 1
 
     def _add(
