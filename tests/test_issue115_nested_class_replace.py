@@ -16,6 +16,14 @@ GETTER = "    @property\n    def x(self):\n        return 1\n"
 SETTER = "\n    @x.setter\n    def x(self, value):\n        self.y = value\n"
 
 
+def _alone(folder, name, text):
+    """A file in a project of its own: `delete` looks for callers around it."""
+    (folder / "project" / ".git").mkdir(parents=True)
+    path = folder / "project" / name
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
 def _inner(*members, name="In"):
     return f"\n    class {name}:\n" + "\n".join(members)
 
@@ -176,6 +184,31 @@ def test_delete_is_not_recommended_when_it_finds_another_symbol(edit):
     assert "fastedit delete" not in done.stderr
 
 
+def test_no_command_is_given_that_would_take_a_neighbour(edit):
+    original = "class C {\n  void a() {} void b() {}\n}\n"
+    done, written = edit(original, "class C {\n  int x;\n  void a() {}\n}\n", "A.java")
+    assert done.returncode == 1
+    assert "leaves out C.b, so" in done.stderr
+    assert "it shares a line with another symbol" in done.stderr
+    assert "fastedit delete" not in done.stderr
+    assert "--lines" not in done.stderr
+    assert written == original
+
+
+def test_a_chain_of_renames_works_in_two_edits(edit):
+    o = M.replace("m(", "o(")
+    first, last = _py(_inner(M, K), _inner(o, name="On")), _py(_inner(M, K, name="On"), _inner(o, name="Out"))
+    done, written = edit(first, last)
+    assert done.returncode == 1
+    assert "needs an edit of its own" in done.stderr
+    assert written == first
+    between = _py(_inner(M, K), _inner(o, name="Out"))
+    for before, after in [(first, between), (between, last)]:
+        done, written = edit(before, after)
+        assert done.returncode == 0, done.stderr
+        assert written == after
+
+
 def test_a_long_list_of_losses_is_cut():
     from fastedit.inference.ast_utils import get_ast_map_from_source
     from fastedit.inference.chunked_merge import _refuse_lost_methods
@@ -197,8 +230,7 @@ def test_a_field_that_mentions_a_type_is_not_a_nested_type(edit, name, original,
 
 
 def test_a_forward_declaration_is_still_a_symbol(tmp_path):
-    path = tmp_path / "a.hpp"
-    path.write_text("class Foo;\n\nint go() {\n  return 1;\n}\n", encoding="utf-8")
+    path = _alone(tmp_path, "a.hpp", "class Foo;\n\nint go() {\n  return 1;\n}\n")
     subprocess.run([sys.executable, "-m", "fastedit", "delete", str(path), "Foo"], check=True, timeout=120)
     assert "Foo" not in path.read_text(encoding="utf-8")
 
@@ -250,9 +282,8 @@ def test_the_ways_named_by_the_refusal_work(tmp_path, edit):
     done, written = edit(original, _py("    # ... existing code ...\n", "    x = 1\n"))
     assert done.returncode == 0, done.stderr
     assert written == original + "    x = 1\n"
-    path = tmp_path / "a.py"
-    path.write_text(original, encoding="utf-8")
-    subprocess.run([sys.executable, "-m", "fastedit", "delete", str(path), "C.In", "--force"], check=True, timeout=120)
+    path = _alone(tmp_path, "a.py", original)
+    subprocess.run([sys.executable, "-m", "fastedit", "delete", str(path), "C.In"], check=True, timeout=120)
     assert "class In" not in path.read_text(encoding="utf-8")
 
 

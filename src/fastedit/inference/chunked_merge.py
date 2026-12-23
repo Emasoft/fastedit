@@ -667,10 +667,11 @@ def _refuse_lost_methods(
     head = next((n for n in new_nodes if n.parent is None), None)
     if head is None:
         return
+    inside = _members_by_class(nodes)
     lost = [
         (f"{target.name}.{path}", missing, had)
         for path, missing, had in _lost_members(
-            _members_by_class(nodes), [target], _members_by_class(new_nodes), [head],
+            inside, [target], _members_by_class(new_nodes), [head],
         )
     ]
     if not lost:
@@ -683,13 +684,23 @@ def _refuse_lost_methods(
         except ValueError:
             return False
 
+    def shares_a_line(node) -> bool:
+        """Whether removing the lines of *node* takes a neighbour with them."""
+        beside = next(same for same in inside.values() if any(n is node for n in same))
+        return any(
+            n is not node and n.line_start <= node.line_end and node.line_start <= n.line_end
+            for n in beside
+        )
+
     names = ", ".join(
         path + (f" ({missing} of {len(had)})" if len(had) > 1 else "")
         for path, missing, had in lost[:10]
     ) + (f" and {len(lost) - 10} more" if len(lost) > 10 else "")
     path, _missing, had = lost[0]
     # Of several with one name, the caller knows which one is meant to go.
-    if len(had) == 1 and delete_finds(path, had[0]):
+    if any(shares_a_line(n) for n in had):
+        remove = "a separate edit: it shares a line with another symbol"
+    elif len(had) == 1 and delete_finds(path, had[0]):
         remove = f"`fastedit delete <file> {path}`"
     else:
         lines = " or ".join(f"{n.line_start}:{n.line_end}" for n in had)
@@ -697,7 +708,9 @@ def _refuse_lost_methods(
     raise ValueError(
         f"snippet for '{target.name}' leaves out {names}, so replacing "
         f"the class would delete that. To keep it, send only the new lines "
-        f"and a keep-marker. To remove a member, use {remove}."
+        f"and a keep-marker. To remove a member, use {remove}. A member that "
+        f"moved to another nested type, or a nested type renamed to a name in "
+        f"use, needs an edit of its own."
     )
 
 
