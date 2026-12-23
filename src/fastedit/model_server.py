@@ -51,7 +51,7 @@ except ImportError:  # pragma: no cover -- Windows
 
 _LENGTH = struct.Struct(">I")
 _MAX_MESSAGE = 256 * 1024 * 1024
-_START_TIMEOUT_S = 20.0
+_START_TIMEOUT_S = 60.0  # Python alone can take many seconds on a busy machine.
 _START_TRIES = 3
 _READ_TIMEOUT_S = 30.0
 _ATTEMPTS = 10
@@ -233,6 +233,20 @@ def _answer(connection: socket.socket, engine, request: dict[str, Any], limit: f
     _send(connection, reply)
 
 
+def _answer_waiting(listener: socket.socket, reply: dict[str, Any]) -> None:
+    """Give every client that is already waiting the same answer."""
+    listener.settimeout(0)
+    while True:
+        try:
+            connection, _ = listener.accept()
+        except (BlockingIOError, TimeoutError):
+            return
+        with connection, contextlib.suppress(OSError, ValueError):
+            connection.settimeout(_READ_TIMEOUT_S)
+            _receive(connection)
+            _send(connection, reply)
+
+
 def serve(model_path: str, build_engine: Callable[[str], Any]) -> int:
     """Answer merges until idle. Returns at once when another process already serves."""
     idle = _idle_seconds()
@@ -271,9 +285,12 @@ def serve(model_path: str, build_engine: Callable[[str], Any]) -> int:
                         _send(connection, {"replaced": True})
                         return 0
                     if request.get("protocol") != _PROTOCOL:
+                        # Not "unavailable": this process keeps the model slot, so
+                        # the client would wait for it in vain.
                         _send(connection, {
-                            "unavailable": "fastedit was updated while this program ran; "
-                                           "restart it to share the model again",
+                            "error": "fastedit was updated while this program ran; restart "
+                                     "the program to use the merge model again",
+                            "type": "protocol",
                         })
                         continue
                     if _client_is_gone(connection):
@@ -285,9 +302,12 @@ def serve(model_path: str, build_engine: Callable[[str], Any]) -> int:
                             with _time_limit(connection, "loading the model", limit), _logged("load"):
                                 engine = build_engine(model_path)
                         except SlotWaitTimeout as e:
-                            # The client would only wait for the same slot again.
+                            # This client, and those behind it, would only wait for
+                            # the same slot again.
                             _log(f"exit: {e}")
-                            _send(connection, {"error": str(e), "type": "timeout"})
+                            reply = {"error": str(e), "type": "timeout"}
+                            _send(connection, reply)
+                            _answer_waiting(listener, reply)
                             return 1
                         except Exception as e:  # noqa: BLE001 -- reported to the client, which falls back
                             _log(f"exit: the model does not load: {e!r}")

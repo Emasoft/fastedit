@@ -389,27 +389,33 @@ def test_a_later_client_sets_its_own_idle_time(shared, monkeypatch):
 
 
 def test_edits_waiting_for_a_model_that_never_loads_fail_once(shared, monkeypatch):
-    monkeypatch.setenv("FASTEDIT_MODEL_REQUEST_TIMEOUT_S", "1")
-    monkeypatch.setenv("FASTEDIT_SLOT_WAIT_TIMEOUT_S", "1")
+    monkeypatch.setenv("FASTEDIT_MODEL_REQUEST_TIMEOUT_S", "2")
+    monkeypatch.setenv("FASTEDIT_SLOT_WAIT_TIMEOUT_S", "6")
     shared.with_name(shared.name + ".hang").touch()
-    failed = []
+    outcomes = _merge_at_once(8)
+    assert outcomes == ["ModelRequestError"] * 8
+    assert OwnEngine.built == 0
+    # Eight seconds for all tries of an edit, two for each load. Without the
+    # common deadline every edit gets a load of its own.
+    assert 1 <= len(_events(shared, "load")) < 7
+
+
+def _merge_at_once(count):
+    """What each of *count* merges at the same time ends with."""
+    outcomes = []
 
     def client():
-        # On a very busy machine a start can time out instead; the edit then
-        # goes to the engine of this process.
-        with contextlib.suppress(ModelRequestError):
-            _engine().merge_auto("a", "b")
-        failed.append(True)
+        try:
+            outcomes.append(_engine().merge_auto("a", "b").merged_code)
+        except Exception as e:  # noqa: BLE001 -- the outcome is the result of the test
+            outcomes.append(type(e).__name__)
 
-    threads = [threading.Thread(target=client) for _ in range(8)]
+    threads = [threading.Thread(target=client) for _ in range(count)]
     for thread in threads:
         thread.start()
     for thread in threads:
         thread.join()
-    assert len(failed) == 8
-    # Two seconds for all tries of an edit, one second for each load. Without
-    # the common deadline every edit gets a load of its own.
-    assert len(_events(shared, "load")) < 6
+    return outcomes
 
 
 def _real_server(tmp_path, monkeypatch, engine):
@@ -497,14 +503,14 @@ def test_a_client_that_runs_across_an_update_keeps_sharing(tmp_path, monkeypatch
     assert log.count("exit: a client has another model or fastedit version") == 1
 
 
-def test_a_client_with_older_messages_loads_its_own_model(shared, monkeypatch, capsys):
-    _engine().merge_auto("a", "b")
+def test_a_client_with_older_messages_is_told_to_restart_at_once(shared, monkeypatch):
+    _engine().merge_auto("a", "b")  # The process holds the only slot now.
     monkeypatch.setattr(model_server, "_PROTOCOL", 0)
-    engine = _engine()
-    monkeypatch.setenv("FASTEDIT_MAX_MODEL_INSTANCES", "2")
-    assert engine.merge_auto("a", "b").merged_code == "aown"
-    engine.close()
-    assert "restart it to share the model again" in capsys.readouterr().err
+    start = time.monotonic()
+    with pytest.raises(ModelRequestError, match="restart the program"):
+        _engine().merge_auto("a", "b")
+    assert time.monotonic() - start < 9  # The slot wait of this test is 10.
+    assert OwnEngine.built == 0
 
 
 def test_a_process_ended_by_another_client_is_not_a_failed_start(shared, monkeypatch):
@@ -541,4 +547,37 @@ def test_no_free_slot_is_one_error_and_not_a_second_wait(shared, monkeypatch):
             _engine().merge_auto("a", "b")
     finally:
         slot.release()
+    assert OwnEngine.built == 0
+
+
+def test_a_slow_start_is_still_shared(shared, monkeypatch):
+    code = "import os, sys, time; time.sleep(3); os.execv(sys.executable, sys.argv[1:])"
+
+    def slowly(model_path):
+        server = [sys.executable, str(shared.with_name("server.py")), model_path]
+        started.append(subprocess.Popen([sys.executable, "-c", code, *server]))
+        return started[-1]
+
+    started = []
+    monkeypatch.setattr(model_server, "_start_server", slowly)
+    try:
+        assert _merge_at_once(3) == ["abNone"] * 3
+        assert len(_events(shared, "load")) == 1
+        assert OwnEngine.built == 0
+    finally:
+        for process in started:
+            process.kill()
+            process.wait()
+
+
+def test_edits_queued_behind_a_missing_slot_fail_with_the_first(shared, monkeypatch):
+    monkeypatch.setenv("FASTEDIT_SLOT_WAIT_TIMEOUT_S", "4")
+    slot = acquire_slot("model")
+    start = time.monotonic()
+    try:
+        assert _merge_at_once(4) == ["ModelRequestError"] * 4
+    finally:
+        slot.release()
+    # One wait of four seconds for all of them. One after the other takes 16.
+    assert time.monotonic() - start < 12
     assert OwnEngine.built == 0
