@@ -68,6 +68,7 @@ _MAX_SOCKET_PATH = 103
 _ENGINE_FILES = (
     "model_server.py", "inference/mlx_engine.py", "inference/merge.py",
     "inference/cache_utils.py", "inference/prefix_cache.py", "inference/mlx_compat.py",
+    "data_gen/prompt_templates.py", "data_gen/ast_analyzer.py", "resource_hub.py",
 )
 
 
@@ -371,24 +372,43 @@ def _tell(text: str) -> None:
     print(text, file=sys.stderr, flush=True)
 
 
-def _connect(model_path: str) -> socket.socket:
-    """Connect to the shared process, starting it when there is none."""
+def _connect(model_path: str, budget: float) -> socket.socket:
+    """Connect to the shared process, starting it when there is none.
+
+    ``TimeoutError`` after *budget* seconds, the time this edit has left.
+    """
     path = str(socket_path())
+    give_up = time.monotonic() + budget
     deadline = time.monotonic() + _START_TIMEOUT_S
     note_at = time.monotonic() + _WAIT_NOTE_S
     server = None
     failed_starts = 0
     while True:
         connection = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        # Without a time limit, Linux waits in connect() while the queue is full.
+        connection.settimeout(1)
+        busy = False
         try:
             connection.connect(path)
             return connection
-        except (FileNotFoundError, ConnectionRefusedError, BlockingIOError):
+        except (BlockingIOError, TimeoutError):
             connection.close()
+            busy = True
+        except (FileNotFoundError, ConnectionRefusedError):
+            connection.close()
+            # macOS refuses when the queue is full. A process started here
+            # then ends with 0, because another one serves.
+            busy = server is not None and server.poll() == 0
         except OSError:
             connection.close()
             raise
-        if server is None or server.poll() is not None:
+        if time.monotonic() > give_up:
+            raise TimeoutError("no connection to the shared model process")
+        if busy:
+            deadline = time.monotonic() + _START_TIMEOUT_S
+            server = None
+            time.sleep(0.5)
+        elif server is None or server.poll() is not None:
             if server is not None and server.returncode:
                 # One failure can be the merge of another client, which got to
                 # the new process first and ended it.
@@ -402,8 +422,8 @@ def _connect(model_path: str) -> socket.socket:
         if time.monotonic() > deadline:
             raise ModelServerUnavailable("the model process did not start in time")
         if time.monotonic() > note_at:
-            _tell("waiting for the shared model process to start...")
-            note_at = deadline + 1  # Once is enough.
+            _tell("waiting for the shared model process to start, or to take more edits...")
+            note_at = float("inf")  # Once is enough.
         time.sleep(0.05)
 
 
@@ -433,7 +453,7 @@ def _request(model_path: str, args: tuple, kwargs: dict[str, Any]) -> dict[str, 
     for _attempt in range(_ATTEMPTS):
         started = False
         try:
-            with _connect(model_path) as connection:
+            with _connect(model_path, left()) as connection:
                 connection.settimeout(left())
                 _send(connection, message)
                 if not told and _is_silent(connection, min(_WAIT_NOTE_S, left())):
@@ -476,6 +496,8 @@ class SharedEngine:
         self._build_engine = build_engine or _build_mlx_engine
         self._own_engine: Any = None
         self._lease = None
+        self._state = threading.Lock()
+        self._merging = self._closed = False
 
     def merge_auto(self, *args, **kwargs):
         if self._own_engine is None and shared_model_enabled():
@@ -487,10 +509,21 @@ class SharedEngine:
                     f"this process.",
                     file=sys.stderr,
                 )
-        if self._own_engine is None:
-            self._lease = acquire_slot("model")
-            self._own_engine = self._build_engine(self._model_path)
-        return self._own_engine.merge_auto(*args, **kwargs)
+        with self._state:
+            self._merging = True
+        try:
+            if self._own_engine is None:
+                # Not reentrant: the last edit on this pool thread can still
+                # hold its model, until another thread has unloaded it.
+                self._lease = acquire_slot("model", reentrant=False)
+                self._own_engine = self._build_engine(self._model_path)
+            return self._own_engine.merge_auto(*args, **kwargs)
+        finally:
+            with self._state:
+                self._merging = False
+                closed = self._closed
+            if closed:
+                self._unload()
 
     def _merge_shared(self, args: tuple, kwargs: dict[str, Any]):
         from .inference.merge import MergeResult
@@ -504,7 +537,18 @@ class SharedEngine:
         return MergeResult(**reply["result"])
 
     def close(self) -> None:
-        """Unload a model this process loaded itself, then give the slot back."""
+        """Unload a model this process loaded itself, then give the slot back.
+
+        A cancelled MCP call closes while its merge still runs in a thread.
+        That merge then unloads the model when it ends.
+        """
+        with self._state:
+            self._closed = True
+            if self._merging:
+                return
+        self._unload()
+
+    def _unload(self) -> None:
         lease, self._lease = self._lease, None
         if self._own_engine is not None:
             self._own_engine = None

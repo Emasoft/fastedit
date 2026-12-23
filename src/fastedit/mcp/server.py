@@ -26,6 +26,7 @@ import logging
 import os
 import sys
 from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor
 
 from mcp.server.fastmcp import FastMCP
 
@@ -36,6 +37,10 @@ from .backup import (  # noqa: F401 — re-export for existing importers
 )
 
 logger = logging.getLogger("fastedit.mcp")
+
+# Its own thread: merges that wait for the model slot can fill the default
+# pool, and the unload that frees the slot would then wait behind them.
+_UNLOADER = ThreadPoolExecutor(max_workers=1, thread_name_prefix="fastedit-unload")
 
 
 class ModelPool:
@@ -62,7 +67,7 @@ class ModelPool:
             yield engine
         finally:
             # Frees a model this server had to load itself; seconds of work.
-            await asyncio.to_thread(engine.close)
+            await asyncio.get_running_loop().run_in_executor(_UNLOADER, engine.close)
 
 
 @contextlib.asynccontextmanager

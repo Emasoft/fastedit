@@ -667,3 +667,54 @@ def test_the_notice_does_not_extend_the_time_limit(shared, monkeypatch):
             _engine().merge_auto("a", "b")
     # Two seconds, less than the five after which an edit says that it waits.
     assert time.monotonic() - started < 4
+
+
+@pytest.mark.parametrize("answer", [BlockingIOError, TimeoutError])
+def test_a_full_queue_ends_with_the_time_limit(shared, monkeypatch, answer):
+    """As on Linux, where a full queue does not refuse a connection."""
+    monkeypatch.setenv("FASTEDIT_MODEL_REQUEST_TIMEOUT_S", "1")
+    monkeypatch.setenv("FASTEDIT_SLOT_WAIT_TIMEOUT_S", "1")
+
+    class Full(socket.socket):
+        def connect(self, _path):
+            assert self.gettimeout()  # Without one, Linux waits here.
+            raise answer
+
+    monkeypatch.setattr(model_server.socket, "socket", Full)
+    monkeypatch.setattr(model_server, "_start_server", lambda _path: pytest.fail("one is running"))
+    with pytest.raises(ModelRequestError, match="no answer"):
+        _engine().merge_auto("a", "b")
+    assert OwnEngine.built == 0
+
+
+def test_a_queue_that_refuses_is_waited_for(shared, monkeypatch):
+    """As on macOS: the process started here ends, because another one serves."""
+    monkeypatch.setattr(model_server, "_START_TIMEOUT_S", 0.8)
+    _engine().merge_auto("a", "b")
+    until = time.monotonic() + 4
+
+    class Refusing(socket.socket):
+        def connect(self, path):
+            if time.monotonic() < until:
+                raise ConnectionRefusedError
+            super().connect(path)
+
+    monkeypatch.setattr(model_server.socket, "socket", Refusing)
+    ended = subprocess.Popen([sys.executable, "-c", ""])
+    ended.wait()
+    monkeypatch.setattr(model_server, "_start_server", lambda _path: ended)
+    assert _engine().merge_auto("a", "b").merged_code == "abNone"
+    assert OwnEngine.built == 0
+
+
+def test_the_identity_covers_all_code_the_engine_imports():
+    pytest.importorskip("mlx_lm")
+    code = (
+        "import sys, fastedit.model_server, fastedit.inference.mlx_engine\n"
+        "print(*(m.__file__ for n, m in sys.modules.items() if n.startswith('fastedit.')), sep='\\n')"
+    )
+    package = os.path.dirname(model_server.__file__)
+    env = {**os.environ, "PYTHONPATH": os.path.dirname(package)}
+    out = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True, check=True).stdout
+    used = {os.path.relpath(f, package) for f in out.split("\n") if f and os.path.getsize(f)}
+    assert used <= set(model_server._ENGINE_FILES)
