@@ -154,7 +154,31 @@ def test_a_new_field_still_joins_the_others(tmp_path, edit):
 def test_a_field_with_a_decorator_or_a_private_one_counts(language, field):
     head, a, b, end = "class C {\n", f"  {field}\n", "  int b;\n" if language in ("java", "c_sharp") else "  b = 1;\n", "}\n"
     fault = _misplaced_member(head + a + b + end, head + a + b + a + end, head + b + a + end, language)
-    assert fault == f"{field!r} would be there twice"
+    assert "would be there twice" in fault
+
+
+@BOTH
+def test_a_field_with_a_new_value_is_written_once(tmp_path, edit):
+    """Both calls would run, the old one first."""
+    original = "class C:\n    x = load_old()\n    fb = 1\n"
+    snippet = "class C:\n    fc = 1\n    fb = 1\n    x = load_new()\n"
+    assert edit(tmp_path, original, snippet, "python", "py") == snippet
+
+
+@pytest.mark.parametrize(("language", "old", "new"), [
+    ("python", "x: int = 1", "x: str = 'a'"), ("java", "private int x = 1;", "private int x = 2;"),
+    ("typescript", "readonly x?: number = 1", "readonly x?: string = f(0)"), ("javascript", "#x = 1", "#x = 2"),
+    ("kotlin", "val x: Int = 1", "val x: Int = 2"), ("ruby", "X = 1", "X = 2"), ("typescript", "@Input() x = 1", "@Input() x = 2"),
+])
+def test_a_field_is_compared_by_its_name(language, old, new):
+    head, end = {"python": ("class C:\n", ""), "ruby": ("class C\n", "end\n")}.get(language, ("class C {\n", "}\n"))
+    old, new = f"  {old}\n", f"  {new}\n"
+    assert "would be there twice" in _misplaced_member(head + old + end, head + new + old + end, head + new + end, language)
+
+
+def test_a_line_of_a_call_is_no_field():
+    head, one, two = "class C:\n", "    a = f(\n        retries=3,\n    )\n", "    b = f(\n        retries=5,\n    )\n"
+    assert _misplaced_member(head + one, head + one + two, head + two, "python") is None
 
 
 @pytest.mark.parametrize("line", [
@@ -210,7 +234,7 @@ def test_the_keep_marker_works_in_a_nested_class(tmp_path, edit):
 def test_the_refusal_gives_the_reason_and_a_way_that_works(tmp_path, edit):
     original = "class C:\n    fa = 1\n    def b(self):\n        return 2\n    fb = 1\n"
     snippet = "class C:\n    fc = 1\n    fb = 1\n    fa = 1\n"
-    with pytest.raises(ValueError, match="because 'fa = 1' would be there twice.*leaves out C.b.*put a keep-marker") as info:
+    with pytest.raises(ValueError, match="because 'fa' would be there twice.*leaves out C.b.*put a keep-marker") as info:
         edit(tmp_path, original, snippet, "python", "py")
     assert "preserve_siblings" not in str(info.value)
     marked = "class C:\n    fc = 1\n    # ... existing code ...\n    fb = 1\n"

@@ -804,6 +804,11 @@ _REDEFINING_LANGUAGES = frozenset({"python", "ruby", "javascript"})
 _BESIDE_A_MEMBER = re.compile(r"#?\[(?:[^\[\]]|\[[^\[\]]*\])*\]|[^=]*:|(?://|/\*|\*|#(?![\w\[])).*")
 
 
+# A field with a value: what stands before a type annotation and the `=`. Not a
+# line of a call, `retries=3,`, which another field can have too.
+_FIELD_WITH_VALUE = re.compile(r"([\w$#@.\s]*[\w$?!])\s*(?::[^=]*)?=(?![=>~]).*(?<!,)")
+
+
 def _without_decorators(line: str) -> str:
     """The rest of *line* after its leading decorators, such as `@Input() a = f(0)`."""
     rest = line.lstrip()
@@ -844,7 +849,9 @@ def _misplaced_member(original: str, edited: str, snippet: str, language: str | 
         _heads, others, _in_methods = _class_lines(lines, head, inside)
         by_name: Counter = Counter()
         by_line = Counter(
-            (path, line) for path, of_type in others.items() for line in of_type.elements()
+            # A field by its name: its value can change on the way (`x = 1`, `x = 2`).
+            (path, field[1] if (field := _FIELD_WITH_VALUE.fullmatch(rest)) else line)
+            for path, of_type in others.items() for line in of_type.elements()
             if (rest := _without_decorators(line)) and not _BESIDE_A_MEMBER.fullmatch(rest)
         )
         todo = [("", head)]
