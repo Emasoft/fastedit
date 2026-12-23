@@ -1,10 +1,10 @@
 ---
 trdd-id: B037HPB6
 title: Issue 136 move can write a method into another function and leaves wrong blank lines
-column: todo
+column: dev
 status: tasked
 created: 2026-12-23T23:01:18+0100
-updated: 2026-12-24T00:10:51+0100
+updated: 2026-12-24T00:15:17+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix
@@ -31,6 +31,7 @@ Seen in Python, JavaScript, Markdown and TOML. The code stays valid.
 ## Approval log
 
 - 2026-12-23T23:01:18+0100 — MANDATE issued by main-agent@fastedit (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
+- 2026-12-24T00:15:17+0100 — column → dev by main-agent@fastedit.
 
 ## STATE — 2026-12-24
 
