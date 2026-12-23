@@ -585,39 +585,79 @@ def _replaces_whole_function(
     return True
 
 
+def _lost_members(old_nodes, old_class, new_nodes, new_class) -> list[tuple[str, int, int]]:
+    """Methods and nested types of *old_class* that *new_class* no longer has.
+
+    Each as (path below the class, how many are missing, how many there were):
+    overloads share a name. As many new members of a kind as missing ones read
+    as a rename, so those are not reported. A nested type that stays is
+    compared as well. Fields do not count: a new field must not pass for a
+    renamed method.
+    """
+    def members(nodes, parent, kind) -> dict[str, list]:
+        # The parent of a node is only a name. A nested type can have the name
+        # of the class around it, so the lines decide as well.
+        inside = [
+            n for n in nodes
+            if n is not parent
+            and parent.line_start <= n.line_start and n.line_end <= parent.line_end
+        ]
+        namesakes = [n for n in inside if n.kind == "class" and n.name == parent.name]
+        found: dict[str, list] = {}
+        for n in inside:
+            if n.kind == kind and n.parent == parent.name and not any(
+                c is not n and c.line_start <= n.line_start and n.line_end <= c.line_end
+                for c in namesakes
+            ):
+                found.setdefault(n.name, []).append(n)
+        return found
+
+    lost: list[tuple[str, int, int]] = []
+    for kind in ("method", "class"):
+        old = members(old_nodes, old_class, kind)
+        new = members(new_nodes, new_class, kind)
+        change = {
+            name: len(new.get(name, [])) - len(old.get(name, [])) for name in {**old, **new}
+        }
+        if sum(change.values()) < 0:
+            lost += [(name, -n, len(old[name])) for name, n in change.items() if n < 0]
+        if kind == "class":
+            for name in old:
+                for before, after in zip(old[name], new.get(name, []), strict=False):
+                    lost += [
+                        (f"{name}.{path}", missing, had)
+                        for path, missing, had in _lost_members(
+                            old_nodes, before, new_nodes, after,
+                        )
+                    ]
+    return lost
+
+
 def _refuse_lost_methods(
     target, nodes, snippet: str, file_path: str, language: str | None,
 ) -> None:
-    """Raise when swapping a whole class would delete methods (issue #106).
-
-    As many new methods as missing ones read as a rename. Fields do not count:
-    a new field must not pass for a renamed method.
-    """
-    def methods(symbols, parent):
-        return list(dict.fromkeys(
-            n.name for n in symbols if n.parent == parent and n.kind == "method"
-        ))
-
-    # Another class can hold a nested class of the same name.
-    inside = [
-        n for n in nodes
-        if target.line_start <= n.line_start and n.line_end <= target.line_end
-    ]
-    old = methods(inside, target.name)
-    if not old:
-        return
+    """Raise when swapping a whole class would delete methods (issue #106) or
+    nested types (issue #115)."""
     new_nodes = get_ast_map_from_source(snippet, file_path, language) or []
-    head = next((n.name for n in new_nodes if n.parent is None), None)
+    head = next((n for n in new_nodes if n.parent is None), None)
     if head is None:
         return
-    new = methods(new_nodes, head)
-    lost = [name for name in old if name not in new]
-    if len(lost) > len([name for name in new if name not in old]):
+    lost = _lost_members(nodes, target, new_nodes, head)
+    if lost:
+        names = ", ".join(
+            f"{target.name}.{path}" + (f" ({missing} of {had})" if had > 1 else "")
+            for path, missing, had in lost
+        )
+        path, _missing, had = lost[0]
+        remove = (
+            f"`fastedit delete <file> {target.name}.{path}`" if had == 1
+            # `delete` cannot tell members with the same name apart.
+            else "`fastedit edit <file> --lines FROM:TO --delete`"
+        )
         raise ValueError(
-            f"snippet for '{target.name}' leaves out method(s) {lost}, so replacing "
-            f"the class would delete them. To keep them, send only the new lines "
-            f"and a keep-marker. To remove one, use "
-            f"`fastedit delete <file> {target.name}.{lost[0]}`."
+            f"snippet for '{target.name}' leaves out {names}, so replacing "
+            f"the class would delete that. To keep it, send only the new lines "
+            f"and a keep-marker. To remove a member, use {remove}."
         )
 
 

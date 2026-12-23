@@ -558,6 +558,17 @@ def test_issue106_mcp_tools_refuse_to_delete_a_method(tmp_path, monkeypatch):
         assert path.read_text(encoding="utf-8") == _CLASS
 
 
+def test_issue115_mcp_tools_refuse_to_delete_a_nested_class(tmp_path, monkeypatch):
+    _install_fake_mcp(monkeypatch)
+    path = tmp_path / "a.py"
+    original = "class go:\n    x = 1\n\n    class In:\n        def m(self):\n            return 2\n"
+    path.write_text(original, encoding="utf-8")
+    for tool in (_fast_edit, _fast_batch_edit, _fast_multi_edit):
+        message = tool(path, "class go:\n    x = 2\n")
+        assert "leaves out go.In, so" in message
+        assert path.read_text(encoding="utf-8") == original
+
+
 def test_issue106_mcp_tools_place_a_field_at_the_end_of_the_class(tmp_path, monkeypatch):
     _install_fake_mcp(monkeypatch)
     path = tmp_path / "a.ts"

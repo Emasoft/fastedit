@@ -1,0 +1,128 @@
+"""Issue 115: replacing a class does not delete a nested class, or a method inside one."""
+import subprocess
+import sys
+
+import pytest
+
+from fastedit.inference.chunked_merge import chunked_merge
+
+A = "    def a(self):\n        return 1\n"
+M = "        def m(self):\n            return 2\n"
+K = "        def k(self):\n            return 3\n"
+
+
+GETTER = "    @property\n    def x(self):\n        return 1\n"
+SETTER = "\n    @x.setter\n    def x(self, value):\n        self.y = value\n"
+
+
+def _inner(*members, name="In"):
+    return f"\n    class {name}:\n" + "\n".join(members)
+
+
+def _py(*members):
+    return "class C:\n" + "".join(members)
+
+
+@pytest.fixture
+def edit(tmp_path, monkeypatch):
+    monkeypatch.setenv("FASTEDIT_BACKUP_DIR", str(tmp_path / "backups"))
+
+    def run(original, snippet, name="a.py"):
+        path = tmp_path / name
+        path.write_text(original, encoding="utf-8")
+        done = subprocess.run(
+            [sys.executable, "-m", "fastedit", "edit", str(path), "--replace", "C", "--snippet", "-"],
+            input=snippet, capture_output=True, text=True, timeout=120, check=False,
+        )
+        return done, path.read_text(encoding="utf-8")
+
+    return run
+
+
+@pytest.mark.parametrize(("name", "original", "snippet", "lost"), [
+    ("a.py", _py(A, _inner(M)), _py(A.replace("1", "9")), "C.In"),
+    ("A.java", "class C {\n  int a() { return 1; }\n  enum E { X }\n}\n", "class C {\n  int a() { return 9; }\n}\n", "C.E"),
+    ("A.cs", "class C {\n  int a() { return 1; }\n  struct S { public int z; }\n}\n", "class C {\n  int a() { return 9; }\n}\n", "C.S"),
+    ("a.rb", "class C\n  def a\n    1\n  end\n\n  class In\n    def m\n      2\n    end\n  end\nend\n", "class C\n  def a\n    9\n  end\nend\n", "C.In"),
+    ("a.swift", "class C {\n  func a() -> Int { return 1 }\n  enum E { case x }\n}\n", "class C {\n  func a() -> Int { return 9 }\n}\n", "C.E"),
+    ("a.kt", "class C {\n  fun a(): Int { return 1 }\n  class In {\n    fun m(): Int { return 2 }\n  }\n}\n", "class C {\n  fun a(): Int { return 9 }\n}\n", "C.In"),
+], ids=lambda value: value if isinstance(value, str) and value.startswith(("a.", "A.")) else "")
+def test_a_nested_type_the_snippet_leaves_out_is_not_deleted(edit, name, original, snippet, lost):
+    done, written = edit(original, snippet, name)
+    assert done.returncode == 1
+    assert f"leaves out {lost}, so replacing the class would delete that" in done.stderr
+    assert f"fastedit delete <file> {lost}" in done.stderr
+    assert written == original
+
+
+@pytest.mark.parametrize(("original", "snippet", "lost"), [
+    (_py(A, _inner(M, K)), _py(A.replace("1", "9"), _inner(M)), "C.In.k"),
+    (_py(_inner(M)), _py("    x = 1\n"), "C.In"),
+    # A new method is no replacement for a nested class.
+    (_py(A, _inner(M)), _py(A, A.replace("a(", "b(")), "C.In"),
+    # A nested class with the name of the class around it.
+    (_py(A, _inner(M, K, name="C")), _py(A.replace("1", "9"), _inner(M, name="C")), "C.C.k"),
+    # Two nested classes with one name, as in the branches of an `if`.
+    (_py(A, _inner(M), _inner(K)), _py(A.replace("1", "9"), _inner(M)), "C.In (1 of 2)"),
+    (_py(GETTER, SETTER), _py(GETTER.replace("1", "9")), "C.x (1 of 2)"),
+], ids=["method inside", "no direct method", "method for a class", "same name", "second class", "setter"])
+def test_what_else_is_not_deleted(edit, original, snippet, lost):
+    done, written = edit(original, snippet)
+    assert done.returncode == 1
+    assert f"leaves out {lost}, so" in done.stderr
+    assert written == original
+
+
+@pytest.mark.parametrize("snippet", [
+    _py(A.replace("1", "9"), _inner(M, K)),
+    _py(A, _inner(M, K, name="Out")),
+    _py(_inner(K, M), "\n", A),
+    _py(A, _inner(M, K), _inner(M, name="More")),
+    _py(A, _inner(M, K.replace("k(", "z("))),
+], ids=["changed", "nested class renamed", "reordered", "nested class added", "inner method renamed"])
+def test_a_complete_class_is_still_written(edit, snippet):
+    done, written = edit(_py(A, _inner(M, K)), snippet)
+    assert done.returncode == 0, done.stderr
+    assert written == snippet
+
+
+def test_the_ways_named_by_the_refusal_work(tmp_path, edit):
+    original = _py(A, _inner(M))
+    done, written = edit(original, _py("    # ... existing code ...\n", "    x = 1\n"))
+    assert done.returncode == 0, done.stderr
+    assert written == original + "    x = 1\n"
+    path = tmp_path / "a.py"
+    path.write_text(original, encoding="utf-8")
+    subprocess.run([sys.executable, "-m", "fastedit", "delete", str(path), "C.In"], check=True, timeout=120)
+    assert "class In" not in path.read_text(encoding="utf-8")
+
+
+def test_a_lost_overload_is_named_with_a_way_that_removes_it(tmp_path, edit):
+    a, b, c = "  int a() { return 1; }\n", "  int a(int x) { return x; }\n", "  int b() { return 2; }\n"
+    original = "class C {\n" + a + b + c + "}\n"
+    done, written = edit(original, "class C {\n" + a + c.replace("2", "9") + "}\n", "A.java")
+    assert done.returncode == 1
+    assert "leaves out C.a (1 of 2), so" in done.stderr
+    assert "`fastedit edit <file> --lines FROM:TO --delete`" in done.stderr
+    assert written == original
+    # Another signature in its place is a change, not a loss.
+    changed = "class C {\n" + a + b.replace("int x", "long x") + c.replace("2", "9") + "}\n"
+    done, written = edit(original, changed, "A.java")
+    assert done.returncode == 0, done.stderr
+    assert written == changed
+    subprocess.run(
+        [sys.executable, "-m", "fastedit", "edit", str(tmp_path / "A.java"), "--lines", "3:3", "--delete"],
+        check=True, timeout=120,
+    )
+    assert (tmp_path / "A.java").read_text(encoding="utf-8") == "class C {\n" + a + c.replace("2", "9") + "}\n"
+
+
+def test_the_library_refuses_too(tmp_path):
+    def no_model(*_args, **_kwargs):
+        raise AssertionError("the model must not be asked")
+
+    with pytest.raises(ValueError, match=r"leaves out C\.In, so"):
+        chunked_merge(
+            _py(_inner(M)), _py("    x = 1\n"), str(tmp_path / "a.py"), no_model,
+            language="python", replace="C",
+        )

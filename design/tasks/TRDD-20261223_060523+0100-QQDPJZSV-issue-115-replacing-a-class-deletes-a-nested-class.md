@@ -4,7 +4,7 @@ title: Issue 115 replacing a class deletes a nested class
 column: dev
 status: tasked
 created: 2026-12-23T06:05:23+0100
-updated: 2026-12-23T06:05:23+0100
+updated: 2026-12-23T06:15:43+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix
@@ -24,3 +24,13 @@ GitHub issue 115. The guard of issue 106 compares only the direct methods of a c
 ## Approval log
 
 - 2026-12-23T06:05:23+0100 — MANDATE issued by main-agent@fastedit (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
+
+## STATE — 2026-12-23
+
+- Done in _refuse_lost_methods: methods and nested types are compared separately, by count per name, also inside nested types that stay. 15 of the new tests fail on the old code. 1254 distinct random edits in ten languages, CLI: no complete snippet changed its result, 438 of 1279 runs that lost a member went from written to refused, 73 still lose one beside an unrelated new one. The library refuses all these snippets before the guard, so for the MCP tools only the tests count.
+- A deliberate merge of several overloads, or of several clauses of an Elixir function, into fewer is refused as well when no other member is new. The refusal names the way to remove one.
+
+## Acceptance checklist
+
+- [x] a nested type or a method inside one that the snippet leaves out is refused and named, in the CLI and the MCP tools, with tests
+- [ ] full suite passes, pull request reviewed and merged
