@@ -4,7 +4,7 @@ title: Issue 146 MCP fast_move writes a file with new parse errors while the com
 column: todo
 status: tasked
 created: 2026-12-24T00:48:30+0100
-updated: 2026-12-24T01:11:08+0100
+updated: 2026-12-24T01:38:53+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix
@@ -37,3 +37,4 @@ fast_delete has the same text in its code and must be tried too.
 
 - Plan: both tools use _refuse_if_edit_broke_parse of the command line. A file that was broken before stays editable. Also here: move_symbol skips its structure check when the result yields no symbols; refuse when there were symbols before and none after.
 - Correction of the plan: the check compares with the state before the edit (merged_is_acceptable with parse_diagnostics), so new errors in a file that was already broken are refused too.
+- Limit measured: with one error in a file the parser often does not report a second one. In three broken files a new error was not seen. So new errors in a broken file are refused only when the parser reports them. The scratch prototype must be redone on the move code after pull request 148.
