@@ -604,10 +604,13 @@ class TestTwoProcessContention:
             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env,
         )
         try:
-            # Hold the only slot long enough that the child MUST queue.
+            # Hold the only slot until the child says that it waits, then long enough to measure it.
+            # A fixed time is not enough: on a busy machine the child can need longer to start.
             with hub.acquire_model_slot(file="parent.py"):
+                first = proc.stderr.readline()
                 time.sleep(3.0)
             out, err = proc.communicate(timeout=60)
+            err = first + err
         finally:
             if proc.poll() is None:  # pragma: no cover — failure cleanup
                 proc.kill()
