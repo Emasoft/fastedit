@@ -223,6 +223,15 @@ def test_the_answer_lists_changed_files_apart_from_those_to_review(move, tmp_pat
     assert [(root / name).read_text() for name in ("m.rb", "v.rb")] == [files["m.rb"], files["v.rb"]]
     assert "imports rewritten: 1 entr(y/ies) across 1 file(s)" in answer
     assert "not changed, for manual review: 1 entr(y/ies) across 1 file(s)" in answer
+    assert "<no change — review needed: uses the moved symbol without an import that leads to s.rb>" in answer
+
+
+def test_the_answer_says_why_a_line_is_removed(move, tmp_path):
+    root = tmp_path / "project"
+    for name, text in {"s.rb": "def a\n  1\nend\n", "t.rb": "def x\n  3\nend\n", "u.rb": "require_relative 't'\nrequire_relative 's'\n"}.items():
+        (root / name).write_text(text)
+    plan = move_to_file("a", str(root / "s.rb"), str(root / "t.rb"), None, root, dry_run=True)
+    assert "+ <line removed: this file already imports the target>" in plan.message
 
 
 def test_a_ruby_load_keeps_its_extension(move, tmp_path):

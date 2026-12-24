@@ -2167,6 +2167,7 @@ def move_to_file(
                     old_import=old_line.rstrip("\n"),
                     new_import=new_text.rstrip("\n"),
                     split=split,
+                    reason="this file already imports the target" if has_target else "",
                 )
             )
             # The rewriters end every line with LF.
@@ -2254,11 +2255,11 @@ def move_to_file(
 def _rewrite_after_text(rewrite: dict) -> str:
     """The ``+`` side of one import rewrite in the plan message."""
     if rewrite["manual_review"]:
-        return "<no change — review needed>"
+        return f"<no change — review needed: {rewrite['reason']}>"
     if rewrite["new_import"]:
         return rewrite["new_import"]
-    # Issue 39: an import of the moved symbol in the destination, dropped.
-    return "<line removed: the symbol is defined in this file now>"
+    # Without a reason it is an import of the moved symbol in the destination, dropped (issue 39).
+    return f"<line removed: {rewrite['reason'] or 'the symbol is defined in this file now'}>"
 
 
 def _format_plan_message(plan: MoveToFilePlan, preview: bool) -> str:
