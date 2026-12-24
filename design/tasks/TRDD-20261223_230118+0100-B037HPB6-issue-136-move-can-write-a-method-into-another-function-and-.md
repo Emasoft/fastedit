@@ -4,7 +4,7 @@ title: Issue 136 move can write a method into another function and leaves wrong 
 column: dev
 status: tasked
 created: 2026-12-23T23:01:18+0100
-updated: 2026-12-24T01:38:49+0100
+updated: 2026-12-24T01:53:05+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix
@@ -41,3 +41,5 @@ Seen in Python, JavaScript, Markdown and TOML. The code stays valid.
 - Final rule, replaces the entry above: the indentation of symbol and target must be equal, and the structure of the parsed result must fit. Neither is enough alone. Indentation says nothing in Markdown, and the structure check does not see statements that are no symbols. Unevenly indented members of a class are refused.
 - Pushed, pull request open. Full suite 4,332 passed, 0 failed, on 60f50cb.
 - After the bot's review of pull request 148: symbols are followed by their line, not by their name, because a repeated name has a number that depends on the order. Below the last member of a block the gap is the widest one between the target and the symbol before it, else the gap of the old place. Commits 155e15e and the one after it.
+- 3d1dc33: e06494c (never pushed) left the import block out of the comparison, so the block itself could be moved below code that needs it, with exit code 0. It is now left out only when another symbol moves.
+- 3d1dc33: for a target that is last in its block, the gap is the wider run of blank lines at the two ends of the lines between the neighbours. Runs further inside do not count, they can be part of a string or of a block. This replaces the widest run of e06494c.
