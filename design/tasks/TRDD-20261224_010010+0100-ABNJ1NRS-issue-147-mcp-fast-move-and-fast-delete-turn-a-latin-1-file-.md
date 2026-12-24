@@ -1,0 +1,33 @@
+---
+trdd-id: ABNJ1NRS
+title: Issue 147 MCP fast_move and fast_delete turn a Latin-1 file into UTF-8 without a word
+column: todo
+status: tasked
+created: 2026-12-24T01:00:10+0100
+updated: 2026-12-24T01:00:10+0100
+current-owner: main-agent@fastedit
+created-by: main-agent@fastedit
+task-type: bugfix
+min-approval-requirement: none
+assignee: main-agent@fastedit
+mandate: true
+mandated-by: none
+approved: true
+approval-judge: main-agent@fastedit
+approval-datetime: 2026-12-24T01:00:10+0100
+---
+
+# Issue 147 MCP fast_move and fast_delete turn a Latin-1 file into UTF-8 without a word
+
+GitHub issue 147, https://github.com/Emasoft/fastedit/issues/147
+
+Other MCP tools must be tried with a Latin-1 file too.
+
+## Acceptance checklist
+- [ ] fast_move and fast_delete keep the encoding of the file, and the other MCP tools that write were tried.
+- [ ] A test fails on the code before the change and passes after it.
+- [ ] The full suite is green and the issue is closed by its own pull request.
+
+## Approval log
+
+- 2026-12-24T01:00:10+0100 — MANDATE issued by main-agent@fastedit (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
