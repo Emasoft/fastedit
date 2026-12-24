@@ -10,6 +10,7 @@ import pytest
 
 pytest.importorskip("mcp")
 
+from fastedit.inference import symbols
 from fastedit.mcp import tools_ast
 from fastedit.mcp.backup import BackupStore
 
@@ -53,3 +54,14 @@ def test_a_broken_file_can_still_be_edited(call, tool, arguments, kept):
     assert text != source
     assert ("def a()" in text) is kept
     assert "def bad(:" in text
+
+
+def test_a_move_whose_result_has_no_symbols_is_refused(tmp_path, monkeypatch):
+    """No real file is known that gives this, so the symbol map of the result is replaced."""
+    path = tmp_path / "a.py"
+    source = "def a():\n    return 1\n\n\ndef b():\n    return 2\n"
+    path.write_text(source)
+    real = symbols.get_ast_map_from_source
+    monkeypatch.setattr(symbols, "get_ast_map_from_source", lambda code, *rest: real(code, *rest) if code == source else [])
+    with pytest.raises(ValueError, match="would not stand beside"):
+        symbols.move_symbol(str(path), "a", "b", "python")
