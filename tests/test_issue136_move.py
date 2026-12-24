@@ -56,6 +56,27 @@ def test_members_and_classes_keep_the_gaps_of_their_place(tmp_path, symbol, afte
     assert _move(tmp_path, CLASS, symbol, after).merged_code == expected
 
 
+def test_the_gap_comes_from_the_new_neighbours_also_below_the_last_one(tmp_path):
+    """The review of pull request 148: `K` has one blank line between its methods, `L` has two."""
+    source = CLASS.replace("        return 4\n\n", "        return 4\n\n\n")
+    assert _move(tmp_path, source, "K.go", "L.be").merged_code.endswith("        return 5\n\n\n    def go(self):\n        return 1\n")
+
+
+def test_a_comment_above_the_target_does_not_glue_the_two_together(tmp_path):
+    source = "def a():\n    return 1\n\n\ndef b():\n    return 2\n\n\n# about c\ndef c():\n    return 3\n"
+    assert _move(tmp_path, source, "b", "c").merged_code == (
+        "def a():\n    return 1\n\n\n# about c\ndef c():\n    return 3\n\n\ndef b():\n    return 2\n"
+    )
+
+
+def test_blocks_with_the_same_names_inside_can_be_moved(tmp_path):
+    """The review of pull request 148: the second `it("same")` is called `it:same#2`, whichever it is."""
+    one, two = (f'describe("{name}", () => {{\n  it("same", () => {{\n    {name}();\n  }});\n}});\n' for name in ("one", "two"))
+    path = tmp_path / "a.test.js"
+    path.write_text(f"{one}\n{two}")
+    assert move_symbol(str(path), "describe:one", "describe:two", "javascript").merged_code == f"{two}\n{one}"
+
+
 @pytest.mark.parametrize(("source", "symbol", "after", "reason"), [
     (CLASS, "K.on", "K", "their indentation differs"), (CLASS + "\n\ndef last():\n    return 6\n", "K.go", "last", "their indentation differs"),
     (CLASS, "K", "K.go", "is a part of it"), ("if X:\n    def f():\n        return 1\n\n\ndef g():\n    return 2\n", "f", "g", "their indentation differs"),

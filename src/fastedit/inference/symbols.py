@@ -142,6 +142,17 @@ def _is_last_in_its_block(lines: list[str], start: int, following: int) -> bool:
     return following >= len(lines) or len(_indentation(lines[following])) < len(_indentation(lines[start]))
 
 
+def _parent_lines(nodes: list) -> dict[int, int | None]:
+    """For each node, by its id, the first line of the smallest other node around it."""
+    parents, around = {}, []
+    for node in sorted(nodes, key=lambda node: (node.line_start, -node.line_end)):
+        while around and around[-1].line_end < node.line_end:
+            around.pop()
+        parents[id(node)] = around[-1].line_start if around else None
+        around.append(node)
+    return parents
+
+
 def move_symbol(
     file_path: str,
     symbol: str,
@@ -244,25 +255,33 @@ def move_symbol(
         )
     moved = original_lines[src_start:src_end]
     above, below = _blank_lines_around(original_lines, src_start, src_end)
+    # Line numbers of the original, so that every line can be found again in the result.
     if _is_last_in_its_block(original_lines, src_start, below):
-        gap, remaining = original_lines[above:src_start], original_lines[:above] + original_lines[src_end:]
+        gap, order = range(above, src_start), [*range(above), *range(src_end, total_lines)]
     else:
-        gap, remaining = original_lines[src_end:below], original_lines[:src_start] + original_lines[below:]
+        gap, order = range(src_end, below), [*range(src_start), *range(below, total_lines)]
+    remaining = [original_lines[line] for line in order]
 
-    target_start, target_end = target_node.line_start - 1, target_node.line_end
-    shift = len(original_lines) - len(remaining)
-    if target_start >= src_end:
-        target_start -= shift
+    target_start, target_end = order.index(target_node.line_start - 1), target_node.line_end
     if target_end >= src_end:  # also when the target holds the symbol
-        target_end -= shift
-    _, next_line = _blank_lines_around(remaining, target_start, target_end)
-    if not _is_last_in_its_block(remaining, target_start, next_line):
-        gap = remaining[target_end:next_line]
+        target_end -= total_lines - len(order)
+    _, below = _blank_lines_around(remaining, target_start, target_end)
+    parents = _parent_lines(ast_nodes)
+    siblings = [
+        node.line_end for node in ast_nodes
+        if node.line_end < target_node.line_start and parents[id(node)] == parents[id(target_node)] and node is not source_node
+    ]
+    if not _is_last_in_its_block(remaining, target_start, below):
+        gap = order[target_end:below]
+    elif siblings:  # the gap below the one before the target; a comment can stand above the target itself
+        gap = range(max(siblings), _blank_lines_around(original_lines, 0, max(siblings))[1])
+    gap = [original_lines[line] for line in gap]
 
     # Only the last line of a file can lack its line end. Without one the line spliced
     # below it would be glued to it, exit code 0. The end of the file keeps its state.
     unterminated = bool(original_lines) and not original_lines[-1].endswith(("\n", "\r"))
     head, tail = remaining[:target_end], remaining[target_end:]
+    order = [*order[:target_end], *[None] * len(gap), *range(src_start, src_end), *order[target_end:]]
     result_lines = [
         line if line.endswith(("\n", "\r")) else line + line_ending for line in [*head, *gap, *moved, *tail]
     ]
@@ -272,14 +291,17 @@ def move_symbol(
 
     # The moved symbol must stand beside its target, and every other one where it was. Equal indentation
     # does not tell this: Markdown headings have none, and a function in an `if` block has that of a method.
-    def places(code: str) -> Counter:
-        nodes = get_ast_map_from_source(normalize_bare_cr_for_ast(code), file_path, language)
-        return Counter((node.name, node.parent) for node in nodes)
-
-    before, after_move = places(original_code), places(merged_code)
-    wanted = before - Counter([(source_node.name, source_node.parent)]) + Counter([(source_node.name, target_node.parent)])
-    one_is_a_member = (source_node.parent is None) != (target_node.parent is None)
-    if one_is_a_member or (after_move and after_move != wanted):
+    # Names do not tell it either: a repeated one has a number that depends on the order in the file.
+    after_nodes = get_ast_map_from_source(normalize_bare_cr_for_ast(merged_code), file_path, language)
+    new_line = {old + 1: new + 1 for new, old in enumerate(order) if old is not None}
+    source_parent, target_parent = parents[id(source_node)], parents[id(target_node)]
+    wanted = Counter(
+        (new_line[node.line_start], new_line.get(target_parent if node is source_node else parents[id(node)]))
+        for node in ast_nodes
+    )
+    found = _parent_lines(after_nodes)
+    one_is_a_member = (source_parent is None) != (target_parent is None)
+    if one_is_a_member or (after_nodes and wanted != Counter((node.line_start, found[id(node)]) for node in after_nodes)):
         raise ValueError(
             f"Cannot move '{symbol}' after '{after}': there it would not stand beside '{after}', or another symbol "
             "would get another parent. Choose a target on the same level."
