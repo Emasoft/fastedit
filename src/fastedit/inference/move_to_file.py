@@ -43,6 +43,7 @@ use ``fast_move`` / the ``move`` CLI subcommand.
 
 from __future__ import annotations
 
+import codecs
 import json
 import os
 import re
@@ -50,7 +51,13 @@ import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from ..split_join import normalize_line_endings, split_lines, split_lines_keepends
+from ..io_utils import UnsupportedEncodingError, read_source
+from ..split_join import (
+    detect_line_ending,
+    normalize_line_endings,
+    split_lines,
+    split_lines_keepends,
+)
 from .ast_utils import (
     _qualified_symbol_names,
     _resolve_symbol,
@@ -1723,9 +1730,7 @@ def _plan_destination_imports(
     Returns ``(overrides, rewrites)``: *overrides* maps a 0-based destination
     line index to its new text, where "" drops the line.
     """
-    content_lines = split_lines_keepends(
-        to_path.read_bytes().decode("utf-8", errors="replace")
-    )
+    content_lines = split_lines_keepends(read_source(to_path)[0])
     overrides: dict[int, str] = {}
     rewrites: list[ImportRewrite] = []
     for ln in sorted({ref.get("line", 0) for ref in dest_refs}):
@@ -1784,10 +1789,47 @@ def _plan_destination_imports(
 # ---------------------------------------------------------------------------
 
 
+# Comment lines that count for the whole file, by language family. They stay when the first symbol moves (issue #151).
+_CODING_LINE_RE = re.compile(r"#.*?coding[:=][ \t]*([-\w.]+)")  # PEP 263; Ruby reads the same line
+_CODING_LINE_FAMILIES = frozenset({"python", "ruby"})
+_FILE_COMMENT_RES = {
+    "ruby": re.compile(r"#\s*(?:frozen_string_literal|warn_indent|shareable_constant_value|typed):"),
+    "ts": re.compile(r"//\s*@(?:ts-check|ts-nocheck|flow)\b"),
+}
+
+
+def _header_length(family: str | None, lines: list[str]) -> int:
+    """How many of *lines*, the top of a file, belong to the file and not to the symbol below them.
+
+    That is everything down to the last such line, so a licence above it stays too.
+    """
+    length = 0
+    for idx, line in enumerate(lines):
+        if not line.startswith(("#", "//")):
+            break
+        coding = _CODING_LINE_RE.match(line) if idx < 2 and family in _CODING_LINE_FAMILIES else None
+        file_comment = _FILE_COMMENT_RES.get(family or "")
+        if (
+            (idx == 0 and line.startswith("#!"))
+            or (coding and _is_encoding(coding[1]))
+            or (file_comment and file_comment.match(line))
+        ):
+            length = idx + 1
+    return length
+
+
+def _is_encoding(name: str) -> bool:
+    try:
+        codecs.lookup(name)
+    except LookupError:
+        return False
+    return True
+
+
 def _extract_span(
-    file_path: str, symbol: str,
+    file_path: str, original: str, symbol: str,
 ) -> tuple[list[str], tuple[int, int], list[str]]:
-    """Extract symbol's full AST span from file_path.
+    """Extract symbol's full AST span from *original*, the text of file_path.
 
     Returns (remaining_lines, span, extracted_lines):
         remaining_lines -- the source lines with the symbol removed
@@ -1797,14 +1839,6 @@ def _extract_span(
 
     Raises ValueError if the symbol is not found.
     """
-    path = Path(file_path)
-    original = path.read_bytes().decode("utf-8", errors="replace")
-    # A UTF-8 BOM is a file-level marker, not part of line 1's content --
-    # strip it here so it can never ride along inside `extracted` if the
-    # moved symbol happens to be the file's first one. The source file's
-    # own write-back (via _atomic_write on `remaining`) restores its BOM
-    # unconditionally, independent of which symbol was removed.
-    original = original.removeprefix("﻿")
     lines = split_lines_keepends(original)
     total = len(lines)
 
@@ -1819,6 +1853,8 @@ def _extract_span(
 
     start_idx = target.line_start - 1  # 0-indexed
     end_idx = target.line_end           # exclusive
+    if start_idx == 0:
+        start_idx = _header_length(_ext_family(Path(file_path).suffix), lines[:end_idx])
 
     # Include a single trailing blank line as separator (mirrors
     # move_symbol's behaviour).
@@ -1828,11 +1864,12 @@ def _extract_span(
     extracted = lines[start_idx:end_idx]
     remaining = lines[:start_idx] + lines[end_idx:]
 
-    return remaining, (target.line_start, target.line_end), extracted
+    return remaining, (start_idx + 1, target.line_end), extracted
 
 
 def _insert_into_destination(
     to_path: Path,
+    dst_text: str,
     extracted: list[str],
     after: str | None,
     overrides: dict[int, str] | None = None,
@@ -1847,9 +1884,6 @@ def _insert_into_destination(
     text, where "" drops the line: the imports of the moved symbol in the
     destination, planned by _plan_destination_imports.
     """
-    from ..split_join import detect_line_ending, normalize_line_endings
-
-    dst_text = to_path.read_bytes().decode("utf-8", errors="replace")
     dst_lines = split_lines_keepends(dst_text)
     total = len(dst_lines)
     # Issue 39: overrides replace lines in place, so the list keeps its length
@@ -1972,10 +2006,10 @@ def move_to_file(
     family = from_family or ""
 
     # --- Conflict check: symbol already defined in destination -----------
-    dst_lines_total = len(
-        split_lines(to_path.read_text(encoding="utf-8", errors="replace"))
-    )
-    dst_ast = get_ast_map(str(to_path), dst_lines_total)
+    # Each file is written back in the encoding it was read with (issue #149).
+    src_text, src_encoding, src_stat = read_source(from_path, return_stat=True)
+    dst_text, dst_encoding, dst_stat = read_source(to_path, return_stat=True)
+    dst_ast = get_ast_map(str(to_path), len(split_lines(dst_text)))
     if _resolve_symbol(symbol, dst_ast) is not None:
         raise ValueError(
             f"Symbol '{symbol}' already exists in {to_file} — "
@@ -1983,7 +2017,15 @@ def move_to_file(
         )
 
     # --- Extract span from source (in-memory) ----------------------------
-    remaining_src_lines, span, extracted = _extract_span(str(from_path), symbol)
+    remaining_src_lines, span, extracted = _extract_span(str(from_path), src_text, symbol)
+    # Latin-1 is only the guess for a file that is not UTF-8, so its characters are not converted.
+    same_encoding = src_encoding.removesuffix("-sig") == dst_encoding.removesuffix("-sig")
+    if not same_encoding and not "".join(extracted).isascii():
+        raise ValueError(
+            f"'{symbol}' has characters that are not ASCII, and the two files have different encodings: "
+            f"{from_file} is read as {src_encoding}, {to_file} as {dst_encoding}. "
+            "Convert one of them first. No file was changed."
+        )
 
     # --- Plan import rewrites -------------------------------------------
     # Query tldr for every reference (not just imports — on non-native
@@ -2059,19 +2101,20 @@ def move_to_file(
             ),
         )
     new_to_content, insertion_line = _insert_into_destination(
-        to_path, extracted, after, dest_overrides,
+        to_path, dst_text, extracted, after, dest_overrides,
     )
 
     rewrites: list[ImportRewrite] = list(dest_rewrites)
     skipped: list[dict] = []
-    # Staged writes for consumer files so a dry-run is a no-op.
-    staged_writes: dict[Path, str] = {}
+    # Every write is staged, so a dry-run is a no-op: content, encoding and stat of the read.
+    # The target comes first and the source last: whatever stops the writes, the symbol is never lost.
+    staged_writes: list[tuple[Path, str, str, os.stat_result]] = [(to_path, new_to_content, dst_encoding, dst_stat)]
 
     for file_str, file_refs in refs_by_file.items():
         caller_path = Path(file_str)
         try:
-            content = caller_path.read_text(encoding="utf-8", errors="replace")
-        except OSError:
+            content, encoding, stat = read_source(caller_path, return_stat=True)
+        except (OSError, UnsupportedEncodingError):
             skipped.append({"file": file_str, "reason": "read error"})
             continue
         content_lines = split_lines_keepends(content)
@@ -2132,11 +2175,19 @@ def move_to_file(
                     split=split,
                 )
             )
-            new_content_lines[ln - 1 : ln] = [new_text]
+            # The rewriters end every line with LF.
+            new_content_lines[ln - 1 : ln] = [normalize_line_endings(new_text, detect_line_ending(old_line))]
 
         if any(r for r in file_rewrites if not r.manual_review):
-            staged_writes[caller_path] = "".join(new_content_lines)
+            staged_writes.append((caller_path, "".join(new_content_lines), encoding, stat))
         rewrites.extend(file_rewrites)
+
+    staged_writes.append((from_path, "".join(remaining_src_lines), src_encoding, src_stat))
+    for path, content, encoding, _stat in staged_writes:
+        try:
+            content.encode(encoding)
+        except UnicodeEncodeError as e:
+            raise ValueError(f"{path} cannot hold its new text in {encoding}: {e}. No file was changed.") from e
 
     # --- Build plan object -----------------------------------------------
     plan = MoveToFilePlan(
@@ -2172,19 +2223,29 @@ def move_to_file(
         return plan
 
     # --- Apply writes via atomic helper ---------------------------------
-    from ..mcp.backup import BackupStore, _atomic_write
+    from ..mcp.backup import (
+        BackupStore,
+        ConcurrentModificationError,
+        _atomic_write,
+        _refuse_if_changed_on_disk,
+    )
 
     backups = BackupStore()
 
-    # Source: write the remaining lines (symbol stripped).
-    _atomic_write(from_path, "".join(remaining_src_lines), backups=backups)
-
-    # Destination: write the updated content.
-    _atomic_write(to_path, new_to_content, backups=backups)
-
-    # Consumers.
-    for caller_path, new_content in staged_writes.items():
-        _atomic_write(caller_path, new_content, backups=backups)
+    written: list[str] = []
+    try:
+        for path, _content, _encoding, stat in staged_writes:
+            _refuse_if_changed_on_disk(path, stat)
+        for path, content, encoding, stat in staged_writes:
+            _atomic_write(path, content, backups=backups, encoding=encoding, expected_stat=stat)
+            written.append(str(path))
+    except ConcurrentModificationError as e:
+        if not written:
+            raise ValueError(str(e)) from e
+        raise ValueError(
+            f"{path} changed on disk during the move and was not written, but these files were: "
+            f"{', '.join(written)}. `fastedit undo` takes each of them back."
+        ) from e
 
     plan.applied = True
     plan.message = _format_plan_message(plan, preview=False)
