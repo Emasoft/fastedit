@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import subprocess
 import sys
 
@@ -149,3 +150,18 @@ def test_the_header_of_the_file_stays(move, ext, header, comment, body, other):
     assert target.decode().strip() == f"{comment}{body}".strip()
     if ext == "py":
         compile(source, "s.py", "exec")
+
+
+@pytest.mark.parametrize("first", ["", "\n", " \t\n", "#!/usr/bin/env python\n", "# note\n", "  # note\n", "\f\n"])
+@pytest.mark.parametrize("coding", [
+    "# coding: latin-1\n", "  # coding: latin-1\n", "\t# coding=latin-1\n", "\f# coding: latin-1\n", "# -*- coding: latin-1 -*-\n",
+    "#coding:latin-1\n", "# vim: set fileencoding=latin-1 :\n",
+])
+def test_python_can_read_the_source_after_the_move(move, first, coding):
+    """Every form of the coding line that PEP 263 allows, in line 1 and in line 2."""
+    source = f"{first}{coding}def a():\n    return 1\n\n\ndef b():\n    return 'café'\n".encode("latin-1")
+    compile(source, "s.py", "exec")
+    error, result = move({"s.py": source, "t.py": b"x = 1\n"})
+    assert not error
+    assert b"def a" not in result["s.py"]
+    assert "'café'" in ast.unparse(ast.parse(result["s.py"]))

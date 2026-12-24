@@ -1804,15 +1804,16 @@ def _header_length(family: str | None, lines: list[str]) -> int:
     That is everything down to the last such line, so a licence above it stays too.
     """
     length = 0
-    for idx, line in enumerate(lines):
-        if not line.strip():
+    for idx, raw_line in enumerate(lines):
+        line = raw_line.lstrip()  # PEP 263 allows spaces, tabs and form feeds before the comment
+        if not line:
             continue
         if not line.startswith(("#", "//")):
             break
         coding = _CODING_LINE_RE.match(line) if idx < 2 and family in _CODING_LINE_FAMILIES else None
         file_comment = _FILE_COMMENT_RES.get(family or "")
         if (
-            (idx == 0 and line.startswith("#!"))
+            (idx == 0 and raw_line.startswith("#!"))
             or (coding and _is_encoding(coding[1]))
             or (file_comment and file_comment.match(line))
         ):
