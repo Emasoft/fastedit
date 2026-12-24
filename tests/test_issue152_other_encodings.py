@@ -224,7 +224,10 @@ TLDR_EXTENSIONS = """
 
 
 def test_no_file_type_that_tldr_searches_is_left_out(tmp_path):
-    """The review of pull request 160: `.scala` and 18 other types were missing."""
+    """The review of pull request 160: `.scala` and 18 other types were missing.
+
+    Every file has the same line. For some types, such as `.csv`, tldr reports no use in it, so they are not compared.
+    """
     seen = {}
     for encoding in ("utf-8", "latin-1"):
         root = tmp_path / encoding
@@ -236,6 +239,17 @@ def test_no_file_type_that_tldr_searches_is_left_out(tmp_path):
         seen[encoding] = {Path(ref["file"]).name for ref in refs}
     assert {"u.py", "u.scala", "u.pyi", "u.lua"} <= seen["utf-8"]
     assert seen["utf-8"] <= seen["latin-1"]
+
+
+def test_rename_all_changes_every_file_type_that_tldr_searches(tmp_path):
+    """Type stubs such as `.pyi` kept the old name, with exit code 0."""
+    (tmp_path / "s.py").write_text("def alpha():\n    return 1\n")
+    for extension in TLDR_EXTENSIONS.split():
+        (tmp_path / f"u.{extension}").write_text("alpha(1)\n")
+    found = {Path(ref["file"]).name for ref in check_cross_file_callers(file_path=tmp_path / "s.py", symbol="alpha", project_root=tmp_path)}
+    answer = _fastedit("rename-all", tmp_path, "alpha", "beta")
+    assert {"u.pyi", "u.scala", "u.lua", "u.rake"} <= found
+    assert {name for name in found if (tmp_path / name).read_text() != "beta(1)\n"} == set(), answer
 
 
 def test_move_to_file_rewrites_a_scala_import_in_latin_1(tmp_path, monkeypatch):

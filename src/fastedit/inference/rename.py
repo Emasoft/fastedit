@@ -169,6 +169,20 @@ def _ref_passes_filter(ref: dict) -> bool:
         return True
 
 
+# File types that `tldr references` searches although EXTENSION_TO_LANGUAGE does not have them
+# (Language::from_extension in its types.rs). A test compares both searches for every type of tldr.
+_TLDR_ONLY_EXTENSIONS = frozenset({
+    ".c++", ".cls", ".dtx", ".h++", ".ksh", ".ltx", ".lua", ".luau", ".ml", ".mli",
+    ".pyi", ".pyw", ".rake", ".scala", ".sty", ".tex", ".xsd", ".xsl", ".zsh",
+})
+
+
+def _searched_extensions() -> set[str]:
+    from ..data_gen.ast_analyzer import EXTENSION_TO_LANGUAGE
+
+    return _TLDR_ONLY_EXTENSIONS.union(EXTENSION_TO_LANGUAGE)
+
+
 def _iter_code_files(
     root: Path,
     supported_exts: set[str],
@@ -352,14 +366,6 @@ def _is_utf8(data: bytes) -> bool:
 _NEVER_SEARCHED_DIRS = frozenset({"__pycache__", "coverage", "dox", "node_modules", "target", "vendor"})
 
 
-# File types that `tldr references` searches although EXTENSION_TO_LANGUAGE does not have them
-# (Language::from_extension in its types.rs). A test compares both searches for every type of tldr.
-_TLDR_ONLY_EXTENSIONS = frozenset({
-    ".c++", ".cls", ".dtx", ".h++", ".ksh", ".ltx", ".lua", ".luau", ".ml", ".mli",
-    ".pyi", ".pyw", ".rake", ".scala", ".sty", ".tex", ".xsd", ".xsl", ".zsh",
-})
-
-
 def _is_searched_folder(name: str) -> bool:
     return not name.startswith(".") and name not in _NEVER_SEARCHED_DIRS
 
@@ -372,7 +378,7 @@ def _files_tldr_searches(root: Path):
     import os
     import subprocess
 
-    from ..data_gen.ast_analyzer import EXTENSION_TO_LANGUAGE
+    extensions = _searched_extensions()
 
     def git(*arguments: str) -> subprocess.CompletedProcess | None:
         try:
@@ -410,7 +416,7 @@ def _files_tldr_searches(root: Path):
             # git names a submodule or another repository inside this one, but not its files.
             if is_repository and _is_searched_folder(path.name):
                 yield from _files_tldr_searches(full)
-        elif path.suffix.lower() in EXTENSION_TO_LANGUAGE or path.suffix.lower() in _TLDR_ONLY_EXTENSIONS:
+        elif path.suffix.lower() in extensions:
             yield full
 
 
@@ -572,7 +578,7 @@ def do_cross_file_rename(
         old_name: Symbol name to find.
         new_name: Replacement name.
         supported_exts: File suffixes to consider (.py/.ts/...). Defaults to
-            fastedit's EXTENSION_TO_LANGUAGE keys.
+            every type that tldr finds uses in.
         ignore_dirs: Directory basenames to skip. Defaults to
             DEFAULT_IGNORE_DIRS.
         kind_filter: When set, restrict the rename to targets whose
@@ -597,8 +603,6 @@ def do_cross_file_rename(
     """
     from pathlib import Path
 
-    from ..data_gen.ast_analyzer import EXTENSION_TO_LANGUAGE
-
     if old_name == new_name:
         return {}
 
@@ -609,7 +613,7 @@ def do_cross_file_rename(
         )
 
     root = Path(root_dir)
-    exts = supported_exts if supported_exts is not None else set(EXTENSION_TO_LANGUAGE.keys())
+    exts = supported_exts if supported_exts is not None else _searched_extensions()
     ignore = ignore_dirs if ignore_dirs is not None else DEFAULT_IGNORE_DIRS
 
     # Walk once, keeping both a resolved->original map (so we can return the
