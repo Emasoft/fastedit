@@ -1,10 +1,10 @@
 ---
 trdd-id: YNV39DMX
 title: Issue 155 move-to-file turns a CRLF file into LF when it rewrites an import in it
-column: todo
+column: dev
 status: tasked
 created: 2026-12-24T02:59:59+0100
-updated: 2026-12-24T02:59:59+0100
+updated: 2026-12-24T11:01:06+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix
@@ -29,3 +29,4 @@ GitHub issue 155, https://github.com/Emasoft/fastedit/issues/155
 ## Approval log
 
 - 2026-12-24T02:59:59+0100 — MANDATE issued by main-agent@fastedit (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
+- 2026-12-24T11:01:06+0100 — column → dev by main-agent@fastedit. fixed in pull request 157
