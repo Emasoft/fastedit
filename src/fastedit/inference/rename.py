@@ -142,8 +142,12 @@ _VALID_KIND_FILTERS = frozenset({"class", "function", "method", "variable"})
 _MIN_REFERENCE_CONFIDENCE = 0.9
 
 
+# tldr returns at most this many uses and does not say when there are more (issue #158).
+TLDR_REFERENCE_LIMIT = 1_000_000
+
+
 class RenameAnalysisError(ValueError):
-    """Raised when strict rename analysis cannot establish complete references."""
+    """Raised when a strict search cannot establish complete references."""
 
 
 def _ref_passes_filter(ref: dict) -> bool:
@@ -163,6 +167,20 @@ def _ref_passes_filter(ref: dict) -> bool:
         return float(conf) >= _MIN_REFERENCE_CONFIDENCE
     except (TypeError, ValueError):
         return True
+
+
+# File types that `tldr references` searches although EXTENSION_TO_LANGUAGE does not have them
+# (Language::from_extension in its types.rs). A test compares both searches for every type of tldr.
+_TLDR_ONLY_EXTENSIONS = frozenset({
+    ".c++", ".cls", ".dtx", ".h++", ".ksh", ".ltx", ".lua", ".luau", ".ml", ".mli",
+    ".pyi", ".pyw", ".rake", ".scala", ".sty", ".tex", ".xsd", ".xsl", ".zsh",
+})
+
+
+def _searched_extensions() -> set[str]:
+    from ..data_gen.ast_analyzer import EXTENSION_TO_LANGUAGE
+
+    return _TLDR_ONLY_EXTENSIONS.union(EXTENSION_TO_LANGUAGE)
 
 
 def _iter_code_files(
@@ -230,7 +248,7 @@ def _extract_json_object(text: str) -> str:
 
 
 def _run_tldr_references(
-    old_name: str, root: Path, scope: str = "workspace", strict: bool = False,
+    old_name: str, root: Path, scope: str = "workspace", strict: bool = False, timeout: float = 60,
 ) -> dict:
     """Invoke `tldr references` and return the parsed JSON payload.
 
@@ -281,18 +299,18 @@ def _run_tldr_references(
         "--format", "json",
         "--scope", scope,
         "--min-confidence", "0.9",
-        "--limit", "10000",
+        "--limit", str(TLDR_REFERENCE_LIMIT),
     ]
     try:
         try:
             result = subprocess.run(
-                cmd, capture_output=True, text=True, timeout=60, check=False,
+                cmd, capture_output=True, text=True, timeout=timeout, check=False,
             )
         except (FileNotFoundError, subprocess.TimeoutExpired, OSError) as exc:
             if strict:
-                raise RenameAnalysisError(
-                    f"tldr references failed ({exc}); install tldr and retry"
-                ) from exc
+                hint = "; install tldr and retry" if isinstance(exc, FileNotFoundError) else ""
+                reason = f"it did not finish in {timeout:g} s" if isinstance(exc, subprocess.TimeoutExpired) else exc
+                raise RenameAnalysisError(f"tldr references failed ({reason}){hint}") from exc
             return {"references": []}
 
         if result.returncode != 0:
@@ -322,10 +340,9 @@ def _run_tldr_references(
                 raise RenameAnalysisError("tldr references field must be a list of objects")
             return {"references": []}
         truncated = data.get("truncated") is True or data.get("has_more") is True
-        if strict and (truncated or len(refs) >= 10000):
+        if strict and (truncated or len(refs) >= TLDR_REFERENCE_LIMIT):
             raise RenameAnalysisError(
-                "tldr references may be truncated at the 10000-reference limit; "
-                "narrow the rename scope before retrying"
+                f"tldr references may be truncated at the limit of {TLDR_REFERENCE_LIMIT:,} uses"
             )
         data["references"] = refs
         return data
@@ -333,6 +350,124 @@ def _run_tldr_references(
         if tmp_path is not None:
             with contextlib.suppress(OSError):
                 os.unlink(tmp_path)
+
+
+def _is_utf8(data: bytes) -> bool:
+    try:
+        data.decode("utf-8")
+    except UnicodeDecodeError:
+        return False
+    return True
+
+
+# Folders that `tldr references` skips in every project (DEFAULT_EXCLUDE_DIRS in its walker.rs), beside hidden
+# ones. It also skips build, dist, out, bin and obj, but not in a project that is mostly JavaScript. They are
+# searched here: a use too many asks for --force, a use too few deletes a function that is still called.
+_NEVER_SEARCHED_DIRS = frozenset({"__pycache__", "coverage", "dox", "node_modules", "target", "vendor"})
+
+
+def _is_searched_folder(name: str) -> bool:
+    return not name.startswith(".") and name not in _NEVER_SEARCHED_DIRS
+
+
+def _files_tldr_searches(root: Path):
+    """The code files under *root* that `tldr references` searches in workspace scope, and a few more.
+
+    A folder that cannot be opened is yielded itself: reading it fails, and that is reported.
+    """
+    import os
+    import subprocess
+
+    extensions = _searched_extensions()
+
+    def git(*arguments: str) -> subprocess.CompletedProcess | None:
+        try:
+            return subprocess.run(
+                ["git", "-C", str(root), *arguments], capture_output=True, encoding="utf-8", errors="surrogateescape", timeout=60, check=False,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            return None
+
+    listed = git("ls-files", "-z", "--cached", "--others", "--exclude-standard")
+    # A repository around *root* can ignore it as a whole: git then lists nothing, but tldr searches it.
+    ignored = git("check-ignore", "-q", "--no-index", ".")
+    if listed is not None and listed.returncode == 0 and (ignored is None or ignored.returncode != 0):
+        paths = [Path(name) for name in dict.fromkeys(listed.stdout.split("\0")) if name]
+    else:  # no git, no repository, or an ignored root
+        paths = []
+        locked: list[OSError] = []
+        for folder, subfolders, names in os.walk(root, onerror=locked.append):
+            subfolders[:] = filter(_is_searched_folder, subfolders)
+            paths += [Path(folder, name).relative_to(root) for name in names]
+        yield from (Path(error.filename) for error in locked)
+    for path in paths:
+        if not all(map(_is_searched_folder, path.parts[:-1])):
+            continue
+        full = root / path
+        try:
+            if full.is_symlink():  # tldr does not follow links, and one can lead back to the root
+                continue
+            is_folder = full.is_dir()
+            is_repository = is_folder and (full / ".git").exists()
+        except OSError:
+            yield full
+            continue
+        if is_folder:
+            # git names a submodule or another repository inside this one, but not its files.
+            if is_repository and _is_searched_folder(path.name):
+                yield from _files_tldr_searches(full)
+        elif path.suffix.lower() in extensions:
+            yield full
+
+
+def references_in_other_encodings(
+    name: str, root: Path, strict: bool = False, timeout: float = 60, unreadable: list[Path] | None = None,
+) -> list[dict]:
+    """The references to *name* in the code files under *root* that are not UTF-8.
+
+    `tldr references` leaves these files out of a workspace search without a word (issue #152), so those
+    that hold the name are searched apart, as UTF-8 copies. A UTF-16 or binary file is left out.
+    With *strict*, a path that cannot be read or a failed search raises RenameAnalysisError. Paths
+    that cannot be read go into *unreadable* instead, when it is given.
+    """
+    from ..io_utils import UnsupportedEncodingError, _decode_source_bytes
+
+    files: list[tuple[Path, str]] = []
+    for path in _files_tldr_searches(root):
+        try:
+            data = path.read_bytes()
+        except FileNotFoundError:  # git still lists a file that was deleted
+            continue
+        except OSError as exc:
+            if unreadable is not None:
+                unreadable.append(path)
+            elif strict:
+                raise RenameAnalysisError(f"{path} cannot be read: {exc}") from exc
+            continue
+        if _is_utf8(data) or name.encode("latin-1", "replace") not in data:
+            continue
+        try:
+            text, _encoding = _decode_source_bytes(data, path)
+        except UnsupportedEncodingError:
+            continue
+        files.append((path, text))
+    return _references_in_copies(name, files, strict, timeout) if files else []
+
+
+def _references_in_copies(name: str, files: list[tuple[Path, str]], strict: bool, timeout: float) -> list[dict]:
+    """The references to *name* in the texts of *files*, searched in one temporary folder."""
+    import tempfile
+
+    with tempfile.TemporaryDirectory(prefix="fastedit-references-") as folder:
+        copies = Path(folder).resolve()
+        for number, (path, text) in enumerate(files):
+            copy = copies / f"file{number}" / path.name
+            copy.parent.mkdir()
+            # A bare CR is no line end for tldr; an LF in its place keeps every position.
+            copy.write_bytes(re.sub(r"\r(?!\n)", "\n", text).encode("utf-8"))
+        found = _run_tldr_references(name, copies, strict=strict, timeout=timeout)["references"]
+        numbers = [int(Path(ref["file"]).resolve().relative_to(copies).parts[0].removeprefix("file")) for ref in found]
+    return [{**ref, "file": str(files[number][0])} for ref, number in zip(found, numbers, strict=True)]
 
 
 def _tldr_col_to_byte_offset(line_bytes: bytes, col_1_indexed: int) -> int:
@@ -443,7 +578,7 @@ def do_cross_file_rename(
         old_name: Symbol name to find.
         new_name: Replacement name.
         supported_exts: File suffixes to consider (.py/.ts/...). Defaults to
-            fastedit's EXTENSION_TO_LANGUAGE keys.
+            every type that tldr finds uses in.
         ignore_dirs: Directory basenames to skip. Defaults to
             DEFAULT_IGNORE_DIRS.
         kind_filter: When set, restrict the rename to targets whose
@@ -468,8 +603,6 @@ def do_cross_file_rename(
     """
     from pathlib import Path
 
-    from ..data_gen.ast_analyzer import EXTENSION_TO_LANGUAGE
-
     if old_name == new_name:
         return {}
 
@@ -480,7 +613,7 @@ def do_cross_file_rename(
         )
 
     root = Path(root_dir)
-    exts = supported_exts if supported_exts is not None else set(EXTENSION_TO_LANGUAGE.keys())
+    exts = supported_exts if supported_exts is not None else _searched_extensions()
     ignore = ignore_dirs if ignore_dirs is not None else DEFAULT_IGNORE_DIRS
 
     # Walk once, keeping both a resolved->original map (so we can return the
