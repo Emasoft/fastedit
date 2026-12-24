@@ -119,8 +119,9 @@ def plan_symbol_rename(root, definition_file, qualified_symbol, new_name):
             raw = path.read_bytes()
             if current_stat != read_stat:
                 raise BatchRenameError(f"file changed during planning: {path}")
-            parsed = get_ast_map_from_source(content, str(path))
-            if not parsed:
+            # A file with only a call, or of a type without a grammar here, has no symbols before the rename either.
+            old_text = raw.decode(plan.encodings[path])
+            if get_ast_map_from_source(old_text, str(path)) and not get_ast_map_from_source(content, str(path)):
                 raise BatchRenameError(f"renamed file did not parse: {path}")
         except OSError as exc:
             raise BatchRenameError(f"cannot validate planned file {path}: {exc}") from exc
