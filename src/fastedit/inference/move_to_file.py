@@ -61,6 +61,13 @@ from .ast_utils import (
     _resolve_symbol,
     get_ast_map,
 )
+from .file_named_imports import (
+    leads_to,
+    names_go_folder,
+    needs_review,
+    nothing_is_left,
+    path_for,
+)
 from .rename import _run_tldr_references, references_in_other_encodings
 
 # ---------------------------------------------------------------------------
@@ -289,10 +296,8 @@ def _scan_file_named_imports(
     ``kind="import"``) for each import line that names the source
     file's basename or stem.
 
-    Returns an empty list on read failures. This is intentionally
-    conservative — we only match the basename (not arbitrary path
-    substrings), so a rename of ``helpers/a.c`` to ``b.c`` won't touch
-    an unrelated ``#include "somewhere/a.c"`` in a different dir.
+    Returns an empty list on read failures. Only an import whose path leads
+    to ``from_file`` counts, not one of another file with the same name.
     """
     exts_by_family = {
         "ruby": _RUBY_EXTS,
@@ -304,21 +309,6 @@ def _scan_file_named_imports(
     exts = exts_by_family.get(family)
     if exts is None:
         return []
-
-    stem = from_file.stem
-    # Match any import line that contains the stem or basename as a
-    # quoted / bracketed substring. The per-family regex below is
-    # intentionally loose — we're already filtering by ``_is_import_
-    # line_for``, which catches the import keyword.
-    # Match quoted or bracketed path ending in the stem with optional
-    # extension. We build the regex from three pieces to avoid mixing
-    # ``"`` and ``\'`` inside a single raw string.
-    _open = '[\"\'<]'
-    _close = '[\"\'>]'
-    _prefix = '(?:[^\"\'<>]*/)?'
-    needle_re = re.compile(
-        _open + _prefix + re.escape(stem) + r"(?:\.[A-Za-z0-9]+)?" + _close
-    )
 
     out: list[dict] = []
     try:
@@ -344,7 +334,7 @@ def _scan_file_named_imports(
             stripped = line.strip()
             if not _is_import_line_for(family, stripped):
                 continue
-            if not needle_re.search(line):
+            if not leads_to(family, line, path, from_file, root):
                 continue
             out.append({
                 "file": str(path),
@@ -1804,6 +1794,31 @@ def _extract_span(
     return remaining, (start_idx + 1, target.line_end), extracted
 
 
+def _split_by_use(
+    family: str, refs_by_file: dict[str, list[dict]], uses: dict[Path, dict], from_path: Path, to_path: Path,
+) -> tuple[dict[str, list[dict]], list[ImportRewrite]]:
+    """For a source that keeps other symbols: the importing files that use the moved one, and the users to review.
+
+    A file can use the symbol without an import that leads to the source, for example through a third
+    file. Nothing can be added there, so it is named. In C and C++ that is normal for a ``.c`` file,
+    whose functions are declared in a header, and in Go for a file of the same package.
+    """
+    imported = {Path(name).resolve(): name for name in refs_by_file}
+    kept = {name: refs_by_file[name] for path, name in imported.items() if path in uses}
+    if family in ("c", "cpp") and not from_path.suffix.lower().startswith(".h"):
+        return kept, []
+    if family == "go" and from_path.resolve().parent == to_path.resolve().parent:
+        return {}, []
+    review = [
+        ImportRewrite(
+            file=ref["file"], line=ref.get("line", 0), old_import=(ref.get("context") or "").strip(), new_import="", manual_review=True,
+            reason=f"uses the moved symbol without an import that leads to {from_path.name}",
+        )
+        for path, ref in uses.items() if path not in imported and path not in (from_path.resolve(), to_path.resolve())
+    ]
+    return kept, review
+
+
 def _insert_into_destination(
     to_path: Path,
     dst_text: str,
@@ -1970,9 +1985,15 @@ def move_to_file(
     # import-shaped lines with the per-family text matcher.
     # Without the ``--kinds import`` filter: for some languages tldr calls an import "other".
     # Strict: a failed search would read as "no consumers" and leave their imports broken (issue #158).
-    # Imports that name the file are found without tldr, by _scan_file_named_imports.
+    # Imports that name the file are found without tldr, by _scan_file_named_imports. But when something is
+    # left in the source, only tldr knows which files use the moved symbol (issue #159).
+    file_named = family in _FILE_NAMED_IMPORT_FAMILIES
+    something_left = file_named and not nothing_is_left(family, remaining_src_lines, _is_import_line_for)
+    same_folder = from_path.resolve().parent == to_path.resolve().parent
+    if family == "go" and not same_folder:  # the calls name the package, whose other files can still be in use
+        something_left = True
     unreadable: list[Path] = []
-    search = {"strict": family not in _FILE_NAMED_IMPORT_FAMILIES, "timeout": _SEARCH_TIMEOUT_S}
+    search = {"strict": something_left or not file_named, "timeout": _SEARCH_TIMEOUT_S}
     raw_refs = _run_tldr_references(symbol, root, **search)["references"]
     raw_refs += references_in_other_encodings(symbol, root, **search, unreadable=unreadable)
     import_refs = _filter_refs_to_imports(raw_refs, family)
@@ -1981,14 +2002,21 @@ def move_to_file(
     # go, lua, c/cpp — tldr won't find the import line via the symbol
     # name. Scan consumer files directly for import-shaped lines that
     # mention the source file's basename.
-    if family in _FILE_NAMED_IMPORT_FAMILIES:
-        file_named = _scan_file_named_imports(family, from_path, root)
+    uses: dict[Path, dict] = {}  # the first use in each file, for the files that need an import of the target
+    if file_named:
+        import_ids = {id(ref) for ref in import_refs}
+        for ref in raw_refs:
+            if ref.get("file") and ref.get("kind") != "definition" and id(ref) not in import_ids:
+                uses.setdefault(Path(ref["file"]).resolve(), ref)
+        scanned = _scan_file_named_imports(family, from_path, root)
+        if family == "go" and same_folder:  # an import of the package stays right
+            scanned = [r for r in scanned if not names_go_folder(r["context"], Path(r["file"]), from_path)]
         # Dedupe against any hits tldr already produced.
         seen: set[tuple[str, int]] = {
             (r.get("file"), r.get("line"))
             for r in import_refs
         }
-        for r in file_named:
+        for r in scanned:
             key = (r.get("file"), r.get("line"))
             if key in seen:
                 continue
@@ -2047,6 +2075,9 @@ def move_to_file(
         to_path, dst_text, extracted, after, dest_overrides,
     )
 
+    if something_left:
+        refs_by_file, without_import = _split_by_use(family, refs_by_file, uses, from_path, to_path)
+        dest_rewrites += without_import
     rewrites: list[ImportRewrite] = list(dest_rewrites)
     skipped: list[dict] = []
     # Every write is staged, so a dry-run is a no-op: content, encoding and stat of the read.
@@ -2093,9 +2124,22 @@ def move_to_file(
         file_rewrites: list[ImportRewrite] = []
         for ln in lines_to_rewrite:
             old_line = new_content_lines[ln - 1]
-            new_text, split, reason = _rewrite_line_for_family(
-                family, old_line, symbol, specifier,
-            )
+            path = specifier
+            reason = needs_review(family, old_line) if something_left else ""
+            if family in _FILE_NAMED_IMPORT_FAMILIES and family != "go":
+                path = path_for(family, old_line, caller_path, from_path, to_path)
+                reason = reason or ("" if path else "the target is outside the folder that this path starts from")
+            new_text, split = None, False
+            if not reason:
+                new_text, split, reason = _rewrite_line_for_family(family, old_line, symbol, path)
+            if new_text is not None and something_left:
+                if any(
+                    _is_import_line_for(family, line.strip()) and leads_to(family, line, caller_path, to_path, root)
+                    for line in content_lines
+                ):
+                    continue
+                # The rest of the source is still needed, so the old import stays above the new one.
+                new_text, split = old_line.rstrip("\r\n") + "\n" + new_text, True
             if new_text is None:
                 file_rewrites.append(
                     ImportRewrite(

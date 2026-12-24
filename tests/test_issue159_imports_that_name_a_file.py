@@ -1,0 +1,175 @@
+"""Issue 159: move-to-file and imports that name a file: Ruby, Lua, Go, C and C++."""
+
+from __future__ import annotations
+
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from fastedit.inference.move_to_file import move_to_file
+
+pytestmark = pytest.mark.skipif(shutil.which("tldr") is None, reason="needs tldr")
+FORMS = {
+    "rb": ("def {}\n  {}\nend\n", "require_relative '{}'\n", "\nputs {}\n", ["ruby", "u.rb"]),
+    "lua": ("function {}()\n  return {}\nend\n", "require \"{}\"\n", "\nprint({}())\n", ["luajit" if shutil.which("lua") is None else "lua", "u.lua"]),
+    "c": ("int {}(void) {{\n  return {};\n}}\n", "#include \"{}.c\"\n", "\nint main(void) {{\n  return {}();\n}}\n", ["cc", "-Werror=implicit-function-declaration", "u.c", "-o", "u"]),
+    "cpp": ("int {}() {{\n  return {};\n}}\n", "#include \"{}.cpp\"\n", "\nint main() {{\n  return {}();\n}}\n", ["c++", "u.cpp", "-o", "u"]),
+}
+
+
+@pytest.fixture
+def move(tmp_path, monkeypatch):
+    monkeypatch.setenv("FASTEDIT_BACKUP_DIR", str(tmp_path / "backups"))
+    root = tmp_path / "project"
+    root.mkdir()
+
+    def run(files, source, target, symbol="a"):
+        for name, text in files.items():
+            (root / name).parent.mkdir(parents=True, exist_ok=True)
+            (root / name).write_text(text)
+        plan = move_to_file(symbol, str(root / source), str(root / target), None, root)
+        review = [(Path(entry["file"]).name, entry["reason"]) for entry in plan.import_rewrites if entry["manual_review"]]
+        return {name: (root / name).read_text() for name in files}, review
+
+    return run
+
+
+def _value(root, command):
+    """What the program gives: printed by Ruby and Lua, the exit code of the compiled C and C++."""
+    if shutil.which(command[0]) is None:
+        pytest.skip(f"{command[0]} is not installed; the text was compared")
+    done = subprocess.run(command, cwd=root, capture_output=True, text=True, timeout=120, check=False)
+    assert done.returncode == 0, done.stderr
+    if "-o" in command:
+        return subprocess.run([root / "u"], cwd=root, timeout=120, check=False).returncode
+    return int(done.stdout)
+
+
+@pytest.mark.parametrize("ext", FORMS)
+@pytest.mark.parametrize("used", ["a", "b"])
+def test_a_source_that_keeps_another_function(move, tmp_path, ext, used):
+    form, load, body, command = FORMS[ext]
+    user = load.format("s") + body.format(used)
+    files = {f"s.{ext}": form.format("a", 1) + "\n" + form.format("b", 2), f"t.{ext}": form.format("x", 3), f"u.{ext}": user}
+    result, review = move(files, f"s.{ext}", f"t.{ext}")
+    assert result[f"u.{ext}"] == (user if used == "b" else load.format("s") + load.format("t") + body.format("a"))
+    assert not review
+    assert _value(tmp_path / "project", command) == {"a": 1, "b": 2}[used]
+
+
+@pytest.mark.parametrize("ext", FORMS)
+def test_a_source_with_nothing_left_is_replaced(move, tmp_path, ext):
+    form, load, body, command = FORMS[ext]
+    files = {f"s.{ext}": form.format("a", 1), f"t.{ext}": form.format("x", 3), f"u.{ext}": load.format("s") + body.format("a")}
+    result, _review = move(files, f"s.{ext}", f"t.{ext}")
+    assert result[f"u.{ext}"] == load.format("t") + body.format("a")
+    assert _value(tmp_path / "project", command) == 1
+
+
+@pytest.mark.parametrize("ext", FORMS)
+def test_an_import_left_in_the_source_is_something(move, tmp_path, ext):
+    """The importing file gets `h` only through the source."""
+    form, load, body, command = FORMS[ext]
+    files = {
+        f"h.{ext}": form.format("h", 5), f"s.{ext}": load.format("h") + "\n" + form.format("a", 1), f"t.{ext}": form.format("x", 3),
+        f"u.{ext}": load.format("s") + body.format("h"),
+    }
+    result, _review = move(files, f"s.{ext}", f"t.{ext}")
+    assert result[f"u.{ext}"] == files[f"u.{ext}"]
+    assert _value(tmp_path / "project", command) == 5
+
+
+def test_a_ruby_load_keeps_its_extension(move, tmp_path):
+    files = {"s.rb": "def a\n  1\nend\n", "t.rb": "def x\n  3\nend\n", "u.rb": "load 's.rb'\n\nputs a\n"}
+    assert move(files, "s.rb", "t.rb")[0]["u.rb"] == "load 't.rb'\n\nputs a\n"
+    assert _value(tmp_path / "project", ["ruby", "u.rb"]) == 1
+
+
+@pytest.mark.parametrize("ext", FORMS)
+def test_a_second_import_of_the_target_is_not_added(move, ext):
+    form, load, body, _command = FORMS[ext]
+    user = load.format("t") + load.format("s") + body.format("a")
+    files = {f"s.{ext}": form.format("a", 1) + "\n" + form.format("b", 2), f"t.{ext}": form.format("x", 3), f"u.{ext}": user}
+    assert move(files, f"s.{ext}", f"t.{ext}")[0][f"u.{ext}"] == user
+
+
+@pytest.mark.parametrize("left", ["#define SIZE 3", "/* size */ int SIZE = 3;", "/*\n * size\n */ int SIZE = 3;"])
+def test_a_macro_or_a_variable_is_something_left(move, left):
+    user = '#include "s.c"\n\nint x(void) {\n  return SIZE;\n}\n'
+    files = {"s.c": left + "\n\nint a(void) {\n  return 1;\n}\n", "t.c": "int y(void) {\n  return 3;\n}\n", "u.c": user}
+    assert move(files, "s.c", "t.c")[0]["u.c"] == user
+
+
+@pytest.mark.parametrize(("ext", "user", "line"), [
+    ("rb", "other/s", "require_relative '{}'\n"), ("c", "other/s.c", '#include "{}"\n'), ("lua", "other.s", 'require "{}"\n'),
+])
+def test_an_import_of_another_file_with_the_same_name_stays(move, ext, user, line):
+    form = FORMS[ext][0]
+    files = {f"s.{ext}": form.format("a", 1), f"t.{ext}": form.format("x", 3), f"other/s.{ext}": form.format("b", 2), f"u.{ext}": line.format(user)}
+    result, _review = move(files, f"s.{ext}", f"t.{ext}")
+    assert result[f"u.{ext}"] == files[f"u.{ext}"]
+
+
+def test_a_header_keeps_the_declaration(move):
+    user = '#include "s.h"\n\nint main(void) {\n  return a();\n}\n'
+    files = {"s.h": "int a(void);\n", "s.c": '#include "s.h"\n\nint a(void) {\n  return 1;\n}\n', "t.c": "int x(void) {\n  return 3;\n}\n", "u.c": user}
+    result, review = move(files, "s.c", "t.c")
+    assert result["u.c"] == user
+    assert not review
+
+
+def test_a_use_through_a_third_file_is_named(move):
+    files = {
+        "s.rb": "def a\n  1\nend\n\ndef b\n  2\nend\n", "t.rb": "def x\n  3\nend\n", "m.rb": "require_relative 's'\n", "u.rb": "require_relative 'm'\n\nputs a\n",
+    }
+    result, review = move(files, "s.rb", "t.rb")
+    assert (result["m.rb"], result["u.rb"]) == (files["m.rb"], files["u.rb"])
+    assert review == [("u.rb", "uses the moved symbol without an import that leads to s.rb")]
+
+
+def test_calls_that_name_the_module_are_named(move):
+    user = 'local m = require "s"\n\nprint(m.a())\n'
+    files = {"s.lua": FORMS["lua"][0].format("a", 1) + "\n" + FORMS["lua"][0].format("b", 2), "t.lua": FORMS["lua"][0].format("x", 3), "u.lua": user}
+    result, review = move(files, "s.lua", "t.lua")
+    assert result["u.lua"] == user
+    assert review == [("u.lua", "the calls name the module")]
+
+
+def test_a_go_import_names_a_folder(move):
+    files = {
+        "p/s.go": "package p\n\nfunc A() int {\n\treturn 1\n}\n", "p/o.go": "package p\n\nfunc B() int {\n\treturn 2\n}\n",
+        "q/t.go": "package q\n\nfunc X() int {\n\treturn 3\n}\n",
+        "u.go": 'package main\n\nimport "example/p"\n\nfunc main() {\n\tprintln(p.A())\n}\n', "v.go": 'package main\n\nimport "example/p"\n\nfunc v() {\n\tprintln(p.B())\n}\n',
+        "w.go": 'package main\n\nimport "example/s"\n',
+    }
+    result, review = move(files, "p/s.go", "q/t.go", "A")
+    assert [result[name] for name in ("u.go", "v.go", "w.go")] == [files[name] for name in ("u.go", "v.go", "w.go")]
+    assert review == [("u.go", "the calls name the package")]
+
+
+def test_a_go_move_inside_a_package_changes_no_import(move):
+    files = {
+        "p/s.go": "package p\n\nfunc A() int {\n\treturn 1\n}\n", "p/t.go": "package p\n\nfunc X() int {\n\treturn 3\n}\n",
+        "u.go": 'package main\n\nimport "example/p"\n\nfunc main() {\n\tprintln(p.A())\n}\n',
+    }
+    result, review = move(files, "p/s.go", "p/t.go", "A")
+    assert result["u.go"] == files["u.go"]
+    assert not review
+
+
+@pytest.mark.parametrize(("family", "line", "caller", "source", "leads", "new"), [
+    ("ruby", "require_relative 's'", "lib/u.rb", "lib/s.rb", True, "../t"), ("ruby", "require_relative '../lib/s.rb'", "bin/u.rb", "lib/s.rb", True, "../t.rb"),
+    ("ruby", "require_relative 's'", "u.rb", "lib/s.rb", False, None), ("ruby", "require 's'", "u.rb", "lib/s.rb", True, None),
+    ("ruby", "require 'lib/s'", "u.rb", "lib/s.rb", True, "t"), ("lua", 'require "lib.s"', "u.lua", "lib/s.lua", True, "t"),
+    ("lua", 'require "s"', "u.lua", "lib/s.lua", True, None), ("c", '#include "lib/s.h"', "u.c", "lib/s.h", True, "t.h"),
+    ("c", '#include "s.h"', "u.c", "lib/s.h", True, None), ("c", '#include "s.h"', "u.c", "lib/s.c", False, None),
+])
+def test_the_path_of_an_import(tmp_path, family, line, caller, source, leads, new):
+    from fastedit.inference.file_named_imports import leads_to, path_for
+
+    target = tmp_path / f"t{Path(source).suffix}"
+    assert leads_to(family, line, tmp_path / caller, tmp_path / source, tmp_path) is leads
+    if leads:
+        assert path_for(family, line, tmp_path / caller, tmp_path / source, target) == new
