@@ -4,7 +4,7 @@ title: Issue 149 move-to-file destroys every non-ASCII character of a Latin-1 fi
 column: todo
 status: tasked
 created: 2026-12-24T02:35:26+0100
-updated: 2026-12-24T02:35:26+0100
+updated: 2026-12-24T02:36:58+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix
@@ -25,6 +25,7 @@ GitHub issue 149, https://github.com/Emasoft/fastedit/issues/149
 - [ ] The examples of the issue give the expected result, on the command line and through the MCP tool.
 - [ ] A test fails on the code before the change and passes after it.
 - [ ] The full suite is green and the issue is closed by its own pull request.
+- [ ] A file that uses the moved symbol and is not UTF-8 is found, or the answer names it. Cause: tldr references leaves such files out.
 
 ## Approval log
 
