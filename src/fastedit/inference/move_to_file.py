@@ -62,6 +62,7 @@ from .ast_utils import (
     get_ast_map,
 )
 from .file_named_imports import (
+    conditions,
     leads_to,
     names_go_folder,
     needs_review,
@@ -1794,6 +1795,23 @@ def _extract_span(
     return remaining, (start_idx + 1, target.line_end), extracted
 
 
+def _has_import_of_target(
+    family: str, lines: list[str], source_line: int, first_use: int | None, caller: Path, to_path: Path, root: Path,
+) -> bool:
+    """Whether *lines* import the target wherever the import in *source_line* (0-based) holds, so that no second one is needed.
+
+    An import under a condition only does under the same one, and in C and C++ only above the first use.
+    """
+    stands_under = conditions(family, lines)
+    for number, line in enumerate(lines):
+        if not _is_import_line_for(family, line.strip()) or not leads_to(family, line, caller, to_path, root):
+            continue
+        covers = stands_under[source_line][:len(stands_under[number])] == stands_under[number]
+        if covers and (family not in ("c", "cpp") or first_use is None or number < first_use):
+            return True
+    return False
+
+
 def _split_by_use(
     family: str, refs_by_file: dict[str, list[dict]], uses: dict[Path, dict], from_path: Path, to_path: Path,
 ) -> tuple[dict[str, list[dict]], list[ImportRewrite]]:
@@ -2132,8 +2150,8 @@ def move_to_file(
             new_text, split = None, False
             if not reason:
                 new_text, split, reason = _rewrite_line_for_family(family, old_line, symbol, path)
-            has_target = file_named and new_text is not None and any(
-                _is_import_line_for(family, line.strip()) and leads_to(family, line, caller_path, to_path, root) for line in content_lines
+            has_target = file_named and new_text is not None and _has_import_of_target(
+                family, content_lines, ln - 1, uses.get(caller_path.resolve(), {}).get("line"), caller_path, to_path, root,
             )
             if has_target and something_left:
                 continue

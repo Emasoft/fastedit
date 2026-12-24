@@ -53,6 +53,12 @@ def _parts(family: str, line: str) -> list[str] | None:
     return [part for part in path.split("/") if part]
 
 
+def _absolute(line: str) -> Path | None:
+    """The path of an import *line* that starts at the root of the disk."""
+    match = _QUOTED_PATH_RE.search(line)
+    return Path(os.path.normpath(match[1])) if match and match[1].startswith("/") else None
+
+
 def _is_relative(family: str, line: str, parts: list[str]) -> bool:
     return parts[0] in (".", "..") or (family == "ruby" and "require_relative" in line)
 
@@ -71,6 +77,9 @@ def leads_to(family: str, line: str, caller: Path, file: Path, root: Path) -> bo
     if not parts:
         return False
     wanted = _without_extension(family, file.resolve())
+    absolute = _absolute(line)
+    if absolute is not None:
+        return _without_extension(family, absolute.resolve()) == wanted
     beside = Path(os.path.normpath(caller.resolve().parent.joinpath(*parts)))
     if _is_relative(family, line, parts):
         return beside == wanted or (family == "go" and beside == wanted.parent)
@@ -95,6 +104,8 @@ def path_for(family: str, line: str, caller: Path, source: Path, target: Path) -
     written = match[1] if match else ""
     extension = ".rb" if family == "ruby" and written.endswith(".rb") else ""  # `load` needs it
     wanted, new = (_without_extension(family, path.resolve()) for path in (source, target))
+    if _absolute(line) is not None:
+        return new.as_posix() + extension
     beside = Path(os.path.normpath(caller.resolve().parent.joinpath(*parts)))
     if _is_relative(family, line, parts) or (family in ("c", "cpp") and beside == wanted):
         return Path(os.path.relpath(new, caller.resolve().parent)).as_posix() + extension
@@ -103,6 +114,28 @@ def path_for(family: str, line: str, caller: Path, source: Path, target: Path) -
         return None
     relative = new.relative_to(folder).as_posix()
     return relative.replace("/", ".") if family == "lua" and "/" not in written else relative + extension
+
+
+def conditions(family: str, lines: list[str]) -> list[tuple[int, ...]]:
+    """For each line, the lines that open the conditions it stands under, the outermost first.
+
+    In C and C++ these are the branches of the preprocessor. In the other families an indented import, or
+    one with something behind it (``require 't' if X``), counts as standing under a condition of its own.
+    """
+    stack: list[int] = []
+    result = []
+    for number, line in enumerate(lines):
+        if family not in ("c", "cpp"):
+            alone = not line[:1].isspace() and re.search(r"""["']\)?\s*$""", line)
+            result.append(() if alone else (number,))
+            continue
+        directive = re.match(r"\s*#\s*(if|elif|else|endif)", line)
+        if directive and directive[1] != "if" and stack:
+            stack.pop()
+        if directive and directive[1] != "endif":
+            stack.append(number)
+        result.append(tuple(stack))
+    return result
 
 
 def needs_review(family: str, line: str) -> str:

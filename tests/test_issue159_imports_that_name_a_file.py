@@ -28,6 +28,7 @@ def move(tmp_path, monkeypatch):
     monkeypatch.setenv("FASTEDIT_BACKUP_DIR", str(tmp_path / "backups"))
     root = tmp_path / "project"
     root.mkdir()
+    subprocess.run(["git", "init", "-q", str(root)], check=True, timeout=60)  # else the command line searches the folders above
 
     def run(files, source, target, symbol="a"):
         for name, text in files.items():
@@ -90,6 +91,47 @@ def test_an_import_of_the_target_is_not_doubled_when_nothing_is_left(move, tmp_p
     form, load, body, command = FORMS[ext]
     files = {f"s.{ext}": form.format("a", 1), f"t.{ext}": form.format("x", 3), f"u.{ext}": load.format("t") + load.format("s") + body.format("a")}
     assert move(files, f"s.{ext}", f"t.{ext}")[0][f"u.{ext}"] == load.format("t") + body.format("a")
+    assert _value(tmp_path / "project", command) == 1
+
+
+A_H, B_H, X_H = ("static int a(void) {\n  return 1;\n}\n", "static int b(void) {\n  return 2;\n}\n", "static int x(void) {\n  return 3;\n}\n")
+MAIN = "\nint main(void) {\n  return a();\n}\n"
+
+
+@pytest.mark.parametrize("keeps", [True, False], ids=["something left", "nothing left"])
+@pytest.mark.parametrize(("includes", "expected_left", "expected_empty"), [
+    ('#include "s.h"\n#if FEATURE\n#include "t.h"\n#endif\n', '#include "s.h"\n#include "t.h"\n#if FEATURE\n#include "t.h"\n#endif\n',
+     '#include "t.h"\n#if FEATURE\n#include "t.h"\n#endif\n'),
+    ('#if FEATURE\n#include "t.h"\n#else\n#include "s.h"\n#endif\n', '#if FEATURE\n#include "t.h"\n#else\n#include "s.h"\n#include "t.h"\n#endif\n',
+     '#if FEATURE\n#include "t.h"\n#else\n#include "t.h"\n#endif\n'),
+    ('#include "t.h"\n#if !FEATURE\n#include "s.h"\n#endif\n', '#include "t.h"\n#if !FEATURE\n#include "s.h"\n#endif\n', '#include "t.h"\n#if !FEATURE\n#endif\n'),
+], ids=["target under a condition", "other branch", "source under a condition"])
+def test_an_include_under_a_condition_is_not_enough(move, tmp_path, keeps, includes, expected_left, expected_empty):
+    """The review of pull request 164."""
+    files = {"s.h": A_H + ("\n" + B_H if keeps else ""), "t.h": X_H, "u.c": includes + MAIN}
+    assert move(files, "s.h", "t.h")[0]["u.c"] == (expected_left if keeps else expected_empty) + MAIN
+    assert _value(tmp_path / "project", ["cc", "-Werror=implicit-function-declaration", "u.c", "-o", "u"]) == 1
+
+
+def test_an_include_of_the_target_below_the_first_use_is_not_enough(move, tmp_path):
+    files = {"s.h": A_H + "\n" + B_H, "t.h": "#pragma once\n" + X_H, "u.c": '#include "s.h"\n' + MAIN + '\n#include "t.h"\n'}
+    assert move(files, "s.h", "t.h")[0]["u.c"] == '#include "s.h"\n#include "t.h"\n' + MAIN + '\n#include "t.h"\n'
+    assert _value(tmp_path / "project", ["cc", "-Werror=implicit-function-declaration", "u.c", "-o", "u"]) == 1
+
+
+def test_a_ruby_require_with_a_condition_is_not_enough(move, tmp_path):
+    files = {"s.rb": "def a\n  1\nend\n", "t.rb": "def x\n  3\nend\n", "u.rb": "require_relative 't' if ENV['FEATURE']\nrequire_relative 's'\n\nputs a\n"}
+    assert move(files, "s.rb", "t.rb")[0]["u.rb"] == "require_relative 't' if ENV['FEATURE']\nrequire_relative 't'\n\nputs a\n"
+    assert _value(tmp_path / "project", ["ruby", "u.rb"]) == 1
+
+
+@pytest.mark.parametrize("ext", ["c", "rb"])
+def test_an_absolute_path_stays_absolute(move, tmp_path, ext):
+    form, _load, body, command = FORMS[ext]
+    folder = (tmp_path / "project").resolve()
+    line = '#include "{}/{}.c"\n' if ext == "c" else "require '{}/{}.rb'\n"
+    files = {f"s.{ext}": form.format("a", 1), f"t.{ext}": form.format("x", 3), f"u.{ext}": line.format(folder, "s") + body.format("a")}
+    assert move(files, f"s.{ext}", f"t.{ext}")[0][f"u.{ext}"] == line.format(folder, "t") + body.format("a")
     assert _value(tmp_path / "project", command) == 1
 
 
