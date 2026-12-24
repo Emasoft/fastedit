@@ -164,7 +164,7 @@ def test_more_uses_than_one_search_of_tldr_returns(tmp_path):
 
 
 @pytest.mark.skipif(sys.platform == "win32" or not hasattr(os, "geteuid") or os.geteuid() == 0, reason="needs a folder that is really locked")
-@pytest.mark.parametrize("git", [True, False])
+@pytest.mark.parametrize("git", [True, False, "submodule"])
 def test_a_locked_folder_is_not_taken_for_no_callers(tmp_path, git):
     locked = tmp_path / "locked"
     locked.mkdir()
@@ -172,7 +172,8 @@ def test_a_locked_folder_is_not_taken_for_no_callers(tmp_path, git):
     (locked / "u.py").write_bytes(USER.encode("latin-1"))
     if git:
         _repository(tmp_path)
-        subprocess.run(["git", "-C", str(tmp_path), "add", "locked/u.py"], check=True, timeout=60)
+        entry = ["add", "locked/u.py"] if git is True else ["update-index", "--add", "--cacheinfo", f"160000,{'1' * 40},locked"]
+        subprocess.run(["git", "-C", str(tmp_path), *entry], check=True, timeout=60)
     locked.chmod(0)
     try:
         with pytest.raises(CallerSearchFailed, match="locked"):

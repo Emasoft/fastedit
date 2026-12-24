@@ -391,11 +391,13 @@ def _files_tldr_searches(root: Path):
             if full.is_symlink():  # tldr does not follow links, and one can lead back to the root
                 continue
             is_folder = full.is_dir()
+            is_repository = is_folder and (full / ".git").exists()
         except OSError:
-            is_folder = False
+            yield full
+            continue
         if is_folder:
             # git names a submodule or another repository inside this one, but not its files.
-            if _is_searched_folder(path.name) and (full / ".git").exists():
+            if is_repository and _is_searched_folder(path.name):
                 yield from _files_tldr_searches(full)
         elif path.suffix.lower() in EXTENSION_TO_LANGUAGE:
             yield full
@@ -428,9 +430,9 @@ def references_in_other_encodings(name: str, root: Path, strict: bool = False) -
             text, _encoding = _decode_source_bytes(data, path)
         except UnsupportedEncodingError:
             continue
-        # A search ends at 10,000 hits. No file has more hits than places with the name.
+        # A search ends at 10,000 hits. A place with the name can give two, a definition and a use.
         places = text.count(name)
-        if group and in_group + places >= 10_000:
+        if group and in_group + places >= 5_000:
             found += _references_in_copies(name, group, strict)
             group, in_group = [], 0
         group.append((path, text))
