@@ -4,7 +4,7 @@ title: Issue 150 rename-all and fast_rename say a symbol does not occur when the
 column: todo
 status: tasked
 created: 2026-12-24T02:35:27+0100
-updated: 2026-12-24T02:35:27+0100
+updated: 2026-12-24T03:16:12+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix
@@ -29,3 +29,7 @@ GitHub issue 150, https://github.com/Emasoft/fastedit/issues/150
 ## Approval log
 
 - 2026-12-24T02:35:27+0100 — MANDATE issued by main-agent@fastedit (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
+
+## STATE — 2026-12-24
+
+- Plan: the helper of issue 152 finds the uses. The rename then works on the decoded text and writes the encoding of the file back. A new name that the encoding does not have is refused.

@@ -4,7 +4,7 @@ title: Issue 152 delete does not see a caller in a Latin-1 file and deletes the 
 column: todo
 status: tasked
 created: 2026-12-24T02:49:12+0100
-updated: 2026-12-24T02:49:12+0100
+updated: 2026-12-24T03:16:09+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix
@@ -25,7 +25,13 @@ GitHub issue 152, https://github.com/Emasoft/fastedit/issues/152
 - [ ] The examples of the issue give the expected result, on the command line and through the MCP tool.
 - [ ] A test fails on the code before the change and passes after it.
 - [ ] The full suite is green and the issue is closed by its own pull request.
+- [ ] move-to-file uses the same search and misses imports in such files, so the same remedy covers it.
 
 ## Approval log
 
 - 2026-12-24T02:49:12+0100 — MANDATE issued by main-agent@fastedit (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
+- 2026-12-24T03:16:52+0100 — plan recorded in the STATE block by main-agent@fastedit; no approval needed.
+
+## STATE — 2026-12-24
+
+- Plan: one helper finds the uses of a symbol in code files that are not UTF-8 and hold its name. tldr gets a temporary UTF-8 copy of each such file with --scope file, as _run_tldr_references already does for bare CR, and the hits get the real path back. Tried by hand in Python, JavaScript, Ruby, Java and C: the real uses are found, comments and strings are left out, about 0.1 s per file. delete, move-to-file and rename-all (issue 150) use it.

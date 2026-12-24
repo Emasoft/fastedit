@@ -1,10 +1,10 @@
 ---
 trdd-id: ABNJ1NRS
 title: Issue 147 MCP fast_move and fast_delete turn a Latin-1 file into UTF-8 without a word
-column: todo
+column: dev
 status: tasked
 created: 2026-12-24T01:00:10+0100
-updated: 2026-12-24T02:49:19+0100
+updated: 2026-12-24T03:08:20+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix
@@ -31,6 +31,7 @@ Other MCP tools must be tried with a Latin-1 file too.
 ## Approval log
 
 - 2026-12-24T01:00:10+0100 — MANDATE issued by main-agent@fastedit (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
+- 2026-12-24T03:08:20+0100 — column → dev by main-agent@fastedit. issue 146 is merged
 
 ## STATE — 2026-12-24
 
