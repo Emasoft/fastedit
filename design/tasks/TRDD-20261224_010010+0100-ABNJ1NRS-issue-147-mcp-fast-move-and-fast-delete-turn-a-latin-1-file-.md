@@ -4,7 +4,7 @@ title: Issue 147 MCP fast_move and fast_delete turn a Latin-1 file into UTF-8 wi
 column: todo
 status: tasked
 created: 2026-12-24T01:00:10+0100
-updated: 2026-12-24T01:00:10+0100
+updated: 2026-12-24T01:03:49+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix
@@ -31,3 +31,7 @@ Other MCP tools must be tried with a Latin-1 file too.
 ## Approval log
 
 - 2026-12-24T01:00:10+0100 — MANDATE issued by main-agent@fastedit (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
+
+## STATE — 2026-12-24
+
+- Measured: fast_move and fast_delete write UTF-8 for a Latin-1 file, fastedit move and fastedit delete keep Latin-1. Cause: _persist_ast calls _atomic_write without the encoding.

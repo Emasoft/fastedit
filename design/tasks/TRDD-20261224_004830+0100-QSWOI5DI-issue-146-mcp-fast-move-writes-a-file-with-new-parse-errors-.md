@@ -4,7 +4,7 @@ title: Issue 146 MCP fast_move writes a file with new parse errors while the com
 column: todo
 status: tasked
 created: 2026-12-24T00:48:30+0100
-updated: 2026-12-24T00:48:30+0100
+updated: 2026-12-24T01:03:45+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix
@@ -31,3 +31,7 @@ fast_delete has the same text in its code and must be tried too.
 ## Approval log
 
 - 2026-12-24T00:48:30+0100 — MANDATE issued by main-agent@fastedit (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
+
+## STATE — 2026-12-24
+
+- Plan: both tools use _refuse_if_edit_broke_parse of the command line. A file that was broken before stays editable. Also here: move_symbol skips its structure check when the result yields no symbols; refuse when there were symbols before and none after.
