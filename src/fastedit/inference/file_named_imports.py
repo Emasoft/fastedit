@@ -145,11 +145,9 @@ def _is_guarded(code: list[str]) -> bool:
     """Whether the first line of *code*, C or C++ without blank lines, opens a guard that the last line closes."""
     # The whole line has to match: with `&& defined(FEATURE)` behind it, it is more than a guard.
     guard = re.fullmatch(r"#\s*(?:ifndef\s+|if\s*!\s*defined\s*(?:\(\s*|\s))(\w+)\s*\)?", code[0]) if len(code) > 2 else None
-    # With a value it is a default for a macro that a program can set, such as `#define MAX 3`. Some guards
-    # have the value 1; alone in the block that is a default too.
-    value = r"(\s+1)?" if len(code) > 3 else ""
+    # With a value it is a default for a macro that a program can set, such as `#define DEBUG 1`.
     return bool(
-        guard and re.fullmatch(rf"#\s*define\s+{guard[1]}{value}", code[1])
+        guard and re.fullmatch(rf"#\s*define\s+{guard[1]}", code[1])
         and all(under[:1] == (0,) for under in _conditions(code)[:-1])
     )
 
@@ -172,7 +170,8 @@ def end_of_guard(lines: list[str]) -> int | None:
     if not _is_guarded(list(code.values())):
         return None
     end = max(code)
-    return end if _without_comments("c", [lines[end]])[0] == code[end] else None
+    in_comment = not _without_comments("c", [*lines[:end], "*/"])[-1]  # only an open comment takes the sign away
+    return None if in_comment else end
 
 
 def find_import_of_target(
