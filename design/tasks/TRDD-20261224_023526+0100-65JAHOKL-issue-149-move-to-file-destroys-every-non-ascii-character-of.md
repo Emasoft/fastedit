@@ -1,10 +1,10 @@
 ---
 trdd-id: 65JAHOKL
 title: Issue 149 move-to-file destroys every non-ASCII character of a Latin-1 file
-column: todo
+column: dev
 status: tasked
 created: 2026-12-24T02:35:26+0100
-updated: 2026-12-24T03:00:02+0100
+updated: 2026-12-24T03:25:32+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix
@@ -32,3 +32,4 @@ GitHub issue 149, https://github.com/Emasoft/fastedit/issues/149
 ## Approval log
 
 - 2026-12-24T02:35:26+0100 — MANDATE issued by main-agent@fastedit (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
+- 2026-12-24T03:25:32+0100 — column → dev by main-agent@fastedit. issue 147 is merged
