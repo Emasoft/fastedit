@@ -10,6 +10,8 @@ import os
 import re
 from pathlib import Path
 
+from ..split_join import split_lines
+
 _QUOTED_PATH_RE = re.compile(r"""["'<]([^"'<>]+)["'>]""")
 
 # A string is matched too, so that a comment sign in it is not taken for one.
@@ -179,7 +181,7 @@ def find_import_of_target(
         if enough or family == "go":
             return True, ""
         others.append(number + 1)
-    if is_c and others and _inside_guard(_without_comments(family, target_text.splitlines())) is None:
+    if is_c and others and _inside_guard(_without_comments(family, split_lines(target_text))) is None:
         return False, f"line {others[0]} includes the target already, maybe too late or not always, and it has no include guard"
     return False, ""
 
