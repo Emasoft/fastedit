@@ -76,6 +76,17 @@ def test_blank_lines_inside_the_moved_symbol_are_no_gap(tmp_path):
     assert _move(tmp_path, f"{a}\n{b}\n{c}", "b", "c").merged_code == f"{a}\n{c}\n{b}"
 
 
+def test_blank_lines_inside_a_statement_are_no_gap(tmp_path):
+    a, b, text, c = "def a():\n    return 1\n", "def b():\n    return 2\n", 'TEXT = """x\n\n\n\n\ny"""\n', "def c():\n    return 3\n"
+    assert _move(tmp_path, f"{b}\n\n{a}\n\n{text}\n\n{c}", "b", "c").merged_code == f"{a}\n\n{text}\n\n{c}\n\n{b}"
+
+
+@pytest.mark.parametrize("rest", ["print(os.getcwd())\n\n\ndef b():\n    return 2\n", "def b():\n    return 2\n\n\ndef c():\n    return 3\n"])
+def test_the_import_block_is_not_moved_below_the_code(tmp_path, rest):
+    with pytest.raises(ValueError, match="would not stand beside"):
+        _move(tmp_path, f"import os\n\n{rest}", "imports", "b")
+
+
 def test_blocks_with_the_same_names_inside_can_be_moved(tmp_path):
     """The review of pull request 148: the second `it("same")` is called `it:same#2`, whichever it is."""
     one, two = (f'describe("{name}", () => {{\n  it("same", () => {{\n    {name}();\n  }});\n}});\n' for name in ("one", "two"))

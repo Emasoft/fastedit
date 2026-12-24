@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import tempfile
 from collections import Counter
+from itertools import takewhile
 from pathlib import Path
 
 from .ast_utils import (
@@ -275,16 +276,15 @@ def move_symbol(
     if not _is_last_in_its_block(remaining, target_start, below):
         gap = order[target_end:below]
     elif siblings:
-        # The widest gap down to the target: a call can stand below the one before it, a comment above it.
+        # A call can stand below the one before it, a comment above the target: the wider gap of the two ends.
+        # Blank lines further inside do not count, they can be part of a string or of a block.
         between = range(max(siblings), target_node.line_start - 1)
-        gaps = [range(0)]
-        for line in between:
-            if original_lines[line].strip() or src_start <= line < src_end:
-                gaps.append(range(0))
-            else:
-                gaps[-1] = range(gaps[-1].start if gaps[-1] else line, line + 1)
-        widest = max(gaps, key=len)
-        if widest or not between:  # with lines but no blank one between them, the gap of the old place stays
+
+        def is_gap(line: int) -> bool:
+            return not original_lines[line].strip() and not src_start <= line < src_end
+
+        widest = max((sorted(takewhile(is_gap, lines)) for lines in (between, reversed(between))), key=len)
+        if widest or not between:  # with lines but no blank one at either end, the gap of the old place stays
             gap = widest
     gap = [original_lines[line] for line in gap]
 
@@ -306,14 +306,17 @@ def move_symbol(
     after_nodes = get_ast_map_from_source(normalize_bare_cr_for_ast(merged_code), file_path, language)
     new_line = {old + 1: new + 1 for new, old in enumerate(order) if old is not None}
     source_parent, target_parent = parents[id(source_node)], parents[id(target_node)]
+    # The import block is only listed at the top of a file, so another symbol can bring it in or out of the list.
+    # When it is the one that moves, it must stay listed: else it stands below code that can need it.
+    left_out = {_IMPORTS_SYMBOL_KIND} - {source_node.kind}
     wanted = Counter(
         (new_line[node.line_start], new_line.get(target_parent if node is source_node else parents[id(node)]))
-        for node in ast_nodes if node.kind != _IMPORTS_SYMBOL_KIND  # only listed at the top of a file
+        for node in ast_nodes if node.kind not in left_out
     )
     found = _parent_lines(after_nodes)
-    after_nodes = [node for node in after_nodes if node.kind != _IMPORTS_SYMBOL_KIND]
+    after_nodes = [node for node in after_nodes if node.kind not in left_out]
     one_is_a_member = (source_parent is None) != (target_parent is None)
-    if one_is_a_member or (after_nodes and wanted != Counter((node.line_start, found[id(node)]) for node in after_nodes)):
+    if one_is_a_member or ((after_nodes or source_node.kind == _IMPORTS_SYMBOL_KIND) and wanted != Counter((node.line_start, found[id(node)]) for node in after_nodes)):
         raise ValueError(
             f"Cannot move '{symbol}' after '{after}': there it would not stand beside '{after}', or another symbol "
             "would get another parent. Choose a target on the same level."
