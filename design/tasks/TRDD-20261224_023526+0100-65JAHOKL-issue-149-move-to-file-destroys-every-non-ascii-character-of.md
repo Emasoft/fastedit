@@ -25,8 +25,8 @@ GitHub issue 149, https://github.com/Emasoft/fastedit/issues/149
 - [ ] The examples of the issue give the expected result, on the command line and through the MCP tool.
 - [ ] A test fails on the code before the change and passes after it.
 - [ ] The full suite is green and the issue is closed by its own pull request.
-- [ ] A file that uses the moved symbol and is not UTF-8 is found, or the answer names it. Cause: tldr references leaves such files out.
-- [ ] The coding line stays in the source file (issue 151), and a target whose coding line names another encoding than the one to be written is refused. Every new text is checked against its encoding before the first write, and each write gets the stat of its read.
+- [ ] The coding line and other header lines stay in the source file (issue 151, same pull request), because a source that keeps its Latin-1 bytes cannot be read without that line.
+- [ ] Every new text is checked against its encoding, and every file against the stat of its read, before the first write. The target is written first and the source last.
 - [ ] Text that is not ASCII is not converted between two files with different encodings, because Latin-1 is only a guess. The coding line of the target is issue 154, missed imports in Latin-1 files are issue 152, issue 155 has the same cause and goes along.
 
 ## Approval log
