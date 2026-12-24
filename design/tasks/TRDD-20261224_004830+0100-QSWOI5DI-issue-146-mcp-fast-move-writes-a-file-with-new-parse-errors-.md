@@ -24,7 +24,7 @@ GitHub issue 146, https://github.com/Emasoft/fastedit/issues/146
 fast_delete has the same text in its code and must be tried too.
 
 ## Acceptance checklist
-- [ ] fast_move and fast_delete refuse a result with new parse errors and leave the file unchanged.
+- [ ] If the file parsed before and the result does not, fast_move and fast_delete refuse and leave the file unchanged. A file that was broken before stays editable.
 - [ ] A test fails on the code before the change and passes after it.
 - [ ] The full suite is green and the issue is closed by its own pull request.
 - [ ] move_symbol refuses when the file had symbols and the result yields none, with a test (a replaced symbol map if no real example is found).
@@ -36,5 +36,5 @@ fast_delete has the same text in its code and must be tried too.
 ## STATE — 2026-12-24
 
 - Plan: both tools use _refuse_if_edit_broke_parse of the command line. A file that was broken before stays editable. Also here: move_symbol skips its structure check when the result yields no symbols; refuse when there were symbols before and none after.
-- Correction of the plan: the check compares with the state before the edit (merged_is_acceptable with parse_diagnostics), so new errors in a file that was already broken are refused too.
-- Limit measured: with one error in a file the parser often does not report a second one. In three broken files a new error was not seen. So new errors in a broken file are refused only when the parser reports them. The scratch prototype must be redone on the move code after pull request 148.
+- Dropped plan: comparing the parse errors before and after the edit (merged_is_acceptable). In 733 generated moves and deletes of intact symbols in broken files it refused 11 harmless ones.
+- Final plan: the rule of the command line, refuse only when the file parsed before. A new error in a file that is already broken is written with a warning. The prototype on the move code of pull request 148 gives the same result as that code in 864 generated moves and deletes in broken files.
