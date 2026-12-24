@@ -4,7 +4,7 @@ title: Issue 136 move can write a method into another function and leaves wrong 
 column: dev
 status: tasked
 created: 2026-12-23T23:01:18+0100
-updated: 2026-12-24T00:51:09+0100
+updated: 2026-12-24T01:08:09+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix
@@ -39,3 +39,4 @@ Seen in Python, JavaScript, Markdown and TOML. The code stays valid.
 - Prototype done and tested in scratch: the symbol moves without blank lines, the gap copies the one of the new neighbours, a target inside the symbol is refused, and so is a move where both the parent and the indentation differ. 192 generated moves: wrong text 192 before, 0 after. Two old tests expect a blank line at the end of the file and must change.
 - Final rule: the result is parsed, the moved symbol must stand beside its target and every other symbol must keep its parent. This replaces the rules about indentation above, which let harmful moves through three times in review. Code commits b859b2e, b798edc, e462b04 and the one after them.
 - Final rule, replaces the entry above: the indentation of symbol and target must be equal, and the structure of the parsed result must fit. Neither is enough alone. Indentation says nothing in Markdown, and the structure check does not see statements that are no symbols. Unevenly indented members of a class are refused.
+- Pushed, pull request open. Full suite 4,332 passed, 0 failed, on 60f50cb.
