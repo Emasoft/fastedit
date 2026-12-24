@@ -98,23 +98,27 @@ def test_no_file_is_written_when_one_changes_during_the_move(move, monkeypatch):
     monkeypatch.setattr(module, "_insert_into_destination", changed)
     source = f"{A}\n\n{B}".encode()
     error, result = move({"s.py": source, "t.py": b"x = 1\n"})
+    assert "t.py cannot be written" in error
     assert "changed on disk" in error
     assert result == {"s.py": source, "t.py": b"y = 2\n# changed\n"}
 
 
-def test_a_change_between_two_writes_names_what_was_written_and_loses_nothing(move, tmp_path, monkeypatch):
+@pytest.mark.parametrize("full", [False, True], ids=["source changed", "disk full"])
+def test_a_stop_between_two_writes_names_what_was_written_and_loses_nothing(move, tmp_path, monkeypatch, full):
     from fastedit.mcp import backup
 
     real = backup._atomic_write
 
     def write(path, *rest, **options):
+        if full and path.name == "s.py":
+            raise OSError(28, "No space left on device")
         real(path, *rest, **options)
-        if path.name == "t.py":
+        if path.name == "t.py" and not full:
             (path.parent / "s.py").write_bytes(b"# changed\n")
 
     monkeypatch.setattr(backup, "_atomic_write", write)
     error, result = move({"s.py": f"{A}\n\n{B}".encode(), "t.py": b"x = 1\n"})
-    assert "s.py changed on disk during the move and was not written" in error
+    assert ("s.py was not written ([Errno 28] No space left" if full else "s.py was not written (it changed on disk") in error
     assert "t.py. `fastedit undo`" in error
     assert A in result["t.py"].decode()
     root = tmp_path / "project"

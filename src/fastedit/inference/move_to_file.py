@@ -2239,11 +2239,12 @@ def move_to_file(
         for path, content, encoding, stat in staged_writes:
             _atomic_write(path, content, backups=backups, encoding=encoding, expected_stat=stat)
             written.append(str(path))
-    except ConcurrentModificationError as e:
+    except (ConcurrentModificationError, OSError) as e:
         if not written:
-            raise ValueError(str(e)) from e
+            raise ValueError(f"{path} cannot be written: {e}") from e
+        reason = "it changed on disk during the move" if isinstance(e, ConcurrentModificationError) else str(e)
         raise ValueError(
-            f"{path} changed on disk during the move and was not written, but these files were: "
+            f"{path} was not written ({reason}), but these files were: "
             f"{', '.join(written)}. `fastedit undo` takes each of them back."
         ) from e
 
