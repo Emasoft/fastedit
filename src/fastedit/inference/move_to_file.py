@@ -63,6 +63,7 @@ from .ast_utils import (
     _resolve_symbol,
     get_ast_map,
 )
+from .rename import references_in_other_encodings
 
 # ---------------------------------------------------------------------------
 # Supported extensions and language families.
@@ -2034,7 +2035,7 @@ def move_to_file(
     # Query tldr for every reference (not just imports — on non-native
     # langs tldr emits kind="other" for imports too), then filter to
     # import-shaped lines with the per-family text matcher.
-    raw_refs = _run_tldr_references_all(symbol, root)
+    raw_refs = _run_tldr_references_all(symbol, root) + references_in_other_encodings(symbol, root)
     import_refs = _filter_refs_to_imports(raw_refs, family)
 
     # For langs where imports name the FILE (not the symbol) — ruby,

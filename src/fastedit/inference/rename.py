@@ -335,6 +335,127 @@ def _run_tldr_references(
                 os.unlink(tmp_path)
 
 
+def _is_utf8(data: bytes) -> bool:
+    try:
+        data.decode("utf-8")
+    except UnicodeDecodeError:
+        return False
+    return True
+
+
+# Folders that `tldr references` skips in every project (DEFAULT_EXCLUDE_DIRS in its walker.rs), beside hidden
+# ones. It also skips build, dist, out, bin and obj, but not in a project that is mostly JavaScript. They are
+# searched here: a use too many asks for --force, a use too few deletes a function that is still called.
+_NEVER_SEARCHED_DIRS = frozenset({"__pycache__", "coverage", "dox", "node_modules", "target", "vendor"})
+
+
+def _is_searched_folder(name: str) -> bool:
+    return not name.startswith(".") and name not in _NEVER_SEARCHED_DIRS
+
+
+def _files_tldr_searches(root: Path):
+    """The code files under *root* that `tldr references` searches in workspace scope, and a few more.
+
+    A folder that cannot be opened is yielded itself: reading it fails, and that is reported.
+    """
+    import os
+    import subprocess
+
+    from ..data_gen.ast_analyzer import EXTENSION_TO_LANGUAGE
+
+    def git(*arguments: str) -> subprocess.CompletedProcess | None:
+        try:
+            return subprocess.run(
+                ["git", "-C", str(root), *arguments], capture_output=True, encoding="utf-8", errors="surrogateescape", timeout=60, check=False,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            return None
+
+    listed = git("ls-files", "-z", "--cached", "--others", "--exclude-standard")
+    # A repository around *root* can ignore it as a whole: git then lists nothing, but tldr searches it.
+    ignored = git("check-ignore", "-q", "--no-index", ".")
+    if listed is not None and listed.returncode == 0 and (ignored is None or ignored.returncode != 0):
+        paths = [Path(name) for name in dict.fromkeys(listed.stdout.split("\0")) if name]
+    else:  # no git, no repository, or an ignored root
+        paths = []
+        locked: list[OSError] = []
+        for folder, subfolders, names in os.walk(root, onerror=locked.append):
+            subfolders[:] = filter(_is_searched_folder, subfolders)
+            paths += [Path(folder, name).relative_to(root) for name in names]
+        yield from (Path(error.filename) for error in locked)
+    for path in paths:
+        if not all(map(_is_searched_folder, path.parts[:-1])):
+            continue
+        full = root / path
+        try:
+            if full.is_symlink():  # tldr does not follow links, and one can lead back to the root
+                continue
+            is_folder = full.is_dir()
+        except OSError:
+            is_folder = False
+        if is_folder:
+            # git names a submodule or another repository inside this one, but not its files.
+            if _is_searched_folder(path.name) and (full / ".git").exists():
+                yield from _files_tldr_searches(full)
+        elif path.suffix.lower() in EXTENSION_TO_LANGUAGE:
+            yield full
+
+
+def references_in_other_encodings(name: str, root: Path, strict: bool = False) -> list[dict]:
+    """The references to *name* in the code files under *root* that are not UTF-8.
+
+    `tldr references` leaves these files out of a workspace search without a word (issue #152), so those
+    that hold the name are searched apart, as UTF-8 copies. A UTF-16 or binary file is left out.
+    With *strict*, a path that cannot be read or a failed search raises RenameAnalysisError.
+    """
+    from ..io_utils import UnsupportedEncodingError, _decode_source_bytes
+
+    found: list[dict] = []
+    group: list[tuple[Path, str]] = []
+    in_group = 0
+    for path in _files_tldr_searches(root):
+        try:
+            data = path.read_bytes()
+        except FileNotFoundError:  # git still lists a file that was deleted
+            continue
+        except OSError as exc:
+            if strict:
+                raise RenameAnalysisError(f"{path} cannot be read: {exc}") from exc
+            continue
+        if _is_utf8(data) or name.encode("latin-1", "replace") not in data:
+            continue
+        try:
+            text, _encoding = _decode_source_bytes(data, path)
+        except UnsupportedEncodingError:
+            continue
+        # A search ends at 10,000 hits. No file has more hits than places with the name.
+        places = text.count(name)
+        if group and in_group + places >= 10_000:
+            found += _references_in_copies(name, group, strict)
+            group, in_group = [], 0
+        group.append((path, text))
+        in_group += places
+    if group:
+        found += _references_in_copies(name, group, strict)
+    return found
+
+
+def _references_in_copies(name: str, files: list[tuple[Path, str]], strict: bool) -> list[dict]:
+    """The references to *name* in the texts of *files*, searched in one temporary folder."""
+    import tempfile
+
+    with tempfile.TemporaryDirectory(prefix="fastedit-references-") as folder:
+        copies = Path(folder).resolve()
+        for number, (path, text) in enumerate(files):
+            copy = copies / f"file{number}" / path.name
+            copy.parent.mkdir()
+            # A bare CR is no line end for tldr; an LF in its place keeps every position.
+            copy.write_bytes(re.sub(r"\r(?!\n)", "\n", text).encode("utf-8"))
+        found = _run_tldr_references(name, copies, strict=strict)["references"]
+        numbers = [int(Path(ref["file"]).resolve().relative_to(copies).parts[0].removeprefix("file")) for ref in found]
+    return [{**ref, "file": str(files[number][0])} for ref, number in zip(found, numbers, strict=True)]
+
+
 def _tldr_col_to_byte_offset(line_bytes: bytes, col_1_indexed: int) -> int:
     """Convert tldr's 1-indexed column to a 0-indexed byte offset within the
     given line bytes.
