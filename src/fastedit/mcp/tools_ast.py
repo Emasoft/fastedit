@@ -322,7 +322,7 @@ async def fast_rename(file_path: str, old_name: str, new_name: str, dry_run: boo
 
         # renamed is do_rename_ast's strict-utf-8 decode of the file
         # (a UTF-8 BOM rides on it and _atomic_write keeps it exact);
-        # the default utf-8 codec is therefore the correct write codec.
+        # utf-8 is therefore the correct write codec.
         error = _persist_ast(
             path, renamed, backups=backups, expected_stat=read_stat, encoding="utf-8",
         )

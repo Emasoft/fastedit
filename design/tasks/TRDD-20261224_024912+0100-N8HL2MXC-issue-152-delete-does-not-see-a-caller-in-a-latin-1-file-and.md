@@ -4,7 +4,7 @@ title: Issue 152 delete does not see a caller in a Latin-1 file and deletes the 
 column: todo
 status: tasked
 created: 2026-12-24T02:49:12+0100
-updated: 2026-12-24T03:16:09+0100
+updated: 2026-12-24T11:15:49+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix
@@ -35,3 +35,5 @@ GitHub issue 152, https://github.com/Emasoft/fastedit/issues/152
 ## STATE — 2026-12-24
 
 - Plan: one helper finds the uses of a symbol in code files that are not UTF-8 and hold its name. tldr gets a temporary UTF-8 copy of each such file with --scope file, as _run_tldr_references already does for bare CR, and the hits get the real path back. Tried by hand in Python, JavaScript, Ruby, Java and C: the real uses are found, comments and strings are left out, about 0.1 s per file. delete, move-to-file and rename-all (issue 150) use it.
+- Prototype ready in scratch, 19 cases. The folders are those that tldr skips, copied from a measurement and compared with tldr in a test. An unreadable file or a failing tldr makes delete refuse. UTF-16 and binary files stay a limit.
+- Third prototype (scratch i152/n3), 22 cases. The rules of tldr depend on more than folder names (walker.rs, a project that is mostly JavaScript keeps build and dist), so they are not copied: only what tldr skips in every project is skipped. Searching more is safe, searching less deletes a function that is still used. Submodules and nested repositories are searched too.

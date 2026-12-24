@@ -1,10 +1,10 @@
 ---
 trdd-id: 1WSL77LD
 title: Issue 151 move-to-file takes the shebang and coding line of the source file along
-column: todo
+column: dev
 status: tasked
 created: 2026-12-24T02:49:07+0100
-updated: 2026-12-24T03:16:14+0100
+updated: 2026-12-24T11:01:02+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix
@@ -29,6 +29,7 @@ GitHub issue 151, https://github.com/Emasoft/fastedit/issues/151
 ## Approval log
 
 - 2026-12-24T02:49:07+0100 — MANDATE issued by main-agent@fastedit (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
+- 2026-12-24T11:01:02+0100 — column → dev by main-agent@fastedit. fixed in pull request 157
 
 ## STATE — 2026-12-24
 
