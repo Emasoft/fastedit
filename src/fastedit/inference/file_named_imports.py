@@ -158,8 +158,8 @@ def find_import_of_target(
     An import counts when it surely runs before anything that *source_line* made possible: it stands above, under
     no other condition, or below with only blank lines between. A file imported in between could use the moved symbol.
 
-    When none counts, a second import does no harm. Only a C file without a guard cannot be included twice; the
-    second value then says why neither is right.
+    When none counts, a second import does no harm, except that Ruby's `load` runs the file again. Only a C file
+    without a guard cannot be included twice; the second value then says why neither is right.
     """
     code = _without_comments(family, lines)
     is_c = family in ("c", "cpp")
@@ -173,7 +173,9 @@ def find_import_of_target(
         elif is_c:
             enough = stands_in[source_line][:len(stands_in[number])] == stands_in[number]
         else:  # The blocks of Ruby and Lua are not known here, so nothing that can end one may stand between.
-            enough = _is_alone(line) and all(not text or is_import(family, text) for text in code[number + 1:source_line])
+            enough = _is_alone(line) and all(
+                not text or (is_import(family, text) and _is_alone(text)) for text in code[number + 1:source_line]
+            )
         if enough or family == "go":
             return True, ""
         others.append(number + 1)

@@ -145,6 +145,16 @@ def test_an_import_of_the_target_that_can_come_too_late_is_not_enough(move, tmp_
     assert (f"w.{ext}" in [name for name, _reason in review]) == keeps
 
 
+@pytest.mark.parametrize(("ext", "opening", "end"), [("rb", "if ENV['FEATURE']\n", "; end\n"), ("lua", "if os.getenv('FEATURE') then\n", " end\n")])
+def test_an_import_that_closes_a_block_does_not_stand_between(move, tmp_path, ext, opening, end):
+    form, load, body, command = FORMS[ext]
+    above = opening + load.format("t") + load.format("w").rstrip("\n") + end
+    files = {f"s.{ext}": form.format("a", 1), f"t.{ext}": form.format("x", 3), f"w.{ext}": form.format("w", 4),
+             f"u.{ext}": above + load.format("s") + body.format("a")}
+    assert move(files, f"s.{ext}", f"t.{ext}")[0][f"u.{ext}"] == above + load.format("t") + body.format("a")
+    assert _value(tmp_path / "project", command) == 1
+
+
 @pytest.mark.parametrize(("guard", "target", "includes", "expected"), [
     ("#pragma once\n{}", "#pragma once\n" + X_H, '#include "s.h"\n#include "w.h"\n#include "t.h"\n', '#include "t.h"\n#include "w.h"\n#include "t.h"\n'),
     ("#ifndef S_H\n#define S_H\n{}#endif\n", X_H, '/*\n#include "t.h"\n*/\n#include "s.h"\n#include "w.h"\n', '/*\n#include "t.h"\n*/\n#include "t.h"\n#include "w.h"\n'),
