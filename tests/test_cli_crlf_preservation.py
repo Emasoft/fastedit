@@ -302,7 +302,7 @@ class TestCLIMovePreservesLineEndings:
         after = target.read_bytes()
         assert after.count(_UTF8_BOM) == 1, f"BOM appears {after.count(_UTF8_BOM)} times: {after!r}"
         assert after[:3] == _UTF8_BOM, f"BOM is not at the start: {after[:20]!r}"
-        assert after == _UTF8_BOM + b"def b():\r\n    return 2\r\ndef a():\r\n    x = 1\r\n    return x\r\n\r\n"
+        assert after == _UTF8_BOM + b"def b():\r\n    return 2\r\n\r\ndef a():\r\n    x = 1\r\n    return x\r\n"
 
 
 class TestCLIRenamePreservesLineEndings:

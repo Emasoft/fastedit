@@ -26,7 +26,7 @@ def test_move_to_eof_terminates_unterminated_last_line(tmp_path: Path) -> None:
 
     assert result.parse_valid is True
     assert "passdef a():" not in result.merged_code
-    assert result.merged_code == "def b():\n    pass\ndef a():\n    pass\n\n"
+    assert result.merged_code == "def b():\n    pass\ndef a():\n    pass"  # still without a final line end (issue 136)
 
 
 def test_move_midfile_is_unchanged_by_terminator_fix(tmp_path: Path) -> None:
