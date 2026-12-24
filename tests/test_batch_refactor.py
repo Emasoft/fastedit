@@ -9,7 +9,7 @@ from fastedit import batch_refactor as adapter
 from fastedit.batch_execute import run_batch
 from fastedit.batch_manifest import load_manifest
 from fastedit.batch_plan import create_plan
-from fastedit.inference.rename import RenameAnalysisError
+from fastedit.inference.rename import RenameAnalysisError, RenamePlan
 
 
 def test_plan_is_dry_run_and_returns_unique_definition_and_caller(tmp_path, monkeypatch):
@@ -19,11 +19,12 @@ def test_plan_is_dry_run_and_returns_unique_definition_and_caller(tmp_path, monk
 
     def plan(root, old, new, **kwargs):
         calls.append((root, old, new))
-        result = {}
+        result = RenamePlan()
         for path in (tmp_path / "source.py", tmp_path / "caller.py"):
             raw = path.read_bytes()
             stat = path.stat()
             result[path] = (raw.decode().replace("target", "renamed"), 1, 0, stat)
+            result.encodings[path] = "utf-8"
         return result
 
     monkeypatch.setattr(adapter, "do_cross_file_rename", plan)

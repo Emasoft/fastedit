@@ -7,6 +7,7 @@ without any MCP dependency.
 from __future__ import annotations
 
 import contextlib
+import os
 import re
 from pathlib import Path
 
@@ -144,6 +145,19 @@ _MIN_REFERENCE_CONFIDENCE = 0.9
 
 # tldr returns at most this many uses and does not say when there are more (issue #158).
 TLDR_REFERENCE_LIMIT = 1_000_000
+
+
+# A rename or a move has no option to go on without the search, so it gets more time than that of `delete`.
+LONG_SEARCH_TIMEOUT_S = 300
+
+
+class RenamePlan(dict):
+    """``{path: (new text, count, skipped, stat)}`` with what the writer of the plan needs beside it."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.encodings: dict[Path, str] = {}
+        self.unreadable: list[Path] = []
 
 
 class RenameAnalysisError(ValueError):
@@ -420,17 +434,25 @@ def _files_tldr_searches(root: Path):
             yield full
 
 
-def references_in_other_encodings(
-    name: str, root: Path, strict: bool = False, timeout: float = 60, unreadable: list[Path] | None = None,
-) -> list[dict]:
-    """The references to *name* in the code files under *root* that are not UTF-8.
+def with_files_tldr_misreads(
+    answer: dict, name: str, root: Path, strict: bool = False, timeout: float = 60, unreadable: list[Path] | None = None,
+) -> dict:
+    """*answer*, what `tldr references` gave for *root*, completed for the files that it does not read right.
 
-    `tldr references` leaves these files out of a workspace search without a word (issue #152), so those
-    that hold the name are searched apart, as UTF-8 copies. A UTF-16 or binary file is left out.
-    With *strict*, a path that cannot be read or a failed search raises RenameAnalysisError. Paths
-    that cannot be read go into *unreadable* instead, when it is given.
+    It leaves out files that are not UTF-8 without a word (issue #152), and it takes a file with bare CR line
+    ends for one line (issue #163). Those that hold the name are searched apart, as copies in UTF-8 with LF, and
+    what *answer* says about them is replaced.
+    With *strict*, a path that cannot be read or a failed search raises RenameAnalysisError. Paths that cannot
+    be read go into *unreadable* instead, when it is given. A UTF-16 file with the name counts as one of them;
+    a binary file is left out.
     """
     from ..io_utils import UnsupportedEncodingError, _decode_source_bytes
+
+    def not_read(path: Path, reason: object) -> None:
+        if unreadable is not None:
+            unreadable.append(path)
+        elif strict:
+            raise RenameAnalysisError(f"{path} cannot be read: {reason}")
 
     files: list[tuple[Path, str]] = []
     for path in _files_tldr_searches(root):
@@ -439,23 +461,39 @@ def references_in_other_encodings(
         except FileNotFoundError:  # git still lists a file that was deleted
             continue
         except OSError as exc:
-            if unreadable is not None:
-                unreadable.append(path)
-            elif strict:
-                raise RenameAnalysisError(f"{path} cannot be read: {exc}") from exc
+            not_read(path, exc)
             continue
-        if _is_utf8(data) or name.encode("latin-1", "replace") not in data:
+        if data.startswith((b"\xff\xfe", b"\xfe\xff")):
+            if re.search(rf"\b{re.escape(name)}\b", data.decode("utf-16", "replace")):
+                not_read(path, "it is UTF-16 text")
+            continue
+        misread = not _is_utf8(data) or re.search(rb"\r(?!\n)", data)
+        if not misread or (name.encode("latin-1", "replace") not in data and name.encode() not in data):
             continue
         try:
-            text, _encoding = _decode_source_bytes(data, path)
+            text, encoding = _decode_source_bytes(data, path)
+            if encoding == "utf-8-sig":  # tldr counts the BOM in its columns
+                text = "\ufeff" + text
         except UnsupportedEncodingError:
             continue
         files.append((path, text))
-    return _references_in_copies(name, files, strict, timeout) if files else []
+    if not files:
+        return answer
+    apart = {path.resolve() for path, _text in files}
+
+    def is_known(found: dict | None) -> bool:
+        return bool(found) and not (found.get("file") and Path(found["file"]).resolve() in apart)
+
+    copies = _search_copies(name, files, strict, timeout)
+    definition = answer.get("definition")
+    return {
+        "definition": definition if is_known(definition) else copies["definition"],
+        "references": [*filter(is_known, answer["references"]), *copies["references"]],
+    }
 
 
-def _references_in_copies(name: str, files: list[tuple[Path, str]], strict: bool, timeout: float) -> list[dict]:
-    """The references to *name* in the texts of *files*, searched in one temporary folder."""
+def _search_copies(name: str, files: list[tuple[Path, str]], strict: bool, timeout: float) -> dict:
+    """What `tldr references` gives for *name* in the texts of *files*, searched in one temporary folder."""
     import tempfile
 
     with tempfile.TemporaryDirectory(prefix="fastedit-references-") as folder:
@@ -465,9 +503,17 @@ def _references_in_copies(name: str, files: list[tuple[Path, str]], strict: bool
             copy.parent.mkdir()
             # A bare CR is no line end for tldr; an LF in its place keeps every position.
             copy.write_bytes(re.sub(r"\r(?!\n)", "\n", text).encode("utf-8"))
-        found = _run_tldr_references(name, copies, strict=strict, timeout=timeout)["references"]
-        numbers = [int(Path(ref["file"]).resolve().relative_to(copies).parts[0].removeprefix("file")) for ref in found]
-    return [{**ref, "file": str(files[number][0])} for ref, number in zip(found, numbers, strict=True)]
+        answer = _run_tldr_references(name, copies, strict=strict, timeout=timeout)
+
+        def in_the_real_file(found: dict) -> dict:
+            number = int(Path(found["file"]).resolve().relative_to(copies).parts[0].removeprefix("file"))
+            return {**found, "file": str(files[number][0])}
+
+        definition = answer.get("definition")
+        return {
+            "definition": in_the_real_file(definition) if definition and definition.get("file") else None,
+            "references": list(map(in_the_real_file, answer["references"])),
+        }
 
 
 def _tldr_col_to_byte_offset(line_bytes: bytes, col_1_indexed: int) -> int:
@@ -560,7 +606,7 @@ def do_cross_file_rename(
     ignore_dirs: set[str] | None = None,
     kind_filter: str | None = None,
     strict_references: bool = False,
-) -> dict:
+) -> RenamePlan:
     """Rename old_name -> new_name across all supported code files under root_dir.
 
     Drives edits from tldr references <old_name> <root> --format json, which
@@ -596,15 +642,20 @@ def do_cross_file_rename(
         lost-update guard): callers that apply the plan through
         ``_atomic_write(expected_stat=read_stat)`` refuse — instead of
         clobbering — when a non-fastedit writer changed the file between
-        planning and writing. Files with zero matches are omitted. Binary /
-        unreadable files are silently skipped. An empty dict is returned
+        planning and writing. Files with zero matches are omitted. The plan
+        also has the encoding of each file, and in ``unreadable`` the paths
+        that could not be searched. Binary files are silently skipped. An
+        empty plan is returned
         when old_name == new_name (no-op guard), when tldr is unavailable,
         or when kind_filter does not match.
     """
     from pathlib import Path
 
+    from ..io_utils import UnsupportedEncodingError
+
+    plan = RenamePlan()
     if old_name == new_name:
-        return {}
+        return plan
 
     if kind_filter is not None and kind_filter not in _VALID_KIND_FILTERS:
         raise ValueError(
@@ -632,7 +683,9 @@ def do_cross_file_rename(
     except OSError:
         pass
 
-    data = _run_tldr_references(old_name, root, strict=strict_references)
+    search = {"strict": strict_references, "timeout": LONG_SEARCH_TIMEOUT_S}
+    data = _run_tldr_references(old_name, root, **search)
+    data = with_files_tldr_misreads(data, old_name, root, **search, unreadable=plan.unreadable)
 
     # kind_filter applies to the definition's kind. When the filter does not
     # match the resolved definition, we return {} rather than silently
@@ -641,14 +694,14 @@ def do_cross_file_rename(
     if kind_filter is not None:
         definition = data.get("definition") or {}
         if definition.get("kind") != kind_filter:
-            return {}
+            return plan
 
     # Group refs by resolved path. Filter on confidence rather than kind so
     # non-AST-native langs (java/kotlin/ruby/swift/php/c#/cpp/c/scala/
     # elixir/lua) still get real coverage -- they receive kind="other" with
     # confidence=1.0 for real code hits and 0.5 for string substrings.
     refs_by_file: dict[Path, list[dict]] = {}
-    for ref in data.get("references") or []:
+    for ref in data["references"]:
         if not _ref_passes_filter(ref):
             continue
         file_str = ref.get("file")
@@ -662,43 +715,56 @@ def do_cross_file_rename(
             continue
         refs_by_file.setdefault(resolved, []).append(ref)
 
-    import os
-
     word_pattern = re.compile(r"\b" + re.escape(old_name) + r"\b")
-    plan: dict = {}
     for resolved, refs in refs_by_file.items():
         original_path = resolved_to_original[resolved]
         try:
-            original = original_path.read_bytes().decode("utf-8")
-            # B37: capture the read-time stat alongside the bytes so callers
-            # that apply the plan through _atomic_write(expected_stat=...)
-            # can refuse a non-fastedit change that lands in the plan-to-
-            # write window. Captured after the read: a write landing between
-            # the two makes the write-time stat differ, which is exactly the
-            # refusal the guard exists for. A file that vanishes here is
+            # B37: the stat of the read lets callers that apply the plan through
+            # _atomic_write(expected_stat=...) refuse a non-fastedit change that
+            # lands in the plan-to-write window. A file that vanishes here is
             # skipped like any other unreadable file.
-            read_stat = os.stat(original_path)
-        except (OSError, UnicodeDecodeError):
+            original, encoding, read_stat = _read_with_bom(original_path)
+        except (OSError, UnsupportedEncodingError):
             continue
         new_content, count = _apply_refs_to_content(
             original, refs, old_name, new_name,
         )
         if count == 0:
             continue
+        _check_that_it_fits(new_name, encoding, original_path)
         # 'skipped' is the number of raw word-boundary occurrences that tldr
         # did *not* verify as a reference -- i.e. hits that live inside
         # strings, comments, or docstrings. Computed client-side because
         # tldr's output does not carry a per-file skip count.
         raw_hits = len(word_pattern.findall(original))
         skipped = max(0, raw_hits - count)
-        plan[original_path] = (new_content, count, skipped, read_stat)
+        plan[original_path] = (new_content.removeprefix("\ufeff"), count, skipped, read_stat)
+        plan.encodings[original_path] = encoding
     return plan
+
+
+def _read_with_bom(path: Path) -> tuple[str, str, os.stat_result]:
+    """Text, encoding and stat of *path*. A UTF-8 BOM stays in the text, because tldr counts it in its columns."""
+    from ..io_utils import read_source
+
+    text, encoding, stat = read_source(path, return_stat=True)
+    return ("\ufeff" + text if encoding == "utf-8-sig" else text), encoding, stat
+
+
+def _check_that_it_fits(new_name: str, encoding: str, path: Path) -> None:
+    """Latin-1 is only the guess for a file that is not UTF-8, so only ASCII is sure to be right in it."""
+    if not encoding.startswith("utf-8") and not new_name.isascii():
+        raise RenameAnalysisError(
+            f"'{new_name}' has characters that are not ASCII, and the encoding of {path} is not known. "
+            "Convert the file to UTF-8 first. No file was changed."
+        )
 
 
 def do_rename_ast(
     file_path,
     old_name: str,
     new_name: str,
+    strict: bool = False,
 ) -> tuple[str, int, int]:
     """Rename all AST-verified references to old_name in a single file.
 
@@ -710,7 +776,8 @@ def do_rename_ast(
 
     Behaviour when tldr is unavailable or emits no references: returns the
     original content unchanged with count=0 and skipped=0. Callers treat
-    count==0 as "no matches" and surface it to the user.
+    count==0 as "no matches" and surface it to the user. With *strict*, a
+    failed search raises RenameAnalysisError instead.
 
     Args:
         file_path: Path (or str) to a single file.
@@ -727,21 +794,21 @@ def do_rename_ast(
     """
     from pathlib import Path
 
-    path = Path(file_path)
+    from ..io_utils import UnsupportedEncodingError
 
+    path = Path(file_path)
+    try:
+        original, encoding, _stat = _read_with_bom(path)
+    except (OSError, UnsupportedEncodingError):
+        return "", 0, 0
     if old_name == new_name:
-        try:
-            original = path.read_bytes().decode("utf-8")
-        except (OSError, UnicodeDecodeError):
-            return "", 0, 0
         return original, 0, 0
 
-    try:
-        original = path.read_bytes().decode("utf-8")
-    except (OSError, UnicodeDecodeError):
-        return "", 0, 0
-
-    data = _run_tldr_references(old_name, path, scope="file")
+    if encoding.startswith("utf-8"):
+        data = _run_tldr_references(old_name, path, scope="file", strict=strict)
+    else:
+        data = _search_copies(old_name, [(path, original)], strict, 60)
+        _check_that_it_fits(new_name, encoding, path)
 
     # With --scope file, every reference in the payload belongs to `path`.
     # Filter on confidence (see _ref_passes_filter) so non-AST-native langs

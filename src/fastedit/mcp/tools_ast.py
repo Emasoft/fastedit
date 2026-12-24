@@ -10,7 +10,7 @@ from pathlib import Path
 from ..data_gen.ast_analyzer import detect_language, validate_parse
 from ..file_lock import edit_lock_or_refusal
 from ..inference.chunked_merge import delete_symbol, move_symbol
-from ..inference.rename import do_rename_ast
+from ..inference.rename import RenameAnalysisError, do_rename_ast
 from ..io_utils import UnsupportedEncodingError, read_source
 from ..split_join import split_lines_keepends
 from .backup import last_undo_step_warning, undo_history_exhausted_message
@@ -291,18 +291,19 @@ async def fast_rename(file_path: str, old_name: str, new_name: str, dry_run: boo
         # raised an uncaught UnicodeDecodeError on a latin-1 (or UTF-16)
         # file instead of a clean refusal; read_source refuses those with
         # UnsupportedEncodingError. B37: the read-time stat guards the
-        # write below. do_rename_ast re-reads the file itself with a
-        # strict utf-8 decode, so a non-UTF-8 file yields count=0 (the
-        # "no code references" response) and is never written.
+        # write below; do_rename_ast re-reads the file itself.
         try:
-            original, _encoding, read_stat = read_source(path, return_stat=True)
+            original, encoding, read_stat = read_source(path, return_stat=True)
         except UnsupportedEncodingError as e:
             return f"Error: {e}"
 
         # tldr subprocess + tree walk: worker thread, off the event loop.
-        renamed, count, skipped = await asyncio.to_thread(
-            do_rename_ast, path, old_name, new_name,
-        )
+        try:
+            renamed, count, skipped = await asyncio.to_thread(
+                do_rename_ast, path, old_name, new_name, strict=True,
+            )
+        except RenameAnalysisError as e:
+            return f"Error: {e}"
 
         if count == 0:
             return (
@@ -320,18 +321,15 @@ async def fast_rename(file_path: str, old_name: str, new_name: str, dry_run: boo
                 f"1 file, {count} replacement(s){skip_note}: {file_path}"
             )
 
-        # renamed is do_rename_ast's strict-utf-8 decode of the file
-        # (a UTF-8 BOM rides on it and _atomic_write keeps it exact);
-        # utf-8 is therefore the correct write codec.
         error = _persist_ast(
-            path, renamed, backups=backups, expected_stat=read_stat, encoding="utf-8",
+            path, renamed, backups=backups, expected_stat=read_stat, encoding=encoding,
         )
         if error:
             return error
 
         diff = difflib.unified_diff(
             split_lines_keepends(original),
-            split_lines_keepends(renamed),
+            split_lines_keepends(renamed.removeprefix("\ufeff")),
             fromfile=f"a/{path.name}",
             tofile=f"b/{path.name}",
         )
@@ -379,14 +377,21 @@ async def fast_rename_all(
         return f"Error: directory not found: {root_dir}"
 
     # Directory walk + tldr subprocess: worker thread, off the event loop.
-    plan = await asyncio.to_thread(
-        do_cross_file_rename,
-        root, old_name, new_name, kind_filter=kind_filter,
+    try:
+        plan = await asyncio.to_thread(
+            do_cross_file_rename,
+            root, old_name, new_name, kind_filter=kind_filter, strict_references=True,
+        )
+    except RenameAnalysisError as e:
+        return f"Error: {e}"
+    warning = (
+        f"\nWarning: '{old_name}' was not looked for in {len(plan.unreadable)} path(s) that cannot be read, such as {plan.unreadable[0]}."
+        if plan.unreadable else ""
     )
     if not plan:
         return (
             f"No occurrences of '{old_name}' found under {root_dir} "
-            f"(AST-verified via tldr — strings/comments/vendor dirs excluded)."
+            f"(AST-verified via tldr — strings/comments/vendor dirs excluded).{warning}"
         )
 
     total_count = sum(count for _new_content, count, _skipped, _stat in plan.values())
@@ -402,7 +407,7 @@ async def fast_rename_all(
         for path, (_new_content, count, skipped, _stat) in sorted(plan.items()):
             skip_note = f" ({skipped} skipped)" if skipped else ""
             lines.append(f"  {path} — {count} replacement(s){skip_note}")
-        return "\n".join(lines)
+        return "\n".join(lines) + warning
 
     # Apply. Lock each file individually so concurrent callers on unrelated
     # files don't serialize through a single global lock. A target held by
@@ -423,7 +428,7 @@ async def fast_rename_all(
             # stay written, matching the verb's partial per-file semantics.
             # Same guard + refusal string as the other AST verbs.
             error = _persist_ast(
-                path, new_content, backups=backups, expected_stat=_read_stat, encoding="utf-8",
+                path, new_content, backups=backups, expected_stat=_read_stat, encoding=plan.encodings[path],
             )
             if error:
                 refused.append(f"{path}: {error}")
@@ -441,7 +446,7 @@ async def fast_rename_all(
     return (
         f"Renamed '{old_name}' -> '{new_name}' in {len(plan)} file(s), "
         f"{total_count} replacement(s).{skip_note} 0 model tokens."
-        f"{refused_note}"
+        f"{refused_note}{warning}"
     )
 
 

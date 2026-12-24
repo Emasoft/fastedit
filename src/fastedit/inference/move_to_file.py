@@ -69,7 +69,11 @@ from .file_named_imports import (
     nothing_is_left,
     path_for,
 )
-from .rename import _run_tldr_references, references_in_other_encodings
+from .rename import (
+    LONG_SEARCH_TIMEOUT_S,
+    _run_tldr_references,
+    with_files_tldr_misreads,
+)
 
 # ---------------------------------------------------------------------------
 # Supported extensions and language families.
@@ -200,8 +204,7 @@ class MoveToFilePlan:
 # ---------------------------------------------------------------------------
 
 
-# The search for imports cannot be skipped with an option, so it gets more time than that of `delete`.
-_SEARCH_TIMEOUT_S = 300
+_SEARCH_TIMEOUT_S = LONG_SEARCH_TIMEOUT_S
 
 # Per-language import-line recognizers. Used to filter tldr refs when the
 # ``--kinds import`` upstream filter doesn't fire — i.e., on non-AST-
@@ -328,7 +331,7 @@ def _scan_file_named_imports(
         except OSError:
             pass
         try:
-            content = path.read_text(encoding="utf-8", errors="replace")
+            content = path.read_text(encoding="utf-8-sig", errors="replace")  # a BOM would hide an import in line 1
         except OSError:
             continue
         for i, line in enumerate(split_lines(content), start=1):
@@ -1995,8 +1998,8 @@ def move_to_file(
         something_left = True
     unreadable: list[Path] = []
     search = {"strict": something_left or not file_named, "timeout": _SEARCH_TIMEOUT_S}
-    raw_refs = _run_tldr_references(symbol, root, **search)["references"]
-    raw_refs += references_in_other_encodings(symbol, root, **search, unreadable=unreadable)
+    answer = _run_tldr_references(symbol, root, **search)
+    raw_refs = with_files_tldr_misreads(answer, symbol, root, **search, unreadable=unreadable)["references"]
     import_refs = _filter_refs_to_imports(raw_refs, family)
 
     # For langs where imports name the FILE (not the symbol) — ruby,

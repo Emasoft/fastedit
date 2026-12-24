@@ -140,7 +140,7 @@ def test_a_link_back_to_the_root_is_not_followed(tmp_path, git):
     (tmp_path / "u.py").write_bytes(USER.encode("latin-1"))
     (tmp_path / "loop").symlink_to(".")
     (tmp_path / "linked.py").symlink_to("u.py")
-    assert [(Path(ref["file"]).name, ref["line"]) for ref in rename.references_in_other_encodings("a", tmp_path)] == [("u.py", 2), ("u.py", 4)]
+    assert [(Path(ref["file"]).name, ref["line"]) for ref in rename.with_files_tldr_misreads({"references": []}, "a", tmp_path)["references"]] == [("u.py", 2), ("u.py", 4)]
 
 
 def test_uses_in_several_files_and_languages_keep_their_file(tmp_path):
@@ -149,7 +149,7 @@ def test_uses_in_several_files_and_languages_keep_their_file(tmp_path):
         path.write_bytes(USER.encode("latin-1"))
     (tmp_path / "u.js").write_bytes("// über\nimport { a } from './s';\r\na();\n".encode("latin-1"))
     (tmp_path / "old.py").write_bytes("# über\rfrom s import a\ra()\r".encode("latin-1"))
-    refs = rename.references_in_other_encodings("a", tmp_path)
+    refs = rename.with_files_tldr_misreads({"references": []}, "a", tmp_path)["references"]
     assert sorted((str(Path(ref["file"]).relative_to(tmp_path)), ref["line"]) for ref in refs) == [
         ("old.py", 2), ("old.py", 3), ("sub/u.py", 2), ("sub/u.py", 4), ("u.js", 2), ("u.js", 3), ("u.py", 2), ("u.py", 4),
     ]
@@ -159,7 +159,7 @@ def test_more_uses_than_one_search_of_tldr_returns(tmp_path):
     """One search ends at 10,000 hits: the rest of the files would be missing without a word."""
     for number in range(3):
         (tmp_path / f"u{number}.py").write_bytes(("# über\nfrom s import a\n" + "a()\n" * 6000).encode("latin-1"))
-    refs = rename.references_in_other_encodings("a", tmp_path)
+    refs = rename.with_files_tldr_misreads({"references": []}, "a", tmp_path)["references"]
     assert len(refs) == 3 * 6001
     assert len({ref["file"] for ref in refs}) == 3
 
@@ -210,7 +210,7 @@ def test_a_submodule_that_is_not_checked_out_does_not_stop_a_deletion(project):
 def test_the_uses_are_found_in_other_languages(tmp_path, ext, name, text, lines):
     path = tmp_path / f"u.{ext}"
     path.write_bytes(text.encode("latin-1"))
-    refs = rename.references_in_other_encodings(name, tmp_path)
+    refs = rename.with_files_tldr_misreads({"references": []}, name, tmp_path)["references"]
     assert [ref["line"] for ref in refs] == lines
     assert {ref["file"] for ref in refs} == {str(path)}
 
@@ -270,7 +270,7 @@ def test_move_to_file_rewrites_a_scala_import_in_latin_1(tmp_path, monkeypatch):
 def test_a_file_in_utf_16_or_binary_is_left_alone(tmp_path):
     (tmp_path / "w.py").write_bytes(USER.encode("utf-16"))
     (tmp_path / "x.py").write_bytes(b"\xff\x00\x01 a \x00\xfe")
-    assert rename.references_in_other_encodings("a", tmp_path) == []
+    assert rename.with_files_tldr_misreads({"references": []}, "a", tmp_path)["references"] == []
 
 
 @pytest.mark.parametrize("fault", ["file cannot be read", "tldr fails"])
