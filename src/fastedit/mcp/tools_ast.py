@@ -7,7 +7,7 @@ import difflib
 import os
 from pathlib import Path
 
-from ..data_gen.ast_analyzer import detect_language
+from ..data_gen.ast_analyzer import detect_language, validate_parse
 from ..file_lock import edit_lock_or_refusal
 from ..inference.chunked_merge import delete_symbol, move_symbol
 from ..inference.rename import do_rename_ast
@@ -38,6 +38,17 @@ def _persist_ast(
     except ConcurrentModificationError:
         return _CONCURRENT_REFUSAL
     return None
+
+
+def _broken_parse_refusal(path: Path, original: str, language: str) -> str | None:
+    """The refusal of a result that does not parse, when *original* does (issue #146).
+
+    A file that was broken before stays editable, as on the command line.
+    """
+    if not validate_parse(original, language):
+        return None
+    return f"Error: merged output for {path} has parse errors; refusing to write. The file is unchanged."
+
 
 _UNDO_DIFF_LINE_BUDGET = 50_000
 """The embedded undo diff's input budget (lines per side).
@@ -122,9 +133,11 @@ async def fast_delete(file_path: str, symbol: str, force: bool = False) -> str:
         # file, so the write below refuses when the file changed on disk in
         # the read-to-write window (fast_edit/batch/multi arm the same guard).
         try:
-            read_stat = os.stat(path)
+            original, _encoding, read_stat = await asyncio.to_thread(read_source, path, return_stat=True)
         except FileNotFoundError:
             return f"Error: file not found: {file_path}"
+        except UnsupportedEncodingError as e:
+            return f"Error: {e}"
         try:
             result = await asyncio.to_thread(
                 delete_symbol,
@@ -136,6 +149,9 @@ async def fast_delete(file_path: str, symbol: str, force: bool = False) -> str:
             return f"Error: {e}"
 
         if language and not result.parse_valid:
+            refusal = await asyncio.to_thread(_broken_parse_refusal, path, original, language)
+            if refusal:
+                return refusal
             error = _persist_ast(
                 path, result.merged_code, backups=backups,
                 expected_stat=read_stat,
@@ -190,9 +206,11 @@ async def fast_move(file_path: str, symbol: str, after: str) -> str:
         # B37: stat captured immediately before the verb's own read of the
         # file (same guard as fast_delete/fast_edit).
         try:
-            read_stat = os.stat(path)
+            original, _encoding, read_stat = await asyncio.to_thread(read_source, path, return_stat=True)
         except FileNotFoundError:
             return f"Error: file not found: {file_path}"
+        except UnsupportedEncodingError as e:
+            return f"Error: {e}"
         try:
             result = await asyncio.to_thread(
                 move_symbol,
@@ -205,6 +223,9 @@ async def fast_move(file_path: str, symbol: str, after: str) -> str:
             return f"Error: {e}"
 
         if language and not result.parse_valid:
+            refusal = await asyncio.to_thread(_broken_parse_refusal, path, original, language)
+            if refusal:
+                return refusal
             error = _persist_ast(
                 path, result.merged_code, backups=backups,
                 expected_stat=read_stat,

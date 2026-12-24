@@ -222,6 +222,7 @@ def move_symbol(
     ast_nodes = get_ast_map_from_source(
         normalize_bare_cr_for_ast(original_code), file_path, language,
     )
+    parsed = bool(ast_nodes)
     if not ast_nodes:
         # Unsupported extension / missing grammar — fall back to the tldr
         # path as delete_symbol does.
@@ -316,7 +317,7 @@ def move_symbol(
     found = _parent_lines(after_nodes)
     after_nodes = [node for node in after_nodes if node.kind not in left_out]
     one_is_a_member = (source_parent is None) != (target_parent is None)
-    if one_is_a_member or ((after_nodes or source_node.kind == _IMPORTS_SYMBOL_KIND) and wanted != Counter((node.line_start, found[id(node)]) for node in after_nodes)):
+    if one_is_a_member or (parsed and wanted != Counter((node.line_start, found[id(node)]) for node in after_nodes)):
         raise ValueError(
             f"Cannot move '{symbol}' after '{after}': there it would not stand beside '{after}', or another symbol "
             "would get another parent. Choose a target on the same level."

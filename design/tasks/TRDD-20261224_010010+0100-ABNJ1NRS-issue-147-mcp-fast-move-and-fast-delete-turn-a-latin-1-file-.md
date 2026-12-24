@@ -4,7 +4,7 @@ title: Issue 147 MCP fast_move and fast_delete turn a Latin-1 file into UTF-8 wi
 column: todo
 status: tasked
 created: 2026-12-24T01:00:10+0100
-updated: 2026-12-24T01:03:49+0100
+updated: 2026-12-24T02:49:19+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix
@@ -35,3 +35,5 @@ Other MCP tools must be tried with a Latin-1 file too.
 ## STATE — 2026-12-24
 
 - Measured: fast_move and fast_delete write UTF-8 for a Latin-1 file, fastedit move and fastedit delete keep Latin-1. Cause: _persist_ast calls _atomic_write without the encoding.
+- Prototype ready in scratch: _persist_ast gets the encoding that the tools read. The other MCP tools that write were tried with a Latin-1 file: fast_rename changes nothing (issue 150), fast_move_to_file destroys the text (issue 149). fast_edit was not run, its writes pass the encoding on in the code.
+- fast_edit, fast_batch_edit and fast_multi_edit were run on a Latin-1 file and keep it. The encoding is a required parameter of _persist_ast, the rename tools pass UTF-8.
