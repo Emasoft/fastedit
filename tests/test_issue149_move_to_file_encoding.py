@@ -133,11 +133,13 @@ def test_a_stop_between_two_writes_names_what_was_written_and_loses_nothing(move
     ("py", "# Licence\n# coding: latin-1\n", "# about a\n", "def a():\n    return 1\n", "def b():\n    return 'café'\n"),
     ("rb", "# frozen_string_literal: true\n", "# about a\n", "def a\n  1\nend\n", "def b\n  2\nend\n"),
     ("js", "// @ts-check\n", "// about a\n", "function a() {\n  return 1;\n}\n", "function b() {\n  return 2;\n}\n"),
+    ("py", "\n# coding: latin-1\n", "", "def a():\n    return 1\n", "def b():\n    return 'café'\n"),
+    ("js", "\n\n// @ts-check\n", "// about a\n", "function a() {\n  return 1;\n}\n", "function b() {\n  return 2;\n}\n"),
     ("py", "", "# about a, not a header\n", "def a():\n    return 1\n", "def b():\n    return 2\n"),
     ("py", "", "# Helper.\n# It reads bytes.\n# Decoding: utf-8 only\n", "def a():\n    return 1\n", "def b():\n    return 2\n"),
     ("rb", "", "# Decoding: turns bytes into text\n", "def a\n  1\nend\n", "def b\n  2\nend\n"),
     ("js", "", "// encoding: utf-8 only\n", "function a() {\n  return 1;\n}\n", "function b() {\n  return 2;\n}\n"),
-], ids=["coding", "shebang and coding", "licence and coding", "ruby", "javascript", "no header", "coding in line 3", "no encoding name", "coding in javascript"])
+], ids=["coding", "shebang and coding", "licence and coding", "ruby", "javascript", "coding below a blank line", "javascript below blank lines", "no header", "coding in line 3", "no encoding name", "coding in javascript"])
 def test_the_header_of_the_file_stays(move, ext, header, comment, body, other):
     error, result = move({f"s.{ext}": f"{header}{comment}{body}\n\n{other}".encode("latin-1"), f"t.{ext}": b""})
     assert not error

@@ -1799,12 +1799,14 @@ _FILE_COMMENT_RES = {
 
 
 def _header_length(family: str | None, lines: list[str]) -> int:
-    """How many of *lines*, the top of a file, belong to the file and not to the symbol below them.
+    """How many of *lines*, a whole file, are its header and do not belong to the first symbol.
 
     That is everything down to the last such line, so a licence above it stays too.
     """
     length = 0
     for idx, line in enumerate(lines):
+        if not line.strip():
+            continue
         if not line.startswith(("#", "//")):
             break
         coding = _CODING_LINE_RE.match(line) if idx < 2 and family in _CODING_LINE_FAMILIES else None
@@ -1853,8 +1855,8 @@ def _extract_span(
 
     start_idx = target.line_start - 1  # 0-indexed
     end_idx = target.line_end           # exclusive
-    if start_idx == 0:
-        start_idx = _header_length(_ext_family(Path(file_path).suffix), lines[:end_idx])
+    # The span can start below line 1 and still hold a header line, after a blank first line.
+    start_idx = max(start_idx, _header_length(_ext_family(Path(file_path).suffix), lines))
 
     # Include a single trailing blank line as separator (mirrors
     # move_symbol's behaviour).
