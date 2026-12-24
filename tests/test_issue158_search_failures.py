@@ -75,14 +75,16 @@ def test_a_search_that_takes_too_long_stops_the_move(project, tmp_path, monkeypa
     assert (project / "s.py").read_text() == SOURCE
 
 
-def test_imports_that_name_the_file_need_no_search_of_tldr(project, tmp_path, monkeypatch):
-    (project / "s.rb").write_text("def a\n  1\nend\n\ndef b\n  2\nend\n")
+@pytest.mark.parametrize("left", ["", "\ndef b\n  2\nend\n"], ids=["nothing left", "something left"])
+def test_imports_that_name_the_file_need_the_search_only_when_something_is_left(project, tmp_path, monkeypatch, left):
+    """fastedit finds these imports itself, but only tldr knows which files use the moved function (issue 159)."""
+    (project / "s.rb").write_text("def a\n  1\nend\n" + left)
     (project / "t.rb").write_text("def x\n  1\nend\n")
     (project / "u.rb").write_text("require_relative 's'\n\nputs a\n")
     _break_the_search(tmp_path, monkeypatch, "exit 3")
     code, text = _fastedit("move-to-file", "a", project / "s.rb", project / "t.rb")
-    assert code == 0, text
-    assert (project / "u.rb").read_text() == "require_relative 't'\n\nputs a\n"
+    assert code == bool(left), text
+    assert (project / "u.rb").read_text() == f"require_relative '{'s' if left else 't'}'\n\nputs a\n"
 
 
 @pytest.mark.skipif(not hasattr(os, "geteuid") or os.geteuid() == 0, reason="needs a folder that is really locked")
