@@ -24,7 +24,7 @@ GitHub issue 149, https://github.com/Emasoft/fastedit/issues/149
 ## Acceptance checklist
 - [ ] The examples of the issue give the expected result, on the command line and through the MCP tool.
 - [ ] A test fails on the code before the change and passes after it.
-- [ ] The full suite is green and the issue is closed by its own pull request.
+- [ ] The full suite is green and one pull request closes the issues 149, 151 and 155.
 - [ ] The coding line and other header lines stay in the source file (issue 151, same pull request), because a source that keeps its Latin-1 bytes cannot be read without that line.
 - [ ] Every new text is checked against its encoding, and every file against the stat of its read, before the first write. The target is written first and the source last.
 - [ ] Text that is not ASCII is not converted between two files with different encodings, because Latin-1 is only a guess. The coding line of the target is issue 154, missed imports in Latin-1 files are issue 152, issue 155 has the same cause and goes along.
