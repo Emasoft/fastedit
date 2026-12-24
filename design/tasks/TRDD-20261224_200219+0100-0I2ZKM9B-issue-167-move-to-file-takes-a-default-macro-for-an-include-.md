@@ -1,10 +1,10 @@
 ---
 trdd-id: 0I2ZKM9B
 title: Issue 167 move-to-file takes a default macro for an include guard
-column: todo
+column: dev
 status: tasked
 created: 2026-12-24T20:02:19+0100
-updated: 2026-12-24T20:02:19+0100
+updated: 2026-12-24T20:31:10+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix
@@ -31,3 +31,4 @@ move-to-file takes a default macro such as MAX with the value 3 for an include g
 ## Approval log
 
 - 2026-12-24T20:02:19+0100 — MANDATE issued by main-agent@fastedit (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
+- 2026-12-24T20:31:10+0100 — column → dev by main-agent@fastedit. same pull request for issues 165 and 167

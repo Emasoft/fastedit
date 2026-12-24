@@ -23,6 +23,8 @@ _COMMENT_RES: dict[str, re.Pattern] = {
     "go": _C_COMMENT_RE, "c": _C_COMMENT_RE, "cpp": _C_COMMENT_RE,
 }
 
+_PRAGMA_ONCE_RE = re.compile(r"#\s*pragma\s+once")
+
 # Families whose import path has no file extension.
 _WITHOUT_EXTENSION = frozenset({"ruby", "lua", "go"})
 
@@ -139,17 +141,31 @@ def _conditions(code: list[str]) -> list[tuple[int, ...]]:
     return result
 
 
+def _is_guarded(code: list[str]) -> bool:
+    """Whether the first line of *code*, C or C++ without blank lines, opens a guard that the last line closes."""
+    guard = re.match(r"#\s*if(?:ndef|\s*!\s*defined)\W+(\w+)", code[0]) if len(code) > 2 else None
+    # With a value it is a default for a macro that a program can set, such as `#define MAX 3`. Some guards
+    # have the value 1; alone in the block that is a default too.
+    value = r"(\s+1)?" if len(code) > 3 else ""
+    return bool(
+        guard and re.fullmatch(rf"#\s*define\s+{guard[1]}{value}", code[1])
+        and all(under[:1] == (0,) for under in _conditions(code)[:-1])
+    )
+
+
 def _inside_guard(code: list[str]) -> list[str] | None:
     """The lines of a C or C++ file without `#pragma once` or the guard around all of it, or None without one."""
     code = [line for line in code if line]
-    rest = [line for line in code if not re.fullmatch(r"#\s*pragma\s+once", line)]
-    if len(rest) < len(code):
-        inside = _inside_guard(rest)
-        return rest if inside is None else inside
-    guard = re.match(r"#\s*if(?:ndef|\s*!\s*defined)\W+(\w+)", code[0]) if len(code) > 2 else None
-    if guard and re.match(rf"#\s*define\s+{guard[1]}\b", code[1]) and all(under[:1] == (0,) for under in _conditions(code)[:-1]):
-        return code[2:-1]
-    return None
+    rest = [line for line in code if not _PRAGMA_ONCE_RE.fullmatch(line)]
+    if _is_guarded(rest):
+        return rest[2:-1]
+    return rest if len(rest) < len(code) else None
+
+
+def end_of_guard(lines: list[str]) -> int | None:
+    """The 0-based line of the `#endif` that closes the include guard around all of a C or C++ file, if it has one."""
+    code = {number: line for number, line in enumerate(_without_comments("c", lines)) if line and not _PRAGMA_ONCE_RE.fullmatch(line)}
+    return max(code) if _is_guarded(list(code.values())) else None
 
 
 def find_import_of_target(
