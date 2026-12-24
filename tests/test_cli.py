@@ -1316,8 +1316,8 @@ class TestCLIRenameConcurrentWrite:
         real_do_rename_ast = rename_module.do_rename_ast
         engine_counts: list[int] = []
 
-        def spy_do_rename_ast(path, old_name, new_name):
-            renamed, count, skipped = real_do_rename_ast(path, old_name, new_name)
+        def spy_do_rename_ast(path, old_name, new_name, **options):
+            renamed, count, skipped = real_do_rename_ast(path, old_name, new_name, **options)
             engine_counts.append(count)
             # The external writer lands AFTER the engine's read of the file
             # (and after the CLI's own read), BEFORE the CLI's write.
@@ -1371,7 +1371,9 @@ class TestCLIRenameConcurrentWrite:
             # Deterministic write order: survivor first, victim last (False
             # sorts before True), so the survivor's rename lands before the
             # victim's refusal.
-            return {p: plan[p] for p in sorted(plan, key=lambda p: p == victim)}
+            for p in sorted(plan, key=lambda p: p == victim):
+                plan[p] = plan.pop(p)
+            return plan
 
         monkeypatch.setattr(
             rename_module, "do_cross_file_rename", ordered_do_cross_file_rename,

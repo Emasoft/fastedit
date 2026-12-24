@@ -1,10 +1,10 @@
 ---
 trdd-id: WZBERR7A
 title: Issue 163 delete, move-to-file and rename-all miss uses in files with bare CR line ends
-column: todo
+column: dev
 status: tasked
 created: 2026-12-24T16:23:39+0100
-updated: 2026-12-24T16:23:39+0100
+updated: 2026-12-24T18:43:56+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix
@@ -31,3 +31,4 @@ tldr references sees a file whose lines end with a bare CR as one line, so delet
 ## Approval log
 
 - 2026-12-24T16:23:39+0100 — MANDATE issued by main-agent@fastedit (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
+- 2026-12-24T18:43:56+0100 — column → dev by main-agent@fastedit. same pull request as issue 150

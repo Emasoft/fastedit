@@ -313,14 +313,15 @@ class TestMcpFastRenameAllConcurrentWrite:
             # Deterministic write order: survivor first, victim last (False
             # sorts before True), so the survivor's rename lands before the
             # victim's refusal.
-            ordered = {p: plan[p] for p in sorted(plan, key=lambda p: p == victim)}
+            for p in sorted(plan, key=lambda p: p == victim):
+                plan[p] = plan.pop(p)
             # The non-fastedit writer clobbers the victim AFTER the plan read
             # it (the per-file read_stat was captured inside the real engine
             # above) and BEFORE the tool's write loop reaches this file.
             if victim in plan:
                 interposed.append(victim)
                 victim.write_bytes(external_bytes)
-            return ordered
+            return plan
 
         monkeypatch.setattr(
             rename_module, "do_cross_file_rename",

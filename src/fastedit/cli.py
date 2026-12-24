@@ -3323,22 +3323,14 @@ def cmd_rename(args):
 def _cmd_rename_locked(args):
     """cmd_rename's body, under the file's cross-process edit lock."""
     import difflib
-    import os
 
-    from .inference.rename import do_rename_ast
+    from .inference.rename import RenameAnalysisError, do_rename_ast
+    from .io_utils import UnsupportedEncodingError, read_source
     from .mcp.backup import BackupStore, ConcurrentModificationError, _atomic_write
 
     path = Path(args.file)
     if not path.exists():
         print(f"Error: file not found: {args.file}", file=sys.stderr)
-        sys.exit(1)
-
-    try:
-        original = path.read_text(encoding="utf-8")
-    except UnicodeDecodeError as e:
-        # B21: an undecodable file must fail as a clean refusal, not as a
-        # bare traceback from the display-diff read.
-        print(f"Error: {args.file} is not valid UTF-8 text ({e})", file=sys.stderr)
         sys.exit(1)
 
     # B37: the read-time stat guards the write below against an external
@@ -3348,12 +3340,14 @@ def _cmd_rename_locked(args):
     # write refuse, so the external writer's content stays on disk instead
     # of being silently overwritten by a rename computed from stale bytes.
     try:
-        read_stat = os.stat(path)
+        original, encoding, read_stat = read_source(path, return_stat=True)
+        renamed, count, skipped = do_rename_ast(path, args.old_name, args.new_name, strict=True)
     except FileNotFoundError:
         print(f"Error: file not found: {args.file}", file=sys.stderr)
         sys.exit(1)
-
-    renamed, count, skipped = do_rename_ast(path, args.old_name, args.new_name)
+    except (UnsupportedEncodingError, RenameAnalysisError) as e:
+        print(f"Error: {e}", file=sys.stderr)
+        sys.exit(1)
 
     if count == 0:
         print(
@@ -3376,7 +3370,7 @@ def _cmd_rename_locked(args):
 
     backups = BackupStore()
     try:
-        _atomic_write(path, renamed, backups=backups, expected_stat=read_stat)
+        _atomic_write(path, renamed, backups=backups, encoding=encoding, expected_stat=read_stat)
     except ConcurrentModificationError as e:
         print(f"Error: {e}", file=sys.stderr)
         sys.exit(1)
@@ -3385,7 +3379,7 @@ def _cmd_rename_locked(args):
 
     diff = difflib.unified_diff(
         split_lines_keepends(original),
-        split_lines_keepends(renamed),
+        split_lines_keepends(renamed.removeprefix("\ufeff")),
         fromfile=f"a/{path.name}",
         tofile=f"b/{path.name}",
     )
@@ -3397,7 +3391,7 @@ def _cmd_rename_locked(args):
 
 def cmd_rename_all(args):
     """Rename a symbol across every supported file in a directory tree."""
-    from .inference.rename import do_cross_file_rename
+    from .inference.rename import RenameAnalysisError, do_cross_file_rename
     from .mcp.backup import BackupStore, ConcurrentModificationError, _atomic_write
 
     root = Path(args.root)
@@ -3405,10 +3399,19 @@ def cmd_rename_all(args):
         print(f"Error: directory not found: {args.root}", file=sys.stderr)
         sys.exit(1)
 
-    plan = do_cross_file_rename(
-        root, args.old_name, args.new_name,
-        kind_filter=getattr(args, "only", None),
-    )
+    try:
+        plan = do_cross_file_rename(
+            root, args.old_name, args.new_name,
+            kind_filter=getattr(args, "only", None), strict_references=True,
+        )
+    except RenameAnalysisError as e:
+        print(f"Error: {e}", file=sys.stderr)
+        sys.exit(1)
+    if plan.unreadable:
+        print(
+            f"Warning: '{args.old_name}' was not looked for in {len(plan.unreadable)} path(s) that cannot be read, "
+            f"such as {plan.unreadable[0]}.", file=sys.stderr,
+        )
     if not plan:
         print(
             f"No occurrences of '{args.old_name}' found under {args.root} "
@@ -3445,7 +3448,7 @@ def cmd_rename_all(args):
             # overwritten from the plan's stale bytes); files already written
             # stay written, matching the verb's partial per-file semantics.
             try:
-                _atomic_write(path, new_content, backups=backups, expected_stat=read_stat)
+                _atomic_write(path, new_content, backups=backups, encoding=plan.encodings[path], expected_stat=read_stat)
             except ConcurrentModificationError as e:
                 print(f"Error: {e}", file=sys.stderr)
                 sys.exit(1)

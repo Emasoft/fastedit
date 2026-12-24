@@ -124,5 +124,5 @@ def plan_symbol_rename(root, definition_file, qualified_symbol, new_name):
                 raise BatchRenameError(f"renamed file did not parse: {path}")
         except OSError as exc:
             raise BatchRenameError(f"cannot validate planned file {path}: {exc}") from exc
-        entries.append(RenameEntry(path.resolve().relative_to(root).as_posix(), hashlib.sha256(raw).hexdigest(), content.encode("utf-8"), count, read_stat))
+        entries.append(RenameEntry(path.resolve().relative_to(root).as_posix(), hashlib.sha256(raw).hexdigest(), content.encode(plan.encodings[path]), count, read_stat))
     return iter(sorted(entries, key=lambda entry: entry.path))

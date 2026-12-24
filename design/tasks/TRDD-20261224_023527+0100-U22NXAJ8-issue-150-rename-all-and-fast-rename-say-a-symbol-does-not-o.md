@@ -1,10 +1,10 @@
 ---
 trdd-id: U22NXAJ8
 title: Issue 150 rename-all and fast_rename say a symbol does not occur when the file is Latin-1
-column: todo
+column: dev
 status: tasked
 created: 2026-12-24T02:35:27+0100
-updated: 2026-12-24T03:16:12+0100
+updated: 2026-12-24T18:43:55+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix
@@ -29,6 +29,7 @@ GitHub issue 150, https://github.com/Emasoft/fastedit/issues/150
 ## Approval log
 
 - 2026-12-24T02:35:27+0100 — MANDATE issued by main-agent@fastedit (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
+- 2026-12-24T18:43:55+0100 — column → dev by main-agent@fastedit. next card, pull request 164 is merged
 
 ## STATE — 2026-12-24
 

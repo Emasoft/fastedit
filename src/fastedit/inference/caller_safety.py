@@ -23,7 +23,7 @@ from ..split_join import split_lines, split_lines_keepends
 from .rename import (
     TLDR_REFERENCE_LIMIT,
     RenameAnalysisError,
-    references_in_other_encodings,
+    with_files_tldr_misreads,
 )
 
 # Project-root markers, in priority order. First hit wins when walking up
@@ -162,7 +162,7 @@ def check_cross_file_callers(
     references = list(data.get("references") or [])
     if shutil.which("tldr"):
         try:
-            references += references_in_other_encodings(symbol, project_root, strict=True)
+            references = with_files_tldr_misreads({"references": references}, symbol, project_root, strict=True)["references"]
         except RenameAnalysisError as exc:
             raise CallerSearchFailed(f"the search for callers of '{symbol}' failed ({exc})") from exc
 
