@@ -143,7 +143,8 @@ def _conditions(code: list[str]) -> list[tuple[int, ...]]:
 
 def _is_guarded(code: list[str]) -> bool:
     """Whether the first line of *code*, C or C++ without blank lines, opens a guard that the last line closes."""
-    guard = re.match(r"#\s*if(?:ndef|\s*!\s*defined)\W+(\w+)", code[0]) if len(code) > 2 else None
+    # The whole line has to match: with `&& defined(FEATURE)` behind it, it is more than a guard.
+    guard = re.fullmatch(r"#\s*(?:ifndef\s+|if\s*!\s*defined\s*(?:\(\s*|\s))(\w+)\s*\)?", code[0]) if len(code) > 2 else None
     # With a value it is a default for a macro that a program can set, such as `#define MAX 3`. Some guards
     # have the value 1; alone in the block that is a default too.
     value = r"(\s+1)?" if len(code) > 3 else ""
@@ -163,9 +164,15 @@ def _inside_guard(code: list[str]) -> list[str] | None:
 
 
 def end_of_guard(lines: list[str]) -> int | None:
-    """The 0-based line of the `#endif` that closes the include guard around all of a C or C++ file, if it has one."""
+    """The 0-based line of the `#endif` that closes the include guard around all of a C or C++ file, if it has one.
+
+    None too when a comment that started above ends in that line: a text put there would be part of the comment.
+    """
     code = {number: line for number, line in enumerate(_without_comments("c", lines)) if line and not _PRAGMA_ONCE_RE.fullmatch(line)}
-    return max(code) if _is_guarded(list(code.values())) else None
+    if not _is_guarded(list(code.values())):
+        return None
+    end = max(code)
+    return end if _without_comments("c", [lines[end]])[0] == code[end] else None
 
 
 def find_import_of_target(

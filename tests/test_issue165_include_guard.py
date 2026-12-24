@@ -52,8 +52,10 @@ def test_the_function_stands_above_the_end_of_the_guard(move, tmp_path, top, end
     assert _value(tmp_path / "project", ext) == 1
 
 
-@pytest.mark.parametrize("target", [X, "#pragma once\n" + X, "#ifdef T_H\n#define U_H\n" + X + "#endif\n", BELOW, "#ifndef MAX\n#define MAX 3\n#endif\n"],
-                         ids=["no guard", "pragma", "another condition", "code below the guard", "default macro"])
+@pytest.mark.parametrize("target", [X, "#pragma once\n" + X, "#ifdef T_H\n#define U_H\n" + X + "#endif\n", BELOW, "#ifndef MAX\n#define MAX 3\n#endif\n",
+                                    "#if !defined(T_H) && defined(FEATURE)\n#define T_H\n" + X + "#endif\n",
+                                    "#ifndef T_H\n#define T_H\n" + X + "/* the end\n*/ #endif\n"],
+                         ids=["no guard", "pragma", "another condition", "code below the guard", "default macro", "two conditions", "a comment ends beside the endif"])
 def test_without_a_guard_around_the_file_it_stands_at_the_end(move, target):
     assert move(target) == target + "\n" + A
 
