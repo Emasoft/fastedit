@@ -11,6 +11,7 @@ from collections import Counter
 from pathlib import Path
 
 from .ast_utils import (
+    _IMPORTS_SYMBOL_KIND,
     BatchEdit,
     ChunkedMergeResult,
     DeleteResult,
@@ -273,8 +274,18 @@ def move_symbol(
     ]
     if not _is_last_in_its_block(remaining, target_start, below):
         gap = order[target_end:below]
-    elif siblings:  # the gap below the one before the target; a comment can stand above the target itself
-        gap = range(max(siblings), _blank_lines_around(original_lines, 0, max(siblings))[1])
+    elif siblings:
+        # The widest gap down to the target: a call can stand below the one before it, a comment above it.
+        between = range(max(siblings), target_node.line_start - 1)
+        gaps = [range(0)]
+        for line in between:
+            if original_lines[line].strip() or src_start <= line < src_end:
+                gaps.append(range(0))
+            else:
+                gaps[-1] = range(gaps[-1].start if gaps[-1] else line, line + 1)
+        widest = max(gaps, key=len)
+        if widest or not between:  # with lines but no blank one between them, the gap of the old place stays
+            gap = widest
     gap = [original_lines[line] for line in gap]
 
     # Only the last line of a file can lack its line end. Without one the line spliced
@@ -297,9 +308,10 @@ def move_symbol(
     source_parent, target_parent = parents[id(source_node)], parents[id(target_node)]
     wanted = Counter(
         (new_line[node.line_start], new_line.get(target_parent if node is source_node else parents[id(node)]))
-        for node in ast_nodes
+        for node in ast_nodes if node.kind != _IMPORTS_SYMBOL_KIND  # only listed at the top of a file
     )
     found = _parent_lines(after_nodes)
+    after_nodes = [node for node in after_nodes if node.kind != _IMPORTS_SYMBOL_KIND]
     one_is_a_member = (source_parent is None) != (target_parent is None)
     if one_is_a_member or (after_nodes and wanted != Counter((node.line_start, found[id(node)]) for node in after_nodes)):
         raise ValueError(

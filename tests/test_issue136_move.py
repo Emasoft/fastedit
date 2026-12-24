@@ -62,11 +62,18 @@ def test_the_gap_comes_from_the_new_neighbours_also_below_the_last_one(tmp_path)
     assert _move(tmp_path, source, "K.go", "L.be").merged_code.endswith("        return 5\n\n\n    def go(self):\n        return 1\n")
 
 
-def test_a_comment_above_the_target_does_not_glue_the_two_together(tmp_path):
-    source = "def a():\n    return 1\n\n\ndef b():\n    return 2\n\n\n# about c\ndef c():\n    return 3\n"
-    assert _move(tmp_path, source, "b", "c").merged_code == (
-        "def a():\n    return 1\n\n\n# about c\ndef c():\n    return 3\n\n\ndef b():\n    return 2\n"
-    )
+@pytest.mark.parametrize("before", [
+    "def a():\n    return 1\n\n\n# about c\n", "def a():\n    return 1\nregister(a)\n\n\n", "def a():\n    return 1\n# end of a\n\n\n# about c\n",
+    "import os\n\n\n", "def a():\n    return 1\nregister(a)\n",
+], ids=["comment above the target", "call below the one before", "both", "only an import", "no blank line at all"])
+def test_lines_between_the_neighbours_do_not_glue_the_two_together(tmp_path, before):
+    b, c = "def b():\n    return 2\n", "def c():\n    return 3\n"
+    assert _move(tmp_path, f"{b}\n\n{before}{c}", "b", "c").merged_code == f"{before}{c}\n\n{b}"
+
+
+def test_blank_lines_inside_the_moved_symbol_are_no_gap(tmp_path):
+    a, b, c = "def a():\n    return 1\n", "def b():\n    x = 1\n\n\n\n    return x\n", "def c():\n    return 3\n"
+    assert _move(tmp_path, f"{a}\n{b}\n{c}", "b", "c").merged_code == f"{a}\n{c}\n{b}"
 
 
 def test_blocks_with_the_same_names_inside_can_be_moved(tmp_path):
