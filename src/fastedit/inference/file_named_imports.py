@@ -12,32 +12,39 @@ from pathlib import Path
 
 _QUOTED_PATH_RE = re.compile(r"""["'<]([^"'<>]+)["'>]""")
 
-_COMMENT_STARTS: dict[str, tuple[str, ...]] = {
-    "ruby": ("#",), "lua": ("--",), "go": ("//", "/*", "*"), "c": ("//", "/*", "*"), "cpp": ("//", "/*", "*"),
+# A string is matched too, so that a comment sign in it is not taken for one.
+_STRING = r""""(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'"""
+_C_COMMENT_RE = re.compile(_STRING + r"|//[^\n]*|/\*.*?\*/", re.DOTALL)
+_COMMENT_RES: dict[str, re.Pattern] = {
+    "ruby": re.compile(_STRING + r"|^=begin\b.*?^=end\b[^\n]*|#[^\n]*", re.DOTALL | re.MULTILINE),
+    "lua": re.compile(_STRING + r"|--\[(=*)\[.*?\]\1\]|--[^\n]*", re.DOTALL),
+    "go": _C_COMMENT_RE, "c": _C_COMMENT_RE, "cpp": _C_COMMENT_RE,
 }
-
-# A comment that ends on its line, so that code beside it is seen.
-_C_COMMENT_RE = re.compile(r"/\*.*?\*/|^\s*\*/")
-_LUA_COMMENT_RE = re.compile(r"--\[\[.*?\]\]")
 
 # Families whose import path has no file extension.
 _WITHOUT_EXTENSION = frozenset({"ruby", "lua", "go"})
 
 
+def _without_comments(family: str, lines: list[str]) -> list[str]:
+    """*lines* stripped, with nothing where a comment stood. Their number stays the same."""
+    text = "\n".join(line.rstrip("\r\n") for line in lines)
+    text = _COMMENT_RES[family].sub(lambda m: m[0] if m[0][0] in "\"'" else " " + "\n" * m[0].count("\n"), text)
+    return [line.strip() for line in text.split("\n")]
+
+
 def nothing_is_left(family: str, lines: list[str], is_import) -> bool:
     """Whether *lines*, the source without the moved symbol, give nothing that an importing file could use.
 
-    Only blank lines and comments count as nothing: a macro, a struct or a variable is something,
-    although a symbol map may not list it. An import is something too, because an importing file gets
-    what it loads. Only in Go it brings nothing to others, and neither does the package line.
+    Only blank lines, comments and an include guard count as nothing: a macro, a struct or a variable is
+    something, although a symbol map may not list it. An import is something too, because an importing file
+    gets what it loads. Only in Go it brings nothing to others, and neither does the package line.
     """
-    for line in lines:
-        text = (_LUA_COMMENT_RE if family == "lua" else _C_COMMENT_RE).sub("", line).strip()
-        comment = text.startswith(_COMMENT_STARTS[family]) and "*/" not in text
-        go_header = family == "go" and (is_import(family, text) or re.fullmatch(r"package\s+\w+", text))
-        if text and not comment and not go_header:
-            return False
-    return True
+    code = _without_comments(family, lines)
+    inside = _inside_guard(code) if family in ("c", "cpp") else None
+    return all(
+        not text or (family == "go" and (is_import(family, text) or re.fullmatch(r"package\s+\w+", text)))
+        for text in (code if inside is None else inside)
+    )
 
 
 def _parts(family: str, line: str) -> list[str] | None:
@@ -116,27 +123,69 @@ def path_for(family: str, line: str, caller: Path, source: Path, target: Path) -
     return relative.replace("/", ".") if family == "lua" and "/" not in written else relative + extension
 
 
-def conditions(family: str, lines: list[str]) -> list[tuple[int, ...]]:
-    """For each line, the lines that open the conditions it stands under, the outermost first.
-
-    In C and C++ these are the branches of the preprocessor. In the other families an indented import, or
-    one with code behind its path (``require 't' if X``), counts as standing under a condition of its own.
-    """
+def _conditions(code: list[str]) -> list[tuple[int, ...]]:
+    """For each line of C or C++, the lines that open the preprocessor branches it stands in, the outermost first."""
     stack: list[int] = []
     result = []
-    for number, line in enumerate(lines):
-        if family not in ("c", "cpp"):
-            path = _QUOTED_PATH_RE.search(line)
-            alone = path and not line[:1].isspace() and re.fullmatch(r"[\s);]*((#|--).*)?", line[path.end():].rstrip())
-            result.append(() if alone else (number,))
-            continue
-        directive = re.match(r"\s*#\s*(if|elif|else|endif)", line)
+    for number, line in enumerate(code):
+        directive = re.match(r"#\s*(if|elif|else|endif)", line)
         if directive and directive[1] != "if" and stack:
             stack.pop()
         if directive and directive[1] != "endif":
             stack.append(number)
         result.append(tuple(stack))
     return result
+
+
+def _inside_guard(code: list[str]) -> list[str] | None:
+    """The lines of a C or C++ file without `#pragma once` or the guard around all of it, or None without one."""
+    code = [line for line in code if line]
+    rest = [line for line in code if not re.fullmatch(r"#\s*pragma\s+once", line)]
+    if len(rest) < len(code):
+        inside = _inside_guard(rest)
+        return rest if inside is None else inside
+    guard = re.match(r"#\s*if(?:ndef|\s*!\s*defined)\W+(\w+)", code[0]) if len(code) > 2 else None
+    if guard and re.match(rf"#\s*define\s+{guard[1]}\b", code[1]) and all(under[:1] == (0,) for under in _conditions(code)[:-1]):
+        return code[2:-1]
+    return None
+
+
+def find_import_of_target(
+    family: str, lines: list[str], source_line: int, caller: Path, target: Path, target_text: str, root: Path, is_import,
+) -> tuple[bool, str]:
+    """Whether *lines*, the text of *caller*, import *target* so that *source_line* (0-based) needs no import of it.
+
+    An import counts when it surely runs before anything that *source_line* made possible: it stands above, under
+    no other condition, or below with only blank lines between. A file imported in between could use the moved symbol.
+
+    When none counts, a second import does no harm. Only a C file without a guard cannot be included twice; the
+    second value then says why neither is right.
+    """
+    code = _without_comments(family, lines)
+    is_c = family in ("c", "cpp")
+    stands_in = _conditions(code) if is_c else []
+    others = []
+    for number, line in enumerate(code):
+        if not is_import(family, line) or not leads_to(family, line, caller, target, root):
+            continue
+        if number > source_line:
+            enough = _is_alone(line) and not any(code[source_line + 1:number])
+        elif is_c:
+            enough = stands_in[source_line][:len(stands_in[number])] == stands_in[number]
+        else:  # The blocks of Ruby and Lua are not known here, so nothing that can end one may stand between.
+            enough = _is_alone(line) and all(not text or is_import(family, text) for text in code[number + 1:source_line])
+        if enough or family == "go":
+            return True, ""
+        others.append(number + 1)
+    if is_c and others and _inside_guard(_without_comments(family, target_text.splitlines())) is None:
+        return False, f"line {others[0]} includes the target already, maybe too late or not always, and it has no include guard"
+    return False, ""
+
+
+def _is_alone(line: str) -> bool:
+    """Whether nothing stands behind the path of an import, such as a condition in Ruby."""
+    path = _QUOTED_PATH_RE.search(line)
+    return bool(path and re.fullmatch(r"[\s);]*", line[path.end():]))
 
 
 def needs_review(family: str, line: str) -> str:

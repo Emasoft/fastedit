@@ -108,7 +108,7 @@ MAIN = "\nint main(void) {\n  return a();\n}\n"
 ], ids=["target under a condition", "other branch", "source under a condition"])
 def test_an_include_under_a_condition_is_not_enough(move, tmp_path, keeps, includes, expected_left, expected_empty):
     """The review of pull request 164."""
-    files = {"s.h": A_H + ("\n" + B_H if keeps else ""), "t.h": X_H, "u.c": includes + MAIN}
+    files = {"s.h": A_H + ("\n" + B_H if keeps else ""), "t.h": "#pragma once\n" + X_H, "u.c": includes + MAIN}
     assert move(files, "s.h", "t.h")[0]["u.c"] == (expected_left if keeps else expected_empty) + MAIN
     assert _value(tmp_path / "project", ["cc", "-Werror=implicit-function-declaration", "u.c", "-o", "u"]) == 1
 
@@ -117,6 +117,56 @@ def test_an_include_of_the_target_below_the_first_use_is_not_enough(move, tmp_pa
     files = {"s.h": A_H + "\n" + B_H, "t.h": "#pragma once\n" + X_H, "u.c": '#include "s.h"\n' + MAIN + '\n#include "t.h"\n'}
     assert move(files, "s.h", "t.h")[0]["u.c"] == '#include "s.h"\n#include "t.h"\n' + MAIN + '\n#include "t.h"\n'
     assert _value(tmp_path / "project", ["cc", "-Werror=implicit-function-declaration", "u.c", "-o", "u"]) == 1
+
+
+CONDITION = {"rb": "if ENV['FEATURE']\n{}end\n", "lua": "if os.getenv('FEATURE') then\n{}end\n"}
+COMMENT = {"rb": "=begin\n{}=end\n", "lua": "--[[\n{}]]\n"}
+
+
+@pytest.mark.parametrize("ext", ["rb", "lua"])
+@pytest.mark.parametrize("keeps", [True, False], ids=["something left", "nothing left"])
+@pytest.mark.parametrize("place", ["below the first use", "below a file that uses it", "under a condition", "in a comment"])
+def test_an_import_of_the_target_that_can_come_too_late_is_not_enough(move, tmp_path, ext, keeps, place):
+    """The review of pull request 164. A second import does no harm here, a missing one breaks the program."""
+    form, load, body, command = FORMS[ext]
+    source, target, use = load.format("s"), load.format("t"), body.format("a").lstrip()
+    above, below = {
+        "below the first use": ("", use + target), "below a file that uses it": ("", load.format("w") + target),
+        "under a condition": (CONDITION[ext].format(target), use), "in a comment": (COMMENT[ext].format(target), use),
+    }[place]
+    files = {f"s.{ext}": form.format("a", 1) + ("\n" + form.format("b", 2) if keeps else ""), f"t.{ext}": form.format("x", 3),
+             f"w.{ext}": use, f"u.{ext}": above + source + below}
+    result, review = move(files, f"s.{ext}", f"t.{ext}")
+    if keeps and place == "below a file that uses it":  # only w uses it, and has no import of its own
+        assert result[f"u.{ext}"] == files[f"u.{ext}"]
+    else:
+        assert result[f"u.{ext}"] == above + (source if keeps else "") + target + below
+        assert _value(tmp_path / "project", command) == 1
+    assert (f"w.{ext}" in [name for name, _reason in review]) == keeps
+
+
+@pytest.mark.parametrize(("guard", "target", "includes", "expected"), [
+    ("#pragma once\n{}", "#pragma once\n" + X_H, '#include "s.h"\n#include "w.h"\n#include "t.h"\n', '#include "t.h"\n#include "w.h"\n#include "t.h"\n'),
+    ("#ifndef S_H\n#define S_H\n{}#endif\n", X_H, '/*\n#include "t.h"\n*/\n#include "s.h"\n#include "w.h"\n', '/*\n#include "t.h"\n*/\n#include "t.h"\n#include "w.h"\n'),
+    ("#if !defined(S_H)\n#define S_H\n{}#endif // S_H\n", X_H, '#include "t.h"\n#include "s.h"\n#include "w.h"\n', '#include "t.h"\n#include "w.h"\n'),
+], ids=["below a header that uses it", "in a comment", "above it, no guard"])
+def test_a_header_of_which_only_the_guard_is_left(move, tmp_path, guard, target, includes, expected):
+    files = {"s.h": guard.format(A_H), "t.h": target, "w.h": "static int w(void) {\n  return a();\n}\n",
+             "u.c": includes + "\nint main(void) {\n  return w();\n}\n"}
+    result, review = move(files, "s.h", "t.h")
+    assert (result["u.c"], review) == (files["u.c"].replace(includes, expected), [])
+    assert _value(tmp_path / "project", ["cc", "-Werror=implicit-function-declaration", "u.c", "-o", "u"]) == 1
+
+
+@pytest.mark.parametrize("includes", [
+    '#include "s.h"\n#include "w.h"\n#include "t.h"\n', '#include "s.h"\n#if FEATURE\n#include "t.h"\n#endif\n',
+], ids=["too late", "not always"])
+def test_a_target_without_a_guard_is_not_included_twice(move, includes):
+    """With a second include it would be defined twice, and without one `a` can be missing."""
+    files = {"s.h": A_H, "t.h": X_H, "w.h": "static int w(void) {\n  return a();\n}\n", "u.c": includes + MAIN}
+    result, review = move(files, "s.h", "t.h")
+    assert result["u.c"] == files["u.c"]
+    assert [name for name, reason in review if "has no include guard" in reason] == ["u.c"]
 
 
 @pytest.mark.parametrize("condition", ["if ENV['FEATURE']", "if ENV['FEATURE'] == 'on'", "if ENV['FEATURE'] # 'on'"])
