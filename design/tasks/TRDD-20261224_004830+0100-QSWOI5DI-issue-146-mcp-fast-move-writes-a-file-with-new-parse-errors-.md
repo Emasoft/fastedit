@@ -1,10 +1,10 @@
 ---
 trdd-id: QSWOI5DI
 title: Issue 146 MCP fast_move writes a file with new parse errors while the command line refuses
-column: todo
+column: dev
 status: tasked
 created: 2026-12-24T00:48:30+0100
-updated: 2026-12-24T01:38:53+0100
+updated: 2026-12-24T02:30:47+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix
@@ -32,9 +32,12 @@ fast_delete has the same text in its code and must be tried too.
 ## Approval log
 
 - 2026-12-24T00:48:30+0100 — MANDATE issued by main-agent@fastedit (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
+- 2026-12-24T02:30:44+0100 — column → dev by main-agent@fastedit. issue 136 is merged
 
 ## STATE — 2026-12-24
 
 - Plan: both tools use _refuse_if_edit_broke_parse of the command line. A file that was broken before stays editable. Also here: move_symbol skips its structure check when the result yields no symbols; refuse when there were symbols before and none after.
 - Dropped plan: comparing the parse errors before and after the edit (merged_is_acceptable). In 733 generated moves and deletes of intact symbols in broken files it refused 11 harmless ones.
 - Final plan: the rule of the command line, refuse only when the file parsed before. A new error in a file that is already broken is written with a warning. The prototype on the move code of pull request 148 gives the same result as that code in 864 generated moves and deletes in broken files.
+- The tools read the file once with its encoding and its stat, and the check uses that text. An earlier prototype read the file a second time and had to handle a file that changed in between. Issue 147 needs the same read.
+- The 11 edits that the dropped comparison refused were read one by one: each result is exactly the edit that was asked for.
