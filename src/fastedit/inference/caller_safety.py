@@ -20,7 +20,11 @@ import tempfile
 from pathlib import Path
 
 from ..split_join import split_lines, split_lines_keepends
-from .rename import RenameAnalysisError, references_in_other_encodings
+from .rename import (
+    TLDR_REFERENCE_LIMIT,
+    RenameAnalysisError,
+    references_in_other_encodings,
+)
 
 # Project-root markers, in priority order. First hit wins when walking up
 # from the file being edited.
@@ -90,7 +94,7 @@ def _run_tldr_references_workspace(symbol: str, root: Path) -> dict:
         "--format", "json",
         "--scope", "workspace",
         "--min-confidence", "0.9",
-        "--limit", "10000",
+        "--limit", str(TLDR_REFERENCE_LIMIT),
     ]
     try:
         result = subprocess.run(

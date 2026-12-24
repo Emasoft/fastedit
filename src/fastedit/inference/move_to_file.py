@@ -44,10 +44,8 @@ use ``fast_move`` / the ``move`` CLI subcommand.
 from __future__ import annotations
 
 import codecs
-import json
 import os
 import re
-import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -63,7 +61,7 @@ from .ast_utils import (
     _resolve_symbol,
     get_ast_map,
 )
-from .rename import references_in_other_encodings
+from .rename import _run_tldr_references, references_in_other_encodings
 
 # ---------------------------------------------------------------------------
 # Supported extensions and language families.
@@ -194,38 +192,8 @@ class MoveToFilePlan:
 # ---------------------------------------------------------------------------
 
 
-def _extract_json_object(text: str) -> str:
-    """Return the first balanced ``{...}`` object in ``text``.
-
-    Mirrors ``rename._extract_json_object`` — tldr may emit trailing
-    diagnostic lines on stdout.
-    """
-    start = text.find("{")
-    if start == -1:
-        return ""
-    depth = 0
-    in_str = False
-    esc = False
-    for i in range(start, len(text)):
-        c = text[i]
-        if in_str:
-            if esc:
-                esc = False
-            elif c == "\\":
-                esc = True
-            elif c == '"':
-                in_str = False
-            continue
-        if c == '"':
-            in_str = True
-        elif c == "{":
-            depth += 1
-        elif c == "}":
-            depth -= 1
-            if depth == 0:
-                return text[start : i + 1]
-    return ""
-
+# The search for imports cannot be skipped with an option, so it gets more time than that of `delete`.
+_SEARCH_TIMEOUT_S = 300
 
 # Per-language import-line recognizers. Used to filter tldr refs when the
 # ``--kinds import`` upstream filter doesn't fire — i.e., on non-AST-
@@ -264,41 +232,6 @@ def _is_import_line_for(family: str, line: str) -> bool:
     if pattern is None:
         return False
     return bool(pattern.match(line))
-
-
-def _run_tldr_references_all(symbol: str, root: Path) -> list[dict]:
-    """Return every tldr reference at workspace scope.
-
-    Skips the ``--kinds import`` filter because on non-AST-native langs
-    tldr emits ``kind="other"`` for imports too; filtering upstream
-    would drop real hits. Callers filter client-side via
-    :func:`_is_import_line_for` or by checking ``kind == "import"`` on
-    AST-native langs.
-    """
-    cmd = [
-        "tldr", "references", symbol, str(root),
-        "--format", "json",
-        "--scope", "workspace",
-        "--min-confidence", "0.9",
-        "--limit", "10000",
-    ]
-    try:
-        proc = subprocess.run(
-            cmd, capture_output=True, text=True, timeout=60, check=False,
-        )
-    except (FileNotFoundError, subprocess.TimeoutExpired, OSError):
-        return []
-    payload = _extract_json_object(proc.stdout or "")
-    if not payload:
-        return []
-    try:
-        data = json.loads(payload)
-    except (json.JSONDecodeError, ValueError):
-        return []
-    if not isinstance(data, dict):
-        return []
-    refs = data.get("references") or []
-    return [r for r in refs if isinstance(r, dict)]
 
 
 def _filter_refs_to_imports(
@@ -2035,7 +1968,13 @@ def move_to_file(
     # Query tldr for every reference (not just imports — on non-native
     # langs tldr emits kind="other" for imports too), then filter to
     # import-shaped lines with the per-family text matcher.
-    raw_refs = _run_tldr_references_all(symbol, root) + references_in_other_encodings(symbol, root)
+    # Without the ``--kinds import`` filter: for some languages tldr calls an import "other".
+    # Strict: a failed search would read as "no consumers" and leave their imports broken (issue #158).
+    # Imports that name the file are found without tldr, by _scan_file_named_imports.
+    unreadable: list[Path] = []
+    search = {"strict": family not in _FILE_NAMED_IMPORT_FAMILIES, "timeout": _SEARCH_TIMEOUT_S}
+    raw_refs = _run_tldr_references(symbol, root, **search)["references"]
+    raw_refs += references_in_other_encodings(symbol, root, **search, unreadable=unreadable)
     import_refs = _filter_refs_to_imports(raw_refs, family)
 
     # For langs where imports name the FILE (not the symbol) — ruby,
@@ -2215,6 +2154,10 @@ def move_to_file(
         skipped_importers=skipped,
         applied=False,
     )
+    if unreadable:
+        plan.warnings.append(
+            f"imports of '{symbol}' were not looked for in {len(unreadable)} path(s) that cannot be read, such as {unreadable[0]}."
+        )
     # Issue 39: a source left with nothing but whitespace is almost always
     # dead now; say so instead of leaving an empty file behind silently.
     if not "".join(remaining_src_lines).strip():
