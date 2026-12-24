@@ -23,7 +23,7 @@ _CONCURRENT_REFUSAL = (
 
 
 def _persist_ast(
-    path: Path, content: str, *, backups, expected_stat: os.stat_result,
+    path: Path, content: str, *, backups, expected_stat: os.stat_result, encoding: str,
 ) -> str | None:
     """Write an AST verb's result with the B37 lost-update guard armed.
 
@@ -33,7 +33,7 @@ def _persist_ast(
     """
     try:
         _atomic_write(
-            path, content, backups=backups, expected_stat=expected_stat,
+            path, content, backups=backups, encoding=encoding, expected_stat=expected_stat,
         )
     except ConcurrentModificationError:
         return _CONCURRENT_REFUSAL
@@ -133,7 +133,7 @@ async def fast_delete(file_path: str, symbol: str, force: bool = False) -> str:
         # file, so the write below refuses when the file changed on disk in
         # the read-to-write window (fast_edit/batch/multi arm the same guard).
         try:
-            original, _encoding, read_stat = await asyncio.to_thread(read_source, path, return_stat=True)
+            original, encoding, read_stat = await asyncio.to_thread(read_source, path, return_stat=True)
         except FileNotFoundError:
             return f"Error: file not found: {file_path}"
         except UnsupportedEncodingError as e:
@@ -154,7 +154,7 @@ async def fast_delete(file_path: str, symbol: str, force: bool = False) -> str:
                 return refusal
             error = _persist_ast(
                 path, result.merged_code, backups=backups,
-                expected_stat=read_stat,
+                expected_stat=read_stat, encoding=encoding,
             )
             if error:
                 return error
@@ -167,7 +167,7 @@ async def fast_delete(file_path: str, symbol: str, force: bool = False) -> str:
 
         error = _persist_ast(
             path, result.merged_code, backups=backups,
-            expected_stat=read_stat,
+            expected_stat=read_stat, encoding=encoding,
         )
         if error:
             return error
@@ -206,7 +206,7 @@ async def fast_move(file_path: str, symbol: str, after: str) -> str:
         # B37: stat captured immediately before the verb's own read of the
         # file (same guard as fast_delete/fast_edit).
         try:
-            original, _encoding, read_stat = await asyncio.to_thread(read_source, path, return_stat=True)
+            original, encoding, read_stat = await asyncio.to_thread(read_source, path, return_stat=True)
         except FileNotFoundError:
             return f"Error: file not found: {file_path}"
         except UnsupportedEncodingError as e:
@@ -228,7 +228,7 @@ async def fast_move(file_path: str, symbol: str, after: str) -> str:
                 return refusal
             error = _persist_ast(
                 path, result.merged_code, backups=backups,
-                expected_stat=read_stat,
+                expected_stat=read_stat, encoding=encoding,
             )
             if error:
                 return error
@@ -240,7 +240,7 @@ async def fast_move(file_path: str, symbol: str, after: str) -> str:
 
         error = _persist_ast(
             path, result.merged_code, backups=backups,
-            expected_stat=read_stat,
+            expected_stat=read_stat, encoding=encoding,
         )
         if error:
             return error
@@ -324,7 +324,7 @@ async def fast_rename(file_path: str, old_name: str, new_name: str, dry_run: boo
         # (a UTF-8 BOM rides on it and _atomic_write keeps it exact);
         # the default utf-8 codec is therefore the correct write codec.
         error = _persist_ast(
-            path, renamed, backups=backups, expected_stat=read_stat,
+            path, renamed, backups=backups, expected_stat=read_stat, encoding="utf-8",
         )
         if error:
             return error
@@ -423,7 +423,7 @@ async def fast_rename_all(
             # stay written, matching the verb's partial per-file semantics.
             # Same guard + refusal string as the other AST verbs.
             error = _persist_ast(
-                path, new_content, backups=backups, expected_stat=_read_stat,
+                path, new_content, backups=backups, expected_stat=_read_stat, encoding="utf-8",
             )
             if error:
                 refused.append(f"{path}: {error}")
