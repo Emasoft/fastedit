@@ -1,10 +1,10 @@
 ---
 trdd-id: N8HL2MXC
 title: Issue 152 delete does not see a caller in a Latin-1 file and deletes the function
-column: todo
+column: dev
 status: tasked
 created: 2026-12-24T02:49:12+0100
-updated: 2026-12-24T11:15:49+0100
+updated: 2026-12-24T11:40:56+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix
@@ -31,6 +31,7 @@ GitHub issue 152, https://github.com/Emasoft/fastedit/issues/152
 
 - 2026-12-24T02:49:12+0100 — MANDATE issued by main-agent@fastedit (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
 - 2026-12-24T03:16:52+0100 — plan recorded in the STATE block by main-agent@fastedit; no approval needed.
+- 2026-12-24T11:40:56+0100 — column → dev by main-agent@fastedit. pull request 157 is merged
 
 ## STATE — 2026-12-24
 
