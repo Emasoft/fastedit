@@ -16,6 +16,10 @@ _COMMENT_STARTS: dict[str, tuple[str, ...]] = {
     "ruby": ("#",), "lua": ("--",), "go": ("//", "/*", "*"), "c": ("//", "/*", "*"), "cpp": ("//", "/*", "*"),
 }
 
+# A comment that ends on its line, so that code beside it is seen.
+_C_COMMENT_RE = re.compile(r"/\*.*?\*/|^\s*\*/")
+_LUA_COMMENT_RE = re.compile(r"--\[\[.*?\]\]")
+
 # Families whose import path has no file extension.
 _WITHOUT_EXTENSION = frozenset({"ruby", "lua", "go"})
 
@@ -28,8 +32,8 @@ def nothing_is_left(family: str, lines: list[str], is_import) -> bool:
     what it loads. Only in Go it brings nothing to others, and neither does the package line.
     """
     for line in lines:
-        text = line.strip()
-        comment = text.startswith(_COMMENT_STARTS[family]) and ("*/" not in text or text.endswith("*/"))
+        text = (_LUA_COMMENT_RE if family == "lua" else _C_COMMENT_RE).sub("", line).strip()
+        comment = text.startswith(_COMMENT_STARTS[family]) and "*/" not in text
         go_header = family == "go" and (is_import(family, text) or re.fullmatch(r"package\s+\w+", text))
         if text and not comment and not go_header:
             return False

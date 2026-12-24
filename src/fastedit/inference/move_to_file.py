@@ -2132,12 +2132,14 @@ def move_to_file(
             new_text, split = None, False
             if not reason:
                 new_text, split, reason = _rewrite_line_for_family(family, old_line, symbol, path)
-            if new_text is not None and something_left:
-                if any(
-                    _is_import_line_for(family, line.strip()) and leads_to(family, line, caller_path, to_path, root)
-                    for line in content_lines
-                ):
-                    continue
+            has_target = file_named and new_text is not None and any(
+                _is_import_line_for(family, line.strip()) and leads_to(family, line, caller_path, to_path, root) for line in content_lines
+            )
+            if has_target and something_left:
+                continue
+            if has_target:  # a second one would define everything twice in C
+                new_text = ""
+            elif new_text is not None and something_left:
                 # The rest of the source is still needed, so the old import stays above the new one.
                 new_text, split = old_line.rstrip("\r\n") + "\n" + new_text, True
             if new_text is None:
@@ -2262,22 +2264,22 @@ def _format_plan_message(plan: MoveToFilePlan, preview: bool) -> str:
         f"  source: {plan.from_file}:L{plan.source_span[0]}-{plan.source_span[1]}",
         f"  target: {plan.to_file} (inserted after line {plan.insertion_line})",
     ]
-    if plan.import_rewrites:
-        lines.append(
-            f"  imports rewritten: {len(plan.import_rewrites)} entr(y/ies) "
-            f"across {len({r['file'] for r in plan.import_rewrites})} file(s)"
-        )
-        for r in plan.import_rewrites[:10]:
-            tag = "" if not r["manual_review"] else " [manual review]"
+    rewritten = [r for r in plan.import_rewrites if not r["manual_review"]]
+    review = [r for r in plan.import_rewrites if r["manual_review"]]
+    if not plan.import_rewrites:
+        lines.append("  imports rewritten: none (no consumers found)")
+    for title, tag, entries in (("imports rewritten", "", rewritten), ("not changed, for manual review", " [manual review]", review)):
+        if not entries:
+            continue
+        lines.append(f"  {title}: {len(entries)} entr(y/ies) across {len({r['file'] for r in entries})} file(s)")
+        for r in entries[:10]:
             lines.append(
                 f"    {r['file']}:{r['line']}{tag}\n"
                 f"      - {r['old_import']}\n"
                 f"      + {_rewrite_after_text(r)}"
             )
-        if len(plan.import_rewrites) > 10:
-            lines.append(f"    ... and {len(plan.import_rewrites) - 10} more")
-    else:
-        lines.append("  imports rewritten: none (no consumers found)")
+        if len(entries) > 10:
+            lines.append(f"    ... and {len(entries) - 10} more")
     if plan.skipped_importers:
         lines.append(f"  skipped importers: {len(plan.skipped_importers)}")
     return "\n".join(lines)

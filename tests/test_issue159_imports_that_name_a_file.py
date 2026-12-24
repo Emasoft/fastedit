@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+import asyncio
 import shutil
 import subprocess
+import sys
+from collections import defaultdict
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -81,6 +85,44 @@ def test_an_import_left_in_the_source_is_something(move, tmp_path, ext):
     assert _value(tmp_path / "project", command) == 5
 
 
+@pytest.mark.parametrize("ext", FORMS)
+def test_an_import_of_the_target_is_not_doubled_when_nothing_is_left(move, tmp_path, ext):
+    form, load, body, command = FORMS[ext]
+    files = {f"s.{ext}": form.format("a", 1), f"t.{ext}": form.format("x", 3), f"u.{ext}": load.format("t") + load.format("s") + body.format("a")}
+    assert move(files, f"s.{ext}", f"t.{ext}")[0][f"u.{ext}"] == load.format("t") + body.format("a")
+    assert _value(tmp_path / "project", command) == 1
+
+
+def test_code_beside_a_lua_comment_is_something_left(move):
+    user = 'require "s"\n\nprint(size)\n'
+    files = {"s.lua": "--[[ size ]] size = 3\n\n" + FORMS["lua"][0].format("a", 1), "t.lua": FORMS["lua"][0].format("x", 3), "u.lua": user}
+    assert move(files, "s.lua", "t.lua")[0]["u.lua"] == user
+
+
+@pytest.mark.parametrize("way", ["command line", "MCP tool"])
+def test_the_answer_lists_changed_files_apart_from_those_to_review(move, tmp_path, way):
+    root = tmp_path / "project"
+    files = {
+        "s.rb": "def a\n  1\nend\n\ndef b\n  2\nend\n", "t.rb": "def x\n  3\nend\n", "m.rb": "require_relative 's'\n",
+        "u.rb": "require_relative 's'\n\nputs a\n", "v.rb": "require_relative 'm'\n\nputs a\n",
+    }
+    for name, text in files.items():
+        (root / name).write_text(text)
+    if way == "command line":
+        command = [sys.executable, "-m", "fastedit", "move-to-file", "a", str(root / "s.rb"), str(root / "t.rb")]
+        answer = subprocess.run(command, capture_output=True, text=True, timeout=120, check=True).stdout
+    else:
+        tools_ast = pytest.importorskip("fastedit.mcp.tools_ast")
+        context = SimpleNamespace(request_context=SimpleNamespace(lifespan_context={"file_locks": defaultdict(asyncio.Lock)}))
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setattr(tools_ast, "mcp", SimpleNamespace(get_context=lambda: context))
+            answer = asyncio.run(tools_ast.fast_move_to_file("a", str(root / "s.rb"), str(root / "t.rb")))
+    assert (root / "u.rb").read_text() == "require_relative 's'\nrequire_relative 't'\n\nputs a\n"
+    assert [(root / name).read_text() for name in ("m.rb", "v.rb")] == [files["m.rb"], files["v.rb"]]
+    assert "imports rewritten: 1 entr(y/ies) across 1 file(s)" in answer
+    assert "not changed, for manual review: 1 entr(y/ies) across 1 file(s)" in answer
+
+
 def test_a_ruby_load_keeps_its_extension(move, tmp_path):
     files = {"s.rb": "def a\n  1\nend\n", "t.rb": "def x\n  3\nend\n", "u.rb": "load 's.rb'\n\nputs a\n"}
     assert move(files, "s.rb", "t.rb")[0]["u.rb"] == "load 't.rb'\n\nputs a\n"
@@ -95,7 +137,7 @@ def test_a_second_import_of_the_target_is_not_added(move, ext):
     assert move(files, f"s.{ext}", f"t.{ext}")[0][f"u.{ext}"] == user
 
 
-@pytest.mark.parametrize("left", ["#define SIZE 3", "/* size */ int SIZE = 3;", "/*\n * size\n */ int SIZE = 3;"])
+@pytest.mark.parametrize("left", ["#define SIZE 3", "/* size */ int SIZE = 3;", "/*\n * size\n */ int SIZE = 3;", "/* a */ int SIZE = 3; /* b */"])
 def test_a_macro_or_a_variable_is_something_left(move, left):
     user = '#include "s.c"\n\nint x(void) {\n  return SIZE;\n}\n'
     files = {"s.c": left + "\n\nint a(void) {\n  return 1;\n}\n", "t.c": "int y(void) {\n  return 3;\n}\n", "u.c": user}
