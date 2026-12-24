@@ -352,6 +352,14 @@ def _is_utf8(data: bytes) -> bool:
 _NEVER_SEARCHED_DIRS = frozenset({"__pycache__", "coverage", "dox", "node_modules", "target", "vendor"})
 
 
+# File types that `tldr references` searches although EXTENSION_TO_LANGUAGE does not have them
+# (Language::from_extension in its types.rs). A test compares both searches for every type of tldr.
+_TLDR_ONLY_EXTENSIONS = frozenset({
+    ".c++", ".cls", ".dtx", ".h++", ".ksh", ".ltx", ".lua", ".luau", ".ml", ".mli",
+    ".pyi", ".pyw", ".rake", ".scala", ".sty", ".tex", ".xsd", ".xsl", ".zsh",
+})
+
+
 def _is_searched_folder(name: str) -> bool:
     return not name.startswith(".") and name not in _NEVER_SEARCHED_DIRS
 
@@ -402,7 +410,7 @@ def _files_tldr_searches(root: Path):
             # git names a submodule or another repository inside this one, but not its files.
             if is_repository and _is_searched_folder(path.name):
                 yield from _files_tldr_searches(full)
-        elif path.suffix.lower() in EXTENSION_TO_LANGUAGE:
+        elif path.suffix.lower() in EXTENSION_TO_LANGUAGE or path.suffix.lower() in _TLDR_ONLY_EXTENSIONS:
             yield full
 
 

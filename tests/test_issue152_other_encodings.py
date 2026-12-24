@@ -18,6 +18,7 @@ from fastedit.inference.caller_safety import (
     check_cross_file_callers,
     compute_signature_impact_note,
 )
+from fastedit.inference.move_to_file import move_to_file
 
 SOURCE = "def a():\n    return 1\n\n\ndef b():\n    return 2\n"
 USER = "# über a, not a use\nfrom s import a\n\nprint(a(), 'é a')\n"
@@ -212,6 +213,44 @@ def test_the_uses_are_found_in_other_languages(tmp_path, ext, name, text, lines)
     refs = rename.references_in_other_encodings(name, tmp_path)
     assert [ref["line"] for ref in refs] == lines
     assert {ref["file"] for ref in refs} == {str(path)}
+
+
+# Every type in Language::from_extension of tldr 0.4.1.
+TLDR_EXTENSIONS = """
+    py pyi pyw ts tsx js jsx mjs cjs go rs java c h cpp cc cxx c++ hpp hh hxx h++ rb rake kt kts json jsonl ndjson jsonc json5 yaml yml toml
+    xml svg xsd xsl html htm xhtml css sh bash zsh ksh tex sty cls ltx dtx log md markdown mdx txt text csv tsv swift cs scala php lua luau
+    ex exs ml mli
+"""
+
+
+def test_no_file_type_that_tldr_searches_is_left_out(tmp_path):
+    """The review of pull request 160: `.scala` and 18 other types were missing."""
+    seen = {}
+    for encoding in ("utf-8", "latin-1"):
+        root = tmp_path / encoding
+        root.mkdir()
+        (root / "s.py").write_text("def alpha():\n    return 1\n")
+        for extension in TLDR_EXTENSIONS.split():
+            (root / f"u.{extension}").write_bytes("alpha(1)\n\n\u00fc\n".encode(encoding))
+        refs = check_cross_file_callers(file_path=root / "s.py", symbol="alpha", project_root=root)
+        seen[encoding] = {Path(ref["file"]).name for ref in refs}
+    assert {"u.py", "u.scala", "u.pyi", "u.lua"} <= seen["utf-8"]
+    assert seen["utf-8"] <= seen["latin-1"]
+
+
+def test_move_to_file_rewrites_a_scala_import_in_latin_1(tmp_path, monkeypatch):
+    monkeypatch.setenv("FASTEDIT_BACKUP_DIR", str(tmp_path / "backups"))
+    root = tmp_path / "project"
+    (root / "p").mkdir(parents=True)
+    (root / "q").mkdir()
+    (root / "p" / "A.scala").write_text("package p\n\nclass Alpha {\n}\n\nclass Beta {\n}\n")
+    (root / "q" / "T.scala").write_text("package q\n\nclass X {\n}\n")
+    user = "// \u00fcber\nimport p.Alpha\n\nclass U {\n  val a = new Alpha\n}\n"
+    (root / "U.scala").write_bytes(user.encode("latin-1"))
+    move_to_file("Alpha", str(root / "p" / "A.scala"), str(root / "q" / "T.scala"), None, root)
+    text = (root / "U.scala").read_bytes().decode("latin-1")
+    assert "import p.Alpha" not in text
+    assert text.startswith("// \u00fcber\nimport q.")
 
 
 def test_a_file_in_utf_16_or_binary_is_left_alone(tmp_path):
