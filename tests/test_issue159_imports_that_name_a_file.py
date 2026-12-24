@@ -119,10 +119,20 @@ def test_an_include_of_the_target_below_the_first_use_is_not_enough(move, tmp_pa
     assert _value(tmp_path / "project", ["cc", "-Werror=implicit-function-declaration", "u.c", "-o", "u"]) == 1
 
 
-def test_a_ruby_require_with_a_condition_is_not_enough(move, tmp_path):
-    files = {"s.rb": "def a\n  1\nend\n", "t.rb": "def x\n  3\nend\n", "u.rb": "require_relative 't' if ENV['FEATURE']\nrequire_relative 's'\n\nputs a\n"}
-    assert move(files, "s.rb", "t.rb")[0]["u.rb"] == "require_relative 't' if ENV['FEATURE']\nrequire_relative 't'\n\nputs a\n"
+@pytest.mark.parametrize("condition", ["if ENV['FEATURE']", "if ENV['FEATURE'] == 'on'", "if ENV['FEATURE'] # 'on'"])
+def test_a_ruby_require_with_a_condition_is_not_enough(move, tmp_path, condition):
+    first = f"require_relative 't' {condition}\n"
+    files = {"s.rb": "def a\n  1\nend\n", "t.rb": "def x\n  3\nend\n", "u.rb": first + "require_relative 's'\n\nputs a\n"}
+    assert move(files, "s.rb", "t.rb")[0]["u.rb"] == first + "require_relative 't'\n\nputs a\n"
     assert _value(tmp_path / "project", ["ruby", "u.rb"]) == 1
+
+
+@pytest.mark.parametrize(("ext", "line"), [("rb", "require_relative 't' # it's needed\n"), ("lua", 'require("t"); -- needed\n')])
+def test_a_comment_behind_an_import_is_no_condition(move, tmp_path, ext, line):
+    form, load, body, command = FORMS[ext]
+    files = {f"s.{ext}": form.format("a", 1), f"t.{ext}": form.format("x", 3), f"u.{ext}": line + load.format("s") + body.format("a")}
+    assert move(files, f"s.{ext}", f"t.{ext}")[0][f"u.{ext}"] == line + body.format("a")
+    assert _value(tmp_path / "project", command) == 1
 
 
 @pytest.mark.parametrize("ext", ["c", "rb"])

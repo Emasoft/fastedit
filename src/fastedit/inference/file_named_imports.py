@@ -120,13 +120,14 @@ def conditions(family: str, lines: list[str]) -> list[tuple[int, ...]]:
     """For each line, the lines that open the conditions it stands under, the outermost first.
 
     In C and C++ these are the branches of the preprocessor. In the other families an indented import, or
-    one with something behind it (``require 't' if X``), counts as standing under a condition of its own.
+    one with code behind its path (``require 't' if X``), counts as standing under a condition of its own.
     """
     stack: list[int] = []
     result = []
     for number, line in enumerate(lines):
         if family not in ("c", "cpp"):
-            alone = not line[:1].isspace() and re.search(r"""["']\)?\s*$""", line)
+            path = _QUOTED_PATH_RE.search(line)
+            alone = path and not line[:1].isspace() and re.fullmatch(r"[\s);]*((#|--).*)?", line[path.end():].rstrip())
             result.append(() if alone else (number,))
             continue
         directive = re.match(r"\s*#\s*(if|elif|else|endif)", line)
