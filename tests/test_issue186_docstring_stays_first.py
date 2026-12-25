@@ -8,6 +8,7 @@ from fastedit.inference.chunked_merge import chunked_merge
 
 MARKER = "# ... existing code ..."
 LONG = 'def f(x):\n    """Doc.\n\n    More.\n    """\n    y = 2\n    return y\n'
+COMMENTED = 'def f(x):\n    # note\n\n    # another\n    """Doc."""\n    return x\n'
 CLASS = 'class C:\n    """Doc."""\n\n    a = 1\n\n    def g(self):\n        return 1\n'
 STRICT = 'function f(x) {\n  "use strict";\n  y = 2;\n  return y;\n}\n'
 
@@ -29,8 +30,11 @@ def _edit(source, snippet, target="f", name="a.py", language="python"):
     ('def f(x):\n    """Doc."""\n', f"def f(x):\n    check(x)\n    {MARKER}\n", '"""Doc."""\n', '"""Doc."""\n    check(x)\n'),
     (LONG, f'def f(x):\n    """New."""\n    {MARKER}\n', '"""Doc.\n\n    More.\n    """', '"""New."""'),
     (LONG, f'def f(x):\n    """New."""\n    check(x)\n    {MARKER}\n', '"""Doc.\n\n    More.\n    """', '"""New."""\n    check(x)'),
+    (COMMENTED, f"def f(x):\n    check(x)\n    {MARKER}\n", "    return x\n", "    check(x)\n    return x\n"),
+    (COMMENTED, f'def f(x):\n    """New."""\n    {MARKER}\n', "Doc.", "New."),
+    ("def f(x):\n    # note\n    return x\n", f"def f(x):\n    check(x)\n    {MARKER}\n", "    # note\n", "    check(x)\n    # note\n"),
     ("def f(x):\n    f'{x}'\n    return x\n", f"def f(x):\n    check(x)\n    {MARKER}\n", "    f'{x}'", "    check(x)\n    f'{x}'"),
-], ids=["top", "marker, then the last line", "beside a known line", "only the body", "one line, blank line below", "nothing but a docstring", "new docstring", "new docstring and a line", "no docstring"])
+], ids=["top", "marker, then the last line", "beside a known line", "only the body", "one line, blank line below", "nothing but a docstring", "new docstring", "new docstring and a line", "comments above it", "new docstring below comments", "only a comment", "no docstring"])
 def test_a_function(source, snippet, old, new):
     assert source.count(old) == 1
     assert _edit(source, snippet) == source.replace(old, new)
@@ -43,10 +47,12 @@ def test_a_class_and_its_method():
     assert _edit(method, f"    def g(self):\n        check()\n        {MARKER}\n", "C.g") == method.replace("        return 1\n", "        check()\n        return 1\n")
 
 
+@pytest.mark.parametrize("above", ["", "  // note\n", "  /* note\n   * more */\n"], ids=["nothing", "comment", "block comment"])
 @pytest.mark.parametrize("end", ["}\n", ""])
-def test_use_strict(end):
+def test_use_strict(end, above):
+    source = STRICT.replace('  "use', f'{above}  "use')
     snippet = "function f(x) {\n  check(x);\n  // ... existing code ...\n" + end
-    assert _edit(STRICT, snippet, "f", "a.js", "javascript") == STRICT.replace("  y = 2;\n", "  check(x);\n  y = 2;\n")
+    assert _edit(source, snippet, "f", "a.js", "javascript") == source.replace("  y = 2;\n", "  check(x);\n  y = 2;\n")
 
 
 @pytest.mark.parametrize(("source", "name", "language", "marker"), [

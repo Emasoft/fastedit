@@ -139,6 +139,7 @@ REFUSED = {
     "left out without a marker": ("python", "C", PY, "class C:\n    def a(self):\n        return 9\n    fb = 3\n    …\n", "leaves out 'b' between 'a' and 'fb'"),
     "new between two markers": ("python", "C", PY, "class C:\n    …\n    def new(self):\n        return 0\n    …\n", "'new' is new and stands between two keep-markers"),
     "nested class that loses a method": ("python", "C", RICH, "class C:\n    …\n    class In:\n        z = 2\n", "leaves out In.f"),
+    "nested class with a renamed method": ("python", "C", RICH, "class C:\n    …\n    class In:\n        z = 1\n\n        def g(self):\n            return 1\n", "leaves out In.f"),
     "yaml key that loses an entry": ("yaml", "a", YAML, "a:\n  …\n  z:\n    k: 9\n", "'a.z' cannot be changed beside a keep-marker"),
     "marker inside an array": ("toml", "a", TOML, "[a]\n…\ny = [\n  5,\n  …\n]\n…\n", "'y' has a keep-marker of its own"),
     "same key twice in the file": ("yaml", "a", "a:\n  x: 1\n  x: 2\n  y: 3\n", "a:\n  x: 9\n  …\n", "'x' is there more than once"),

@@ -230,7 +230,9 @@ class _Symbol:
         if entry is not None:
             return node.children[0].text.decode() if node.type == entry and node.children else None
         inner = node.named_children[0] if node.type == "expression_statement" and node.named_children else node
-        if inner.type == "string" and node.parent is not None and node.parent.named_children[0] == node:
+        if inner.type == "string" and node.parent is not None and node == next(
+            (c for c in node.parent.named_children if c.type != "comment"), None,
+        ):
             return _DOCSTRING
         if not _FIELD_NODE_TYPE.search(inner.type):
             return None
@@ -563,7 +565,10 @@ def _one_step(
         several = child.kind == "value" or sum(m.name == child.name for m in old.members) > 1
         if several and partial:
             raise ValueError(f"'{child.name}' has a keep-marker of its own. Change it with an edit of its own")
-        if several or not (partial or _leaves_lines_out("".join(old.lines[twin.first - 1:twin.last]), text)):
+        # The number of lines says nothing about the methods of a nested class: `edit` compares those.
+        if several or not (
+            partial or child.kind == "class" or _leaves_lines_out("".join(old.lines[twin.first - 1:twin.last]), text)
+        ):
             result = _swapped(old, twin, new, child)
         else:
             result = edit(code, f"{symbol}.{child.name}", _bare(new, child, child.first, text) + "\n")

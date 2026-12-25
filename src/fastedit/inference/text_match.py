@@ -1081,7 +1081,8 @@ _TEXT_STATEMENT = re.compile(r"""[rRuU]?(?:(?P<long>\"{3}|'{3})|"(?:[^"\\]|\\.)*
 
 
 def _opening_texts(lines: list[str], above: int) -> int:
-    """How many lines right below line *above* hold a docstring or ``"use strict";``, with the blank lines after it.
+    """How many lines right below line *above* hold a docstring or ``"use strict";``, with the comments above it and
+    the blank lines after it.
 
     They count only as the first statements of a body, so new lines must not go above them (issue #186). 0 when
     *above* does not end the signature.
@@ -1093,7 +1094,12 @@ def _opening_texts(lines: list[str], above: int) -> int:
     while at < len(lines):
         text = lines[at].strip()
         found = _TEXT_STATEMENT.match(text) if text else None
-        if text and found is None:
+        if text.startswith("/*"):
+            while "*/" not in lines[at] and at + 1 < len(lines):
+                at += 1
+            if lines[at].partition("*/")[2].strip():
+                break
+        elif text and found is None and not text.startswith(("#", "//")):
             break
         if found is not None and found["long"]:
             quote, rest = found["long"], text[found.end():]
