@@ -1,10 +1,10 @@
 ---
 trdd-id: 6CPICCQE
 title: Issue 185 a keep-marker beside a changed key or field keeps the old one too
-column: todo
+column: dev
 status: tasked
 created: 2026-12-25T10:57:59+0100
-updated: 2026-12-25T10:57:59+0100
+updated: 2026-12-25T13:28:54+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix
@@ -31,3 +31,4 @@ The text match treats the changed line as a new one, so a TOML, YAML or CSS key,
 ## Approval log
 
 - 2026-12-25T10:57:59+0100 — MANDATE issued by main-agent@fastedit (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
+- 2026-12-25T13:28:54+0100 — column → dev by main-agent@fastedit. Code written, tests running

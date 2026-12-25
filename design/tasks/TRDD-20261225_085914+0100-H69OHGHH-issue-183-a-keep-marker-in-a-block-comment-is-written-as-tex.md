@@ -1,10 +1,10 @@
 ---
 trdd-id: H69OHGHH
 title: Issue 183 a keep-marker in a block comment is written as text and the lines it stands for are deleted
-column: todo
+column: dev
 status: tasked
 created: 2026-12-25T08:59:14+0100
-updated: 2026-12-25T08:59:14+0100
+updated: 2026-12-25T13:28:52+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix
@@ -31,3 +31,4 @@ The marker forms are #, // and the HTML comment. A block comment, the JSX form a
 ## Approval log
 
 - 2026-12-25T08:59:14+0100 — MANDATE issued by main-agent@fastedit (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
+- 2026-12-25T13:28:52+0100 — column → dev by main-agent@fastedit. Code written, tests running

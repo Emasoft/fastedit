@@ -1,10 +1,10 @@
 ---
 trdd-id: SUHRDQWU
 title: Issue 186 new lines above a keep-marker go above the docstring or use strict
-column: todo
+column: dev
 status: tasked
 created: 2026-12-25T10:58:05+0100
-updated: 2026-12-25T10:58:05+0100
+updated: 2026-12-25T13:28:56+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix
@@ -31,3 +31,4 @@ The new lines are put right below the signature. A docstring or a directive coun
 ## Approval log
 
 - 2026-12-25T10:58:05+0100 — MANDATE issued by main-agent@fastedit (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
+- 2026-12-25T13:28:56+0100 — column → dev by main-agent@fastedit. Code written, tests running

@@ -1,10 +1,10 @@
 ---
 trdd-id: TAZCVCY9
 title: Issue 187 YAML a comment right above a key counts as part of the key above
-column: todo
+column: dev
 status: tasked
 created: 2026-12-25T12:12:36+0100
-updated: 2026-12-25T12:12:36+0100
+updated: 2026-12-25T13:28:58+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix
@@ -31,3 +31,4 @@ The parser ends a YAML key at the next one. Since issue 135 a comment below a bl
 ## Approval log
 
 - 2026-12-25T12:12:36+0100 — MANDATE issued by main-agent@fastedit (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
+- 2026-12-25T13:28:58+0100 — column → dev by main-agent@fastedit. Code written, tests running
