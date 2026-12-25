@@ -67,3 +67,13 @@ def test_the_command_line_names_the_folder(tmp_path, way):
     assert path.read_text() == before
     assert edit("--after", "f", "--snippet", NEEDS_NO_MODEL).returncode == 0
     assert NEEDS_NO_MODEL in path.read_text()
+
+
+def test_pull_refuses_a_missing_folder(tmp_path):
+    """It downloads nothing there, so it must not say that the model is ready."""
+    env = {**os.environ, "FASTEDIT_MODEL_PATH": str(tmp_path / "wrong")}
+    done = subprocess.run([sys.executable, "-m", "fastedit", "pull", "--model", "mlx-8bit"], capture_output=True, text=True, timeout=120, env=env, check=False)
+    assert done.returncode == 1
+    assert "FASTEDIT_MODEL_PATH" in done.stderr
+    assert "wrong" in done.stderr
+    assert "ready" not in done.stdout
