@@ -1,10 +1,10 @@
 ---
 trdd-id: O2NR1FWF
 title: Issue 137 replacing a TOML table with a snippet of two tables writes the second one twice
-column: todo
+column: dev
 status: tasked
 created: 2026-12-23T23:01:22+0100
-updated: 2026-12-23T23:01:22+0100
+updated: 2026-12-25T06:50:04+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix

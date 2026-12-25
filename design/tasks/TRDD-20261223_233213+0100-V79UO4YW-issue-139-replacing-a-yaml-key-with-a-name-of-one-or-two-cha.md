@@ -1,10 +1,10 @@
 ---
 trdd-id: V79UO4YW
 title: Issue 139 replacing a YAML key with a name of one or two characters goes to the model
-column: todo
+column: dev
 status: tasked
 created: 2026-12-23T23:32:13+0100
-updated: 2026-12-23T23:50:50+0100
+updated: 2026-12-25T06:50:07+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix

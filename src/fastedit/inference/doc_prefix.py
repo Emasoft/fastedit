@@ -177,8 +177,6 @@ def plan_doc_replacement(
     snippet_named = snippet_root.named_children
     if len(snippet_named) < 2 or not _matches(snippet_named[0], snippet_bytes, spec):
         raise _refuse_ambiguous()
-    if any(_matches(node, snippet_bytes, spec) for node in snippet_named[1:]):
-        raise _refuse_ambiguous()
     snippet_lines = split_lines_keepends(snippet)
     snippet_offsets = _line_offsets(snippet_lines)
     previous_head = snippet_named[0]
@@ -196,6 +194,10 @@ def plan_doc_replacement(
             raise _refuse_ambiguous()
         previous_head = head
     else:
+        raise _refuse_ambiguous()
+    # A comment further below documents the next declaration (issue #171). Two
+    # in a row, and one that nothing follows, have no declaration of their own.
+    if _matches(head, snippet_bytes, spec) or _matches(snippet_named[-1], snippet_bytes, spec):
         raise _refuse_ambiguous()
 
     snippet_doc = snippet[snippet_doc_start:snippet_doc_end]

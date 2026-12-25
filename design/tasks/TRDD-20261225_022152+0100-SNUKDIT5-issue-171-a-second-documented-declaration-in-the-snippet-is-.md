@@ -1,10 +1,10 @@
 ---
 trdd-id: SNUKDIT5
 title: Issue 171 a second documented declaration in the snippet is refused with a misleading message
-column: todo
+column: dev
 status: tasked
 created: 2026-12-25T02:21:52+0100
-updated: 2026-12-25T02:21:52+0100
+updated: 2026-12-25T06:50:13+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix

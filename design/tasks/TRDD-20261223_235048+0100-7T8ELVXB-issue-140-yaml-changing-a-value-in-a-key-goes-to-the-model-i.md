@@ -1,10 +1,10 @@
 ---
 trdd-id: 7T8ELVXB
 title: Issue 140 YAML changing a value in a key goes to the model in the library while the command line writes it
-column: todo
+column: dev
 status: tasked
 created: 2026-12-23T23:50:48+0100
-updated: 2026-12-23T23:50:48+0100
+updated: 2026-12-25T06:50:10+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix

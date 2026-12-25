@@ -279,7 +279,6 @@ NONPARSEABLE_FILES: dict[str, str] = {
     # B2_NOW_PARSEABLE_FILES below — Step B2 shipped verified grammars for
     # them (hard dependencies), so they are no longer "non-parseable" text.
     "jsonl": '{"a": 1}\n{"a": 2}\n',
-    "mdx": "# Title\n\n<Component />\n",
     "xhtml": '<?xml version="1.0"?>\n<html xmlns="http://www.w3.org/1999/xhtml"><body/></html>\n',
     "ini": "[section]\nkey=value\n",
     "cfg": "[section]\nkey=value\n",
@@ -306,6 +305,7 @@ NONPARSEABLE_FILES: dict[str, str] = {
 B2_NOW_PARSEABLE_FILES: dict[str, str] = {
     "json": '{"a": 1, "b": [1, 2, 3]}\n',
     "md": "# Title\n\nSome text.\n",
+    "mdx": "# Title\n\n<Component />\n",
     "html": "<html><body><p>hi</p></body></html>\n",
     "xml": "<root><item>1</item></root>\n",
     "toml": '[section]\nkey = "value"\n',
