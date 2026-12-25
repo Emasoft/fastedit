@@ -4140,6 +4140,15 @@ def _multi_unit_replace_snippet(
     return len(units)
 
 
+def _leaves_lines_out(original: str, snippet: str) -> bool:
+    """Whether *snippet* drops lines of *original* and puts no new line in the place of each."""
+    old, new = ([line.strip() for line in split_lines(text) if line.strip()] for text in (original, snippet))
+    if len(new) < len(old):
+        return True
+    changes = difflib.SequenceMatcher(None, old, new, autojunk=False).get_opcodes()
+    return any(kind != "equal" and i2 - i1 > j2 - j1 for kind, i1, i2, j1, j2 in changes)
+
+
 def _body_snippet_restates_original_line(
     original_func: str, snippet: str, prepend_signature_lines: int,
 ) -> bool:
@@ -5084,18 +5093,25 @@ def chunked_merge(
                 # in-memory walker recurses INTO call bodies, so the
                 # snippet's inner constants surface as extra "definitions"
                 # even though they are members of the call being swapped.
-                # The completeness proof for a call target reads the
-                # snippet's PARENTLESS names instead (exactly one, named
-                # `replace`). The declarative spec table decides; code
-                # symbols keep the flat single-name check.
+                # Issue #140: the same holds for a format symbol, whose nested
+                # keys (YAML, JSON) or subsections are its members. Only where
+                # the text match gave no result, as on the command line: one
+                # that was found wrong still goes to the model. So does a
+                # snippet that leaves lines out: the swap would delete them.
+                # The completeness proof for both reads the snippet's
+                # PARENTLESS names instead (exactly one, the target). The
+                # declarative spec tables decide; code symbols keep the flat
+                # single-name check.
                 _call_spec = _CALL_SYMBOL_SPECS.get(language or "")
-                _call_snippet_swap = (
-                    _call_spec is not None
-                    and target_node.kind == _call_spec.kind
-                    and _call_symbol_snippet_top_level_names(
-                        snippet, file_path, language,
-                    ) == [replace]
+                _format_swap = (
+                    edited is None and _FORMAT_SYMBOL_SPECS.get(language or "") is not None
+                    and not _leaves_lines_out(original_func, snippet)
                 )
+                _call_swap = _call_spec is not None and target_node.kind == _call_spec.kind
+                _top_names = _call_symbol_snippet_top_level_names(
+                    snippet, file_path, language,
+                ) if _format_swap or _call_swap else []
+                _call_snippet_swap = _top_names in ([replace], [target_node.name])
                 if snippet_parse and not snippet_is_complete:
                     _log.info(
                         "Direct-swap declined for replace='%s': snippet "

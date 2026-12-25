@@ -1134,6 +1134,16 @@ def _pinned_signature_count(
     return n
 
 
+def _is_first_line_of_target(orig_stripped: list[str], snip_raw: list[str], si: int) -> bool:
+    """Whether snippet line *si* opens the snippet and is the first line of the target.
+
+    It names the target, however short it is (``a:``, ``# A``), so the minimum
+    length of an anchor does not apply to it (issue #139).
+    """
+    first = next((i for i, line in enumerate(snip_raw) if line.strip()), None)
+    return si == first and bool(orig_stripped) and snip_raw[si].strip() == orig_stripped[0]
+
+
 def _classify_forward_greedy(
     orig_stripped: list[str],
     orig_lines: list[str],
@@ -1179,7 +1189,7 @@ def _classify_forward_greedy(
         )
         skip_as_ambiguous = _is_ambiguous_anchor(stripped) and remaining_significant
 
-        if not skip_as_ambiguous:
+        if not skip_as_ambiguous or _is_first_line_of_target(orig_stripped, snip_raw, si):
             for oi in range(orig_cursor, len(orig_stripped)):
                 if orig_stripped[oi] == stripped:
                     # ── Fix D: Indent consistency check ──
@@ -1481,6 +1491,9 @@ def _classify_edit_lines(
             continue
         if is_marker_line(sl):
             decided[si] = ("marker", None)
+            continue
+        if _is_first_line_of_target(orig_stripped, snip_raw, si):
+            anchors.append((si, [0]))
             continue
         remaining_significant = any(
             snip_raw[j].strip() and not is_marker_line(snip_raw[j])
