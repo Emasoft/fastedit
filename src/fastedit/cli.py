@@ -650,7 +650,7 @@ def _snippet_is_single_matching_definition(snippet, target_node):
     return node.type == kind_to_node_type.get(target_node.kind)
 
 
-def _try_deterministic_replace(path, original_code, original_lines, snippet, replace_sym, language, backups, indent_override=None):
+def _try_deterministic_replace(path, original_code, original_lines, snippet, replace_sym, language, backups, indent_override=None, *, members_in_place=False):
     from .data_gen.ast_analyzer import validate_parse
     from .inference.chunked_merge import (
         _MAX_SNIPPET_CHARS,
@@ -801,6 +801,20 @@ def _try_deterministic_replace(path, original_code, original_lines, snippet, rep
     )
     snippet = _strip_comments_of_the_next(snippet, original_code, original_lines, func_end, ast_nodes, language)
 
+    # Issue #127: beside a keep-marker, a member that the target already has is replaced in its place first.
+    from .inference.chunked_merge import _with_members_in_place
+    from .inference.members import fault_of, member_fault
+    from .inference.text_match import _indent_width
+    if indent_override in (None, _indent_width(original_lines[func_start])) and not members_in_place:
+        placed = _with_members_in_place(
+            original_code, snippet, target_node, ast_nodes or [], replace_sym, str(path), language,
+            lambda code, text: _try_deterministic_replace(
+                path, code, split_lines_keepends(code), text, replace_sym, language, backups, members_in_place=True,
+            ),
+        )
+        if placed is not None:
+            return placed
+
     # New/replaced content is normalized to the file's prevailing line
     # ending so the splice does not leave a mixed-ending seam; untouched
     # original_lines outside [func_start:func_end] are never touched.
@@ -915,6 +929,10 @@ def _try_deterministic_replace(path, original_code, original_lines, snippet, rep
         # branch appends for mid-file splices; the funnel also guarantees
         # the parse gate below sees the final bytes.
         merged = _normalize_merged_eol(merged, original_code)
+        if (fault := fault_of(
+            merged, original_code, snippet, target_node, ast_nodes or [], str(path), language,
+        )) is not None:
+            raise ValueError(member_fault(replace_sym, fault))
         parse_valid = True
         if language:
             parse_valid = validate_parse(merged, language)

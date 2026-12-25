@@ -1,10 +1,10 @@
 ---
 trdd-id: TO7DNBKC
 title: Issue 189 batch-edit and multi-edit report an applied edit when nothing changed
-column: todo
+column: dev
 status: tasked
 created: 2026-12-25T14:03:45+0100
-updated: 2026-12-25T14:03:45+0100
+updated: 2026-12-25T14:38:03+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix
@@ -31,3 +31,4 @@ edit says that nothing changed since issue 16. batch-edit and multi-edit print t
 ## Approval log
 
 - 2026-12-25T14:03:45+0100 — MANDATE issued by main-agent@fastedit (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
+- 2026-12-25T14:38:03+0100 — column → dev by main-agent@fastedit. Code and tests written in a scratch copy
