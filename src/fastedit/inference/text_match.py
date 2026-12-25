@@ -855,6 +855,50 @@ def _bracket_balance(text: str) -> int:
     return balance
 
 
+# A comment or a one-line string, which holds no quote that opens a long one,
+# or a string that runs over lines: three quotes, or one backtick.
+_QUOTED_SPAN = re.compile(
+    r'(?P<long>"""(?:[^"\\]++|\\[\s\S]|"(?!""))*+"""'
+    r"|'''(?:[^'\\]++|\\[\s\S]|'(?!''))*+'''"
+    r"|(?<!`)`(?!`)(?:[^`\\]++|\\[\s\S])*+`)"
+    r"""|(?P<open>\"\"\"|'''|(?<!`)`(?!`))"""
+    r'|"(?:[^"\\\r\n]|\\.)*"?'
+    r"|'(?:[^'\\\r\n]|\\.)*'?"
+    r"|(?:(?<!\S)#|(?<![:\\])//)[^\r\n]*"
+    r"|/\*[\s\S]*?\*/|``+|\\."
+)
+
+
+def _without_long_strings(text: str) -> str | None:
+    """*text* with every string that runs over lines emptied, or ``None`` when
+    one of them does not close: then nothing shows which quote is which."""
+    unclosed = False
+
+    def emptied(span: re.Match[str]) -> str:
+        nonlocal unclosed
+        unclosed = unclosed or span["open"] is not None
+        return '""' if span["long"] else span[0]
+
+    result = _QUOTED_SPAN.sub(emptied, text)
+    return None if unclosed else result
+
+
+def _span_balances(original: str, merged: str) -> tuple[int, int]:
+    """:func:`_bracket_balance` of both texts, counted the same way.
+
+    Line by line, the closing quotes of ``dedent(\"\"\"...\"\"\")`` read as the
+    start of a string that hides the ``)`` (issue #103). When the two counts
+    differ, both texts are counted again without their long strings. In that
+    order, because the second way takes a backslash or a backtick in a Go raw
+    string or a JavaScript regex for something else.
+    """
+    balances = _bracket_balance(original), _bracket_balance(merged)
+    bare = _without_long_strings(original), _without_long_strings(merged)
+    if balances[0] == balances[1] or None in bare:
+        return balances
+    return _bracket_balance(bare[0]), _bracket_balance(bare[1])
+
+
 def _adjust_indent(
     new_line: str,
     ref_orig_idx: int,
@@ -1659,8 +1703,7 @@ def deterministic_edit(
         also move brackets, and otherwise fall to the model via the other
         guards.
         """
-        orig_balance = _bracket_balance(original_func)
-        merged_balance = _bracket_balance(merged)
+        orig_balance, merged_balance = _span_balances(original_func, merged)
         if merged_balance != orig_balance:
             _log.info(
                 "Text-match declined: inserted lines change bracket "
