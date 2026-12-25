@@ -783,17 +783,23 @@ def _try_deterministic_replace(path, original_code, original_lines, snippet, rep
                 chunks_used=0, chunk_regions=[], model_tokens=0, latency_ms=0.0,
             )
 
+    from .inference.ast_utils import with_what_follows
     from .inference.chunked_merge import _refuse_symbol_the_file_has
     _refuse_symbol_the_file_has(target_node, ast_nodes, snippet, original_lines, str(path), language)
+    snippet = with_what_follows(snippet, original_func, language)
 
     # Issue #3: a snippet restating the doc comment ABOVE the symbol (the
     # span starts at the definition line, so the comment above survived
     # AND the snippet's copy was spliced in — the JSDoc twice) is stripped
     # here before the text-match classifier or the direct swap sees it.
-    from .inference.chunked_merge import _strip_leading_doc_duplicate
+    from .inference.chunked_merge import (
+        _strip_comments_of_the_next,
+        _strip_leading_doc_duplicate,
+    )
     snippet, _stripped_doc_lines = _strip_leading_doc_duplicate(
         snippet, original_lines, func_start,
     )
+    snippet = _strip_comments_of_the_next(snippet, original_code, original_lines, func_end, ast_nodes, language)
 
     # New/replaced content is normalized to the file's prevailing line
     # ending so the splice does not leave a mixed-ending seam; untouched
@@ -3233,7 +3239,7 @@ def _cmd_delete_locked(args):
     print(
         f"Deleted {result.deleted_kind} '{result.deleted_symbol}' from {args.file}. "
         f"Removed L{result.deleted_lines[0]}-{result.deleted_lines[1]} "
-        f"({result.lines_removed} lines). 0 model tokens.{warn}{safety_note}"
+        f"({result.lines_removed} lines).{result.note} 0 model tokens.{warn}{safety_note}"
     )
 
 
@@ -3307,7 +3313,7 @@ def _cmd_move_locked(args):
         f"from L{result.from_lines[0]}-{result.from_lines[1]} "
         f"to after '{result.after_symbol}' "
         f"(now L{result.new_lines[0]}-{result.new_lines[1]}) "
-        f"in {args.file}. 0 model tokens.{warn}"
+        f"in {args.file}.{result.note} 0 model tokens.{warn}"
     )
 
 

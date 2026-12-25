@@ -115,7 +115,7 @@ from fastedit.inference.snippet_analysis import (
         ),
         (
             "Container.dockerfile", "dockerfile",
-            [("builder", "stage", 1, 1), ("runtime", "stage", 5, 5)],
+            [("builder", "stage", 1, 3), ("runtime", "stage", 5, 9)],
         ),
         (
             "run.sh", "bash",

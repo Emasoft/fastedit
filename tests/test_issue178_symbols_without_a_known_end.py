@@ -17,7 +17,6 @@ GRAPHQL = "type A {\n  x: Int\n}\n\ntype B {\n  y: Int\n}\n"
 MAKE = "all: b\n\techo a\n\nb:\n\techo b\n"
 INI = "[a]\nx = 1\ny = 2\n\n[b]\nz = 3\nw = 4\n  5\n"
 PROPERTIES = "A=1\nB=2 \\\n  3\nC=4\n"
-DOCKER = "FROM a AS build\nRUN x\n\nFROM b AS run\nRUN z\n"
 
 
 @pytest.fixture
@@ -39,12 +38,12 @@ def run(tmp_path, monkeypatch):
 @needs_tldr
 @pytest.mark.parametrize("command", ["edit", "delete", "move"])
 @pytest.mark.parametrize(("name", "text", "symbol", "other", "line"), [
-    ("a.graphql", GRAPHQL, "A", "B", 1), ("Dockerfile", DOCKER, "build", "run", 1), ("Makefile", MAKE, "all", "b", 1), ("a.ini", INI, "a", "b", 1),
+    ("a.graphql", GRAPHQL, "A", "B", 1), ("Makefile", MAKE, "all", "b", 1), ("a.ini", INI, "a", "b", 1),
     ("a.ini", INI, "w", "z", 7), ("a.properties", PROPERTIES, "B", "C", 2),
     ("a.properties", 'A="1\n2"\nC=4\n', "A", "C", 1), ("a.properties", "A='it\n2'\nC=4\n", "A", "C", 1),
     ("a.ini", "[s]\nA = 1\n\n  2\nC = 4\n", "A", "C", 2), ("a.ini", "[s]\nA = 1\n; c\n  2\nC = 4\n", "A", "C", 2),
     ("a.ini", '[s]\nA = """1\n2"""\nC = 4\n', "A", "C", 2),
-], ids=["graphql", "dockerfile", "makefile", "ini section", "ini value on two lines", "backslash", "double quote", "single quote", "a blank line in the value", "a comment in the value", "three quotes"])
+], ids=["graphql", "makefile", "ini section", "ini value on two lines", "backslash", "double quote", "single quote", "a blank line in the value", "a comment in the value", "three quotes"])
 def test_a_symbol_without_a_known_end_is_refused(run, command, name, text, symbol, other, line):
     arguments = {"edit": ["--replace", symbol, "--snippet", f"{symbol} new\n"], "delete": [symbol], "move": [symbol, "--after", other]}
     done, after = run(name, text, command, *arguments[command])

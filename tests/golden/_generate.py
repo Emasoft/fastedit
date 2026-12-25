@@ -87,15 +87,19 @@ def _indent_of(line: str) -> str:
 
 
 def oracle_insert_after(
-    lines: list[str], anchor_end_line: int, snippet: str,
+    lines: list[str], anchor_start_line: int, anchor_end_line: int, snippet: str,
 ) -> list[str]:
     """Splice the snippet after the anchor's last line (blank separators)."""
     before = lines[:anchor_end_line]
     after = lines[anchor_end_line:]
     kept = _terminated(snippet)
     # Default insertions borrow the next-symbol gap from the authored original.
-    gap = next((i for i, line in enumerate(after) if line.strip()), 0)
+    gap = next((i for i, line in enumerate(after) if line.strip()), None)
+    if gap is None:  # Nothing follows: the gap above the anchor (issue #145).
+        gap = next((i for i, line in enumerate(reversed(lines[:anchor_start_line - 1])) if line.strip()), 0)
     separator = ["\n"] * max(1, gap) if before and before[-1].strip() else []
+    if kept and not kept[0].strip():  # The snippet brings its own blank lines.
+        separator = []
     trailing = ["\n"] if after and after[0].strip() != "" else []
     return before + separator + kept + trailing + after
 
@@ -116,11 +120,18 @@ def oracle_replace_span(
 def oracle_delete_span(
     lines: list[str], start_line: int, end_line: int,
 ) -> list[str]:
-    """Remove the span plus the blank lines that separated it from the rest."""
-    end_idx = end_line
+    """Remove the span plus the blank lines that separated it from the rest.
+
+    Those below it, or those above it when nothing follows: the end of the file does not change (issue #144).
+    """
+    start_idx, end_idx = start_line - 1, end_line
     while end_idx < len(lines) and lines[end_idx].strip() == "":
         end_idx += 1
-    return lines[: start_line - 1] + lines[end_idx:]
+    if end_idx == len(lines):
+        end_idx = end_line
+        while start_idx > 0 and lines[start_idx - 1].strip() == "":
+            start_idx -= 1
+    return lines[:start_idx] + lines[end_idx:]
 
 
 def _sanitize(name: str) -> str:
@@ -198,7 +209,7 @@ def beta(y):
 ''',
             "op": {
                 "op": "insert_after", "symbol": "beta",
-                "snippet": "def gamma(z):\n    return z - 1\n",
+                "snippet": "\ndef gamma(z):\n    return z - 1\n",
                 "anchor_start_line": 12, "anchor_head": "def beta(y):",
                 "anchor_end_line": 13, "anchor_tail": "    return y * 2",
                 "snippet_head": "def gamma(z):",
@@ -1309,9 +1320,10 @@ CREATE TABLE broken (
     {
         "language": "dockerfile", "ext": "dockerfile", "filename": "original.dockerfile",
         "symbol_semantics": (
-            "FROM instructions (build stages), named by the `AS` alias when "
-            "present, else by the image spec; other instructions are steps, "
-            "not symbols"
+            "build stages, from the FROM instruction to the last one before "
+            "the next stage, named by the `AS` alias when present, else by "
+            "the image spec. A snippet of only the FROM instruction replaces "
+            "only that one"
         ),
         "original": '''FROM python:3.12 AS builder
 
@@ -1328,7 +1340,7 @@ CMD ["python"]
                 "op": "insert_after", "symbol": "builder",
                 "snippet": "WORKDIR /build\n",
                 "anchor_start_line": 1, "anchor_head": "FROM python:3.12 AS builder",
-                "anchor_end_line": 1, "anchor_tail": "FROM python:3.12 AS builder",
+                "anchor_end_line": 3, "anchor_tail": "RUN pip install requests",
                 "snippet_head": "WORKDIR /build",
             },
             {
@@ -1341,9 +1353,9 @@ CMD ["python"]
             },
             {
                 "op": "delete_symbol", "symbol": "builder",
-                "start_line": 1, "end_line": 1,
+                "start_line": 1, "end_line": 3,
                 "span_head": "FROM python:3.12 AS builder",
-                "span_tail": "FROM python:3.12 AS builder",
+                "span_tail": "RUN pip install requests",
             },
         ],
     },
@@ -4086,7 +4098,7 @@ def _expected_bytes(original_text: str, op: dict) -> bytes:
     lines = original_text.splitlines(keepends=True)
     op_kind = op["op"]
     if op_kind == "insert_after":
-        merged = oracle_insert_after(lines, op["anchor_end_line"], op["snippet"])
+        merged = oracle_insert_after(lines, op["anchor_start_line"], op["anchor_end_line"], op["snippet"])
     elif op_kind == "replace_symbol":
         merged = oracle_replace_span(
             lines, op["start_line"], op["end_line"], op["snippet"],

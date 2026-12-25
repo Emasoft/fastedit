@@ -29,6 +29,7 @@ import codecs
 import importlib.util
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -383,6 +384,12 @@ class TestEncodingMatrixEditAfter:
         assert after.count(b"\r") == 0
 
 
+def _before_b(source: bytes) -> bytes:
+    """The bytes before `b` without the blank lines that separate it: they leave with it (issue #144)."""
+    prefix = source[: source.index(b"def b()")]
+    return re.sub(rb"(\r\n|\r|\n)(?:\r\n|\r|\n)+\Z", rb"\1", prefix)
+
+
 class TestEncodingMatrixDelete:
     """`delete` across the encoding axis."""
 
@@ -392,7 +399,7 @@ class TestEncodingMatrixDelete:
         target.write_bytes(CRLF_SRC)
         run_cli("delete", str(target), "b")
         after = target.read_bytes()
-        assert after == CRLF_SRC[: CRLF_SRC.index(b"def b()")]
+        assert after == _before_b(CRLF_SRC)
 
     def test_cr_only_file_delete_leaves_remaining_lines_byte_exact(self, tmp_path: Path) -> None:
         """Deleting the last symbol of a lone-CR file leaves the untouched prefix byte-exact."""
@@ -400,7 +407,7 @@ class TestEncodingMatrixDelete:
         target.write_bytes(CR_SRC)
         run_cli("delete", str(target), "b")
         after = target.read_bytes()
-        assert after == CR_SRC[: CR_SRC.index(b"def b()")]
+        assert after == _before_b(CR_SRC)
 
     def test_mixed_file_delete_leaves_remaining_region_byte_exact(self, tmp_path: Path) -> None:
         """Deleting b from the mixed-endings fixture leaves the a-region byte-exact."""
@@ -408,7 +415,7 @@ class TestEncodingMatrixDelete:
         target.write_bytes(MIXED_SRC)
         run_cli("delete", str(target), "b")
         after = target.read_bytes()
-        assert after == MIXED_SRC[: MIXED_SRC.index(b"def b()")]
+        assert after == _before_b(MIXED_SRC)
 
     def test_bom_file_delete_keeps_bom_exactly_once_and_prefix_exact(self, tmp_path: Path) -> None:
         """Deleting a later symbol from a BOM file preserves the BOM once and the prefix byte-exact."""
@@ -417,7 +424,7 @@ class TestEncodingMatrixDelete:
         run_cli("delete", str(target), "b")
         after = target.read_bytes()
         assert after.count(b"\xef\xbb\xbf") == 1
-        assert after == BOM_LF_SRC[: BOM_LF_SRC.index(b"def b()")]
+        assert after == _before_b(BOM_LF_SRC)
 
     def test_non_ascii_file_delete_leaves_prefix_byte_exact(self, tmp_path: Path) -> None:
         """Deleting b leaves a's accented/CJK/emoji content byte-exact."""
@@ -425,7 +432,7 @@ class TestEncodingMatrixDelete:
         target.write_bytes(NONASCII_SRC)
         run_cli("delete", str(target), "b")
         after = target.read_bytes()
-        assert after == NONASCII_SRC[: NONASCII_SRC.index(b"def b()")]
+        assert after == _before_b(NONASCII_SRC)
 
     def test_empty_file_delete_refuses_cleanly_and_leaves_file_untouched(self, tmp_path: Path) -> None:
         """An empty file has no symbols: delete must fail fast and leave 0 bytes untouched."""

@@ -1,0 +1,195 @@
+"""What stands around a symbol and belongs to it: comments, attributes, blank lines."""
+
+from __future__ import annotations
+
+from itertools import takewhile
+from pathlib import Path
+
+import tree_sitter
+
+from ..data_gen.ast_analyzer import parse_code
+from ..split_join import split_lines
+
+# Nodes that belong to the definition below them although the parser does not
+# put them inside it: ``#[test]`` in Rust, a decorator of a TypeScript method.
+_ATTACHED_NODE_TYPES: dict[str, frozenset[str]] = {
+    "rust": frozenset({"attribute_item"}),
+    "javascript": frozenset({"decorator"}),
+    "typescript": frozenset({"decorator"}),
+    "tsx": frozenset({"decorator"}),
+}
+# Nodes around a definition whose first line stands above it: ``template <typename T>``.
+_WRAPPER_NODE_TYPES: dict[str, frozenset[str]] = {"cpp": frozenset({"template_declaration"})}
+# Comments that describe the file or block they stand in, not what follows: ``//! About this crate`` in Rust.
+_INNER_COMMENTS: dict[str, tuple[bytes, ...]] = {"rust": (b"//!", b"/*!"), "zig": (b"//!",)}
+# Texts whose last blank lines can be part of the value: YAML ``|+``.
+_TEXT_NODE_TYPES: dict[str, frozenset[str]] = {"yaml": frozenset({"block_scalar"})}
+
+
+class Surroundings:
+    """The comments and attributes of one file. Without a parser for its language there are none.
+
+    Lines are looked up one by one, so a large file is not walked. Rows count from 0, lines from 1.
+    """
+
+    def __init__(self, source: str, language: str | None, root: tree_sitter.Node | None = None) -> None:
+        self.lines = split_lines(source)
+        self.language = language or ""
+        self._bytes = source.encode("utf-8")
+        self._root = root
+        if root is None and language:
+            try:
+                self._root = parse_code(source, language).root_node
+            except (ImportError, RuntimeError, ValueError):  # no parser for this language
+                self._root = None
+
+    def _nodes_at(self, row: int, column: int):
+        """The smallest node at a place, then the ones around it."""
+        node = self._root.descendant_for_point_range((row, column), (row, column)) if self._root is not None else None
+        while node is not None:
+            yield node
+            node = node.parent
+
+    def _belongs_to_what_follows(self, node: tree_sitter.Node) -> bool:
+        from .doc_prefix import is_doc_or_attached
+
+        if self._bytes.startswith(_INNER_COMMENTS.get(self.language, ()), node.start_byte):
+            return False
+        if "comment" in node.type or node.type in _ATTACHED_NODE_TYPES.get(self.language, ()):
+            return True
+        if node.type == "html_block":  # a comment in Markdown
+            return self._bytes[node.start_byte:node.end_byte].strip().startswith(b"<!--")
+        return is_doc_or_attached(node, self._bytes, self.language)
+
+    def attached_at(self, row: int) -> tuple[int, int] | None:
+        """The first row and the column of the comment or attribute that fills *row* alone; None for other lines."""
+        if not 0 <= row < len(self.lines) or not self.lines[row].strip():
+            return None
+        found = next(
+            (node for node in self._nodes_at(row, _width(self.lines[row])) if self._belongs_to_what_follows(node)), None,
+        )
+        if found is None:
+            return None
+        (first, column), (last, end) = found.start_point, found.end_point
+        after = self.lines[last].encode("utf-8")[end:].strip() if end and last < len(self.lines) else b""
+        if self.lines[first].encode("utf-8")[:column].strip() or after:
+            return None  # it shares a line with code
+        return first, column
+
+    def attached_block(self, row: int, column: int, header: int = 0) -> int:
+        """The first row of the comments and attributes that end right above *row* at *column*; else *row*."""
+        while (above := self.attached_at(row - 1)) is not None and above[1] == column and above[0] >= header:
+            row = above[0]
+        return row
+
+    def first_line(self, line_start: int, header: int = 0) -> int:
+        """The first line of what belongs to the symbol at *line_start*: comments and attributes right above it.
+
+        A blank line ends it, and so does another indentation. The first *header* lines belong to the file.
+        """
+        row, wrappers = line_start - 1, _WRAPPER_NODE_TYPES.get(self.language, ())
+        column = _width(self.lines[row])
+        if wrappers:
+            # Only what is right around the definition: a method also stands inside the ``template`` of its class.
+            around = next((node for node in self._nodes_at(row, column) if node.start_point[0] < row), None)
+            if around is not None and around.type in wrappers:
+                row = around.start_point[0]
+        return self.attached_block(row, column, header) + 1
+
+    def last_line(self, line_start: int, line_end: int) -> int:
+        """The last line of a symbol whose range reaches down to the next one, as in TOML and Markdown.
+
+        A comment below a blank line does not belong to it: it can describe the next symbol, and a delete must not
+        take it (issue #135). One right below a value, such as a disabled entry, does, and so does a deeper one.
+        """
+        column, end = _width(self.lines[line_start - 1]), line_end
+        while True:
+            last = end
+            while last > line_start and not self.lines[last - 1].strip():
+                last -= 1
+            place = self.attached_at(last - 1)
+            if place is None or place[1] > column:
+                return end
+            first = self.attached_block(last, place[1])
+            if first <= line_start or self.lines[first - 1].strip():
+                return end
+            end = first
+            while not self.lines[end - 1].strip():
+                end -= 1
+
+    def ends_a_text(self, row: int) -> bool:
+        """Whether the last line above *row* belongs to a text that can keep the blank lines below it."""
+        while row > 0 and not self.lines[row - 1].strip():
+            row -= 1
+        types = _TEXT_NODE_TYPES.get(self.language, ())
+        return bool(types) and row > 0 and any(node.type in types for node in self._nodes_at(row - 1, _width(self.lines[row - 1])))
+
+
+def header_length(file_path: str, lines: list[str]) -> int:
+    """The number of lines at the top that belong to the file, such as a coding line."""
+    from .move_to_file import _ext_family, _header_length
+
+    return _header_length(_ext_family(Path(file_path).suffix), lines)
+
+
+def note_on_attached(first: int, start: int) -> str:
+    """A sentence for the answer when lines above the symbol went with it."""
+    if first == start:
+        return ""
+    where = f"line {first}" if first == start - 1 else f"lines {first}-{start - 1}"
+    return f" The comment or attribute right above it ({where}) went with it."
+
+
+def _width(line: str) -> int:
+    return len(line) - len(line.lstrip())
+
+
+def indentation(line: str) -> str:
+    return line[:len(line) - len(line.lstrip(" \t"))]
+
+
+def blank_lines_around(lines: list[str], start: int, end: int) -> tuple[int, int]:
+    """Where the blank lines above ``lines[start:end]`` begin and where those below it end."""
+    while start > 0 and not lines[start - 1].strip():
+        start -= 1
+    while end < len(lines) and not lines[end].strip():
+        end += 1
+    return start, end
+
+
+def is_last_in_its_block(lines: list[str], start: int, following: int) -> bool:
+    """True when the symbol at *start* is followed by a line with less indentation, or by nothing."""
+    return following >= len(lines) or len(indentation(lines[following])) < len(indentation(lines[start]))
+
+
+def parent_lines(nodes: list) -> dict[int, int | None]:
+    """For each node, by its id, the first line of the smallest other node around it."""
+    parents, around = {}, []
+    for node in sorted(nodes, key=lambda node: (node.line_start, -node.line_end)):
+        while around and around[-1].line_end < node.line_end:
+            around.pop()
+        parents[id(node)] = around[-1].line_start if around else None
+        around.append(node)
+    return parents
+
+
+def gap_to_sibling_above(lines: list[str], nodes: list, node, leaving: range = range(0)) -> list[int] | None:
+    """The blank lines between *node* and the symbol above it on its level; None where that cannot be told.
+
+    A call can stand below the symbol above, a comment above *node*: the wider gap of the two ends counts. Blank
+    lines further inside do not, they can be part of a string or of a block. *leaving* are lines that go away.
+    """
+    parents = parent_lines(nodes)
+    above = [
+        other.line_end for other in nodes
+        if other.line_end < node.line_start and parents[id(other)] == parents[id(node)] and other.line_start - 1 not in leaving
+    ]
+    if not above:
+        return None
+    between = range(max(above), node.line_start - 1)
+
+    def is_gap(line: int) -> bool:
+        return not lines[line].strip() and line not in leaving
+
+    widest = max((sorted(takewhile(is_gap, rows)) for rows in (between, reversed(between))), key=len)
+    return widest if widest or not between else None  # lines but no blank one at either end tell nothing

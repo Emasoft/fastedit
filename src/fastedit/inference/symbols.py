@@ -8,9 +8,9 @@ from __future__ import annotations
 
 import tempfile
 from collections import Counter
-from itertools import takewhile
 from pathlib import Path
 
+from ..data_gen.ast_analyzer import detect_language
 from .ast_utils import (
     _IMPORTS_SYMBOL_KIND,
     BatchEdit,
@@ -21,6 +21,16 @@ from .ast_utils import (
     _resolve_symbol,
     get_ast_map,
     get_ast_map_from_source,
+)
+from .surroundings import (
+    Surroundings,
+    blank_lines_around,
+    gap_to_sibling_above,
+    header_length,
+    indentation,
+    is_last_in_its_block,
+    note_on_attached,
+    parent_lines,
 )
 
 
@@ -94,22 +104,21 @@ def delete_symbol(
 
     # For methods, delete just the method. For top-level items, find
     # enclosing boundaries to clean up properly.
-    start_idx = target.line_start - 1  # 0-indexed
-    end_idx = target.line_end           # exclusive
+    around = Surroundings(original_code, language or detect_language(file_path))
+    first_line = around.first_line(target.line_start, header_length(file_path, original_lines))
+    start_idx, end_idx = first_line - 1, target.line_end  # 0-indexed, exclusive end
+    while end_idx > target.line_start and not original_lines[end_idx - 1].strip():
+        end_idx -= 1  # the range of a YAML key can hold the blank lines below it
 
-    # Strip ALL trailing blank lines that separated the deleted symbol from
-    # whatever follows it. Consuming only a single blank line (the previous
-    # behavior) left a stray extra blank line behind whenever the file used
-    # a 2-blank-line separator style (e.g. PEP 8 top-level defs): the
-    # leading blank lines already preserved before start_idx become the new
-    # separator, so any trailing blanks left uncollapsed are pure surplus.
-    # This was a silent, deterministic (exit 0) formatting corruption.
-    while end_idx < total_lines and original_lines[end_idx].strip() == "":
-        end_idx += 1
-
-    result_lines = original_lines[:start_idx] + original_lines[end_idx:]
+    # One side's blank lines leave with the symbol, so that the gap to what follows stays as it was.
+    gap = _gap_that_goes(around, original_lines, start_idx, end_idx)
+    leaving = {*gap, *range(start_idx, end_idx)}
+    result_lines = [line for index, line in enumerate(original_lines) if index not in leaving]
+    # A file without a final line end stays without one when its last line leaves.
+    if result_lines and total_lines - 1 in leaving and not original_lines[-1].endswith(("\n", "\r")):
+        result_lines[-1] = result_lines[-1].rstrip("\r\n")
     merged_code = "".join(result_lines)
-    lines_removed = end_idx - start_idx
+    lines_removed = len(leaving)
 
     parse_valid = True
     if language:
@@ -121,38 +130,20 @@ def delete_symbol(
         parse_valid=parse_valid,
         deleted_symbol=target.name,
         deleted_kind=target.kind,
-        deleted_lines=(target.line_start, target.line_end),
+        deleted_lines=(first_line, target.line_end),
         lines_removed=lines_removed,
+        note=note_on_attached(first_line, target.line_start),
     )
 
 
-def _indentation(line: str) -> str:
-    return line[:len(line) - len(line.lstrip(" \t"))]
-
-
-def _blank_lines_around(lines: list[str], start: int, end: int) -> tuple[int, int]:
-    """Where the blank lines above ``lines[start:end]`` begin and where those below it end."""
-    while start > 0 and not lines[start - 1].strip():
-        start -= 1
-    while end < len(lines) and not lines[end].strip():
-        end += 1
-    return start, end
-
-
-def _is_last_in_its_block(lines: list[str], start: int, following: int) -> bool:
-    """True when the symbol at *start* is followed by a line with less indentation, or by nothing."""
-    return following >= len(lines) or len(_indentation(lines[following])) < len(_indentation(lines[start]))
-
-
-def _parent_lines(nodes: list) -> dict[int, int | None]:
-    """For each node, by its id, the first line of the smallest other node around it."""
-    parents, around = {}, []
-    for node in sorted(nodes, key=lambda node: (node.line_start, -node.line_end)):
-        while around and around[-1].line_end < node.line_end:
-            around.pop()
-        parents[id(node)] = around[-1].line_start if around else None
-        around.append(node)
-    return parents
+def _gap_that_goes(around: Surroundings, lines: list[str], start: int, end: int) -> range:
+    """The blank lines that leave with ``lines[start:end]``; the gap towards the end of its block stays."""
+    above, below = blank_lines_around(lines, start, end)
+    following = below
+    while following < len(lines) and (not lines[following].strip() or around.attached_at(following)):
+        following += 1  # a comment can have any indentation, so it does not end a block
+    last = is_last_in_its_block(lines, start, following)
+    return range(above, start) if last and not around.ends_a_text(start) else range(end, below)
 
 
 def move_symbol(
@@ -251,42 +242,31 @@ def move_symbol(
         raise ValueError(f"Cannot move '{symbol}' after '{after}', which is a part of it.")
     # With another indentation the code changes its meaning, and lines below the target that are no
     # symbols, such as a call in the same `if` block, would fall into the moved function.
-    if _indentation(original_lines[src_start]) != _indentation(original_lines[target_node.line_start - 1]):
+    if indentation(original_lines[src_start]) != indentation(original_lines[target_node.line_start - 1]):
         raise ValueError(
             f"Cannot move '{symbol}' after '{after}': their indentation differs, and move does not change it. "
             "Delete it first, then insert its code with `edit --after`."
         )
+    around = Surroundings(original_code, language or detect_language(file_path))
+    first_line = around.first_line(source_node.line_start, header_length(file_path, original_lines))
+    src_start = first_line - 1
     moved = original_lines[src_start:src_end]
-    above, below = _blank_lines_around(original_lines, src_start, src_end)
     # Line numbers of the original, so that every line can be found again in the result.
-    if _is_last_in_its_block(original_lines, src_start, below):
-        gap, order = range(above, src_start), [*range(above), *range(src_end, total_lines)]
-    else:
-        gap, order = range(src_end, below), [*range(src_start), *range(below, total_lines)]
+    gap = _gap_that_goes(around, original_lines, src_start, src_end)
+    leaving = {*gap, *range(src_start, src_end)}
+    order = [line for line in range(total_lines) if line not in leaving]
     remaining = [original_lines[line] for line in order]
 
     target_start, target_end = order.index(target_node.line_start - 1), target_node.line_end
     if target_end >= src_end:  # also when the target holds the symbol
         target_end -= total_lines - len(order)
-    _, below = _blank_lines_around(remaining, target_start, target_end)
-    parents = _parent_lines(ast_nodes)
-    siblings = [
-        node.line_end for node in ast_nodes
-        if node.line_end < target_node.line_start and parents[id(node)] == parents[id(target_node)] and node is not source_node
-    ]
-    if not _is_last_in_its_block(remaining, target_start, below):
+    _, below = blank_lines_around(remaining, target_start, target_end)
+    parents = parent_lines(ast_nodes)
+    if not is_last_in_its_block(remaining, target_start, below):
         gap = order[target_end:below]
-    elif siblings:
-        # A call can stand below the one before it, a comment above the target: the wider gap of the two ends.
-        # Blank lines further inside do not count, they can be part of a string or of a block.
-        between = range(max(siblings), target_node.line_start - 1)
-
-        def is_gap(line: int) -> bool:
-            return not original_lines[line].strip() and not src_start <= line < src_end
-
-        widest = max((sorted(takewhile(is_gap, lines)) for lines in (between, reversed(between))), key=len)
-        if widest or not between:  # with lines but no blank one at either end, the gap of the old place stays
-            gap = widest
+    else:  # where that tells nothing, the gap of the old place stays
+        found_gap = gap_to_sibling_above(original_lines, ast_nodes, target_node, range(src_start, src_end))
+        gap = gap if found_gap is None else found_gap
     gap = [original_lines[line] for line in gap]
 
     # Only the last line of a file can lack its line end. Without one the line spliced
@@ -314,7 +294,7 @@ def move_symbol(
         (new_line[node.line_start], new_line.get(target_parent if node is source_node else parents[id(node)]))
         for node in ast_nodes if node.kind not in left_out
     )
-    found = _parent_lines(after_nodes)
+    found = parent_lines(after_nodes)
     after_nodes = [node for node in after_nodes if node.kind not in left_out]
     one_is_a_member = (source_parent is None) != (target_parent is None)
     if one_is_a_member or (parsed and wanted != Counter((node.line_start, found[id(node)]) for node in after_nodes)):
@@ -327,7 +307,7 @@ def move_symbol(
 
     # Calculate new position
     new_start = target_end + len(gap) + 1  # 1-indexed
-    new_end = new_start + (source_node.line_end - source_node.line_start)
+    new_end = new_start + (source_node.line_end - first_line)
 
     parse_valid = True
     if language:
@@ -339,7 +319,8 @@ def move_symbol(
         parse_valid=parse_valid,
         moved_symbol=source_node.name,
         moved_kind=source_node.kind,
-        from_lines=(source_node.line_start, source_node.line_end),
+        note=note_on_attached(first_line, source_node.line_start),
+        from_lines=(first_line, source_node.line_end),
         after_symbol=target_node.name,
         new_lines=(new_start, new_end),
     )

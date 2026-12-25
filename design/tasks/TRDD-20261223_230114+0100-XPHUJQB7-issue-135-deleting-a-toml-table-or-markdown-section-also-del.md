@@ -1,10 +1,10 @@
 ---
 trdd-id: XPHUJQB7
 title: Issue 135 deleting a TOML table or Markdown section also deletes the comment above the next one
-column: todo
+column: dev
 status: tasked
 created: 2026-12-23T23:01:14+0100
-updated: 2026-12-23T23:01:14+0100
+updated: 2026-12-25T08:31:42+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix

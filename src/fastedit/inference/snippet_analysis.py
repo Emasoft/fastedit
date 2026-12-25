@@ -363,7 +363,7 @@ def _snippet_parses_as_member(snippet: str, language: str) -> bool:
         return False
 
 
-def _try_tldr_snippet_parse(snippet: str, ext: str) -> list[str]:
+def _try_tldr_snippet_parse(snippet: str, ext: str, language: str | None = None) -> list[str]:
     """Return the definition names a parser sees in ``snippet``.
 
     B3: the primary parser is fastedit's own in-memory tree-sitter
@@ -384,7 +384,7 @@ def _try_tldr_snippet_parse(snippet: str, ext: str) -> list[str]:
     names: list[str] = []
     try:
         from .ast_utils import get_ast_map_from_source
-        nodes = get_ast_map_from_source(snippet, f"snippet{ext}")
+        nodes = get_ast_map_from_source(snippet, f"snippet{ext}", language)
         names = [n.name for n in nodes if n.name]
     except Exception:  # noqa: BLE001 -- deliberate: parsing arbitrary snippet text must degrade to the next resolver, never raise
         names = []

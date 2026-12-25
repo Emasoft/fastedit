@@ -1,5 +1,3 @@
-RUN pip install requests
-
 FROM alpine AS runtime
 
 COPY --from=builder /app /app

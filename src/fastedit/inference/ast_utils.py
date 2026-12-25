@@ -12,7 +12,8 @@ import subprocess
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
-from ..split_join import split_lines
+from ..split_join import split_lines, split_lines_keepends
+from .surroundings import Surroundings
 
 
 @dataclass
@@ -111,6 +112,7 @@ class DeleteResult:
     deleted_kind: str  # "function", "method", "class", etc.
     deleted_lines: tuple[int, int]  # (start, end) that were removed
     lines_removed: int
+    note: str = ""  # that comments or attributes above the symbol left with it
 
 
 @dataclass
@@ -123,6 +125,7 @@ class MoveResult:
     from_lines: tuple[int, int]  # original position
     after_symbol: str
     new_lines: tuple[int, int]   # new position after move
+    note: str = ""  # that comments or attributes above the symbol moved with it
 
 
 def get_ast_map_from_source(
@@ -170,6 +173,7 @@ def get_ast_map_from_source(
         PATHOLOGICAL_RECOVERY_GRAMMARS,
         bounded_parse_diagnostics,
         canonical_language_name,
+        declared_name,
         detect_language,
         get_parser,
     )
@@ -206,6 +210,7 @@ def get_ast_map_from_source(
     # Step D2 stress: the split-lines view the trailing-blank trim below
     # scans (one O(lines) pass, shared by every trimmed symbol span).
     trim_lines: list[str] | None = None
+    surroundings: Surroundings | None = None
 
     nodes: list[ASTNode] = []
     seen_keys: set[tuple[int, int, str]] = set()
@@ -218,6 +223,8 @@ def get_ast_map_from_source(
             return source_bytes[name_child.start_byte:name_child.end_byte].decode(
                 "utf-8", errors="replace",
             )
+        if declared := declared_name(node, source_bytes):
+            return declared
         # Fallback: scan for common identifier node types.
         for child in node.children:
             if child.type in (
@@ -227,19 +234,6 @@ def get_ast_map_from_source(
                 return source_bytes[child.start_byte:child.end_byte].decode(
                     "utf-8", errors="replace",
                 )
-        # B3: C/C++ `function_definition` carries the name inside a
-        # `function_declarator` (the `declarator` field), not as a direct
-        # identifier child — descend into it so C/C++ functions surface in
-        # the map instead of being silently dropped as anonymous.
-        for child in node.children:
-            if child.type == "function_declarator":
-                identifier = _first_descendant_of_type(
-                    child, ("identifier", "field_identifier"),
-                )
-                if identifier is not None:
-                    return source_bytes[
-                        identifier.start_byte:identifier.end_byte
-                    ].decode("utf-8", errors="replace")
         return ""
 
     def _definition(node) -> tuple[str, int | None]:
@@ -306,7 +300,7 @@ def get_ast_map_from_source(
     call_name_counts: dict[str, int] = {}
 
     def _walk(node, parent_class: str | None) -> None:
-        nonlocal trim_lines
+        nonlocal trim_lines, surroundings
         nt = node.type
 
         # B3: data/config/markup formats — one declarative spec per
@@ -319,11 +313,20 @@ def get_ast_map_from_source(
             name = format_spec.extract(node, language, source_bytes)
             start = node.start_point[0] + 1
             end = _line_end(node)
+            below = node.next_named_sibling if format_spec.holds_what_follows else None
+            while below is not None and below.type not in format_spec.node_types:
+                if below.type != "comment":
+                    end = _line_end(below)
+                below = below.next_named_sibling
             if format_spec.trim_trailing_blank_lines:
                 if trim_lines is None:
                     trim_lines = split_lines(source_code)
                 while end > start and not trim_lines[end - 1].strip():
                     end -= 1
+            if format_spec.reaches_the_next:
+                if surroundings is None:
+                    surroundings = Surroundings(source_code, language, root)
+                end = surroundings.last_line(start, end)
             _add(
                 name,
                 format_spec.kind_by_node.get(nt, format_spec.kind),
@@ -1093,8 +1096,31 @@ class _FormatSymbolSpec:
     # deeper heading is a subsection that belongs right after the anchor's
     # naming line). ``None`` lets any same-kind head qualify.
     snippet_head_nests: Callable[[str, str], bool] | None = None
+    # The parser lists what belongs to the symbol after its node, not inside it: the instructions of a Dockerfile
+    # stage after its FROM. The symbol goes on to the last one before the next symbol (issue #179).
+    holds_what_follows: bool = False
+    # The parser ends the symbol at the next one, so a comment above that one
+    # stands inside its range (issue #135).
+    reaches_the_next: bool = False
     # The opening of a symbol that may repeat a name (a TOML ``[[array]]``).
     repeatable_head: str = ""
+
+
+def with_what_follows(snippet: str, original: str, language: str | None) -> str:
+    """A snippet of only the first instruction of a symbol, with the rest of *original*, the text of that symbol.
+
+    ``FROM python:3.13 AS build`` for a stage changes the base image; the stage keeps its instructions (issue #179).
+    """
+    from ..data_gen.ast_analyzer import parse_code
+
+    spec = _FORMAT_SYMBOL_SPECS.get(language or "")
+    if spec is None or not spec.holds_what_follows:
+        return snippet
+    parts = [parse_code(text, language).root_node.named_children for text in (snippet, original)]
+    if [c.type in spec.node_types for c in parts[0]] != [True] or len(parts[1]) < 2:
+        return snippet
+    first, lines = parts[1][0], split_lines_keepends(original)
+    return snippet.rstrip("\r\n") + "\n" + "".join(lines[first.end_point[0] + (first.end_point[1] > 0):])
 
 
 def _markdown_head_nests_in_anchor(head_line: str, anchor_line: str) -> bool:
@@ -1180,6 +1206,7 @@ _FORMAT_SYMBOL_SPECS: dict[str, _FormatSymbolSpec] = {
         definition_line_required=True,
     ),
     "markdown": _FormatSymbolSpec(
+        reaches_the_next=True,
         node_types=("section",),
         kind="section",
         extract=_markdown_section_name,
@@ -1197,6 +1224,7 @@ _FORMAT_SYMBOL_SPECS: dict[str, _FormatSymbolSpec] = {
         definition_line_required=True,
     ),
     "yaml": _FormatSymbolSpec(
+        reaches_the_next=True,
         node_types=("block_mapping_pair",),
         kind="key",
         extract=_yaml_key_name,
@@ -1210,6 +1238,7 @@ _FORMAT_SYMBOL_SPECS: dict[str, _FormatSymbolSpec] = {
         definition_line_required=True,
     ),
     "toml": _FormatSymbolSpec(
+        reaches_the_next=True,
         node_types=("table", "table_array_element"),
         kind="table",
         extract=_toml_table_name,
@@ -1237,6 +1266,7 @@ _FORMAT_SYMBOL_SPECS: dict[str, _FormatSymbolSpec] = {
         kind="stage",
         extract=_dockerfile_stage_name,
         definition_line_required=True,
+        holds_what_follows=True,
     ),
     # B3: all-grammars extra, sampled by the golden matrix. Schema type
     # definitions are the addressable symbols of a GraphQL document.

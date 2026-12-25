@@ -1,10 +1,10 @@
 ---
 trdd-id: U05G4URP
 title: Issue 145 edit --after puts one blank line after the last symbol where the file uses two
-column: todo
+column: dev
 status: tasked
 created: 2026-12-24T00:32:07+0100
-updated: 2026-12-24T00:32:07+0100
+updated: 2026-12-25T08:31:52+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix

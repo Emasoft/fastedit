@@ -55,6 +55,7 @@ from .ast_utils import (  # noqa: F401
     _snippet_head_is_same_kind_definition,
     get_ast_map,
     get_ast_map_from_source,
+    with_what_follows,
 )
 from .chunk_locator import (  # noqa: F401
     _MAX_BLOCK_LINES,
@@ -97,6 +98,12 @@ from .snippet_analysis import (  # noqa: F401
     _strip_marker_lines,
     _top_level_extras,
     _try_tldr_snippet_parse,
+)
+from .surroundings import (
+    Surroundings,
+    blank_lines_around,
+    gap_to_sibling_above,
+    is_last_in_its_block,
 )
 from .symbols import (  # noqa: F401
     batch_chunked_merge,
@@ -1438,6 +1445,31 @@ def _snippet_splice_covers_deleted_lines(
             return False
         deleted_per_gap[gap] = deleted_per_gap.get(gap, 0) + 1
     return deleted_per_gap.get(trailing_gap, 0) <= gaps_with_new.get(trailing_gap, 0)
+
+
+def _strip_comments_of_the_next(
+    snippet: str, original_code: str, original_lines: list[str], span_end: int, nodes, language: str | None,
+) -> str:
+    """The snippet without the comments at its end that the file has between the span and the next symbol.
+
+    A comment above the next symbol is not part of the span, so a snippet that repeats it would write it twice
+    (issue #135). *span_end* is the last line of the span. Only comments and attributes count: a closing brace
+    below the span looks like the one that ends the snippet.
+    """
+    following = min((n.line_start for n in nodes if n.line_start > span_end), default=0)
+    if not following or not any(line.strip() for line in original_lines[span_end:following - 1]):
+        return snippet
+    around, row = Surroundings(original_code, language), following - 1
+    while row > span_end and (not original_lines[row - 1].strip() or around.attached_at(row - 1)):
+        row -= 1
+    below = [line.strip() for line in original_lines[row:following - 1] if line.strip()]
+    lines = split_lines_keepends(snippet)
+    filled = [index for index, line in enumerate(lines) if line.strip()]
+    # The snippet can repeat only the last of them, with a loose comment above it left out.
+    for count in range(min(len(below), len(filled) - 1), 0, -1):
+        if [lines[index].strip() for index in filled[-count:]] == below[-count:]:
+            return "".join(lines[:filled[-count - 1] + 1])
+    return snippet
 
 
 def _strip_leading_doc_duplicate(
@@ -4678,14 +4710,17 @@ def chunked_merge(
             # (PEP 8), while the seam after it kept the file's own two. The
             # leading seam now mirrors the file's own gap after the anchor
             # (at least one), so both seams match without any per-language
-            # rule. At end of file there is no gap to read: one blank line.
+            # rule. The gap after the last symbol of a class or a file is another
+            # one, or none: there the gap above the anchor counts (issue #145).
             # An import group is a synthetic anchor, not a declaration seam.
             # Preserve its existing separator for CLI and batch import insertion.
-            file_gap_after = (
-                next((i for i, ln in enumerate(after_lines) if ln.strip()), 0)
-                if anchor_node.kind != "imports"
-                else 0
-            )
+            _, following = blank_lines_around(original_lines, insert_after_line, insert_after_line)
+            file_gap_after = following - insert_after_line
+            if anchor_node.kind == "imports":
+                file_gap_after = 0
+            elif is_last_in_its_block(original_lines, anchor_start_idx, following):
+                gap_above = gap_to_sibling_above(original_lines, ast_nodes, anchor_node)
+                file_gap_after = 1 if gap_above is None else len(gap_above)
             separator = (
                 []
                 if snippet_has_leading_blank
@@ -4914,6 +4949,7 @@ def chunked_merge(
                     )
 
             _refuse_symbol_the_file_has(target_node, ast_nodes or [], snippet, original_lines, file_path, language)
+            snippet = with_what_follows(snippet, original_func, language)
 
             # Issue #3: a snippet restating the doc comment ABOVE the
             # symbol used to duplicate it (the span starts at the
@@ -4922,6 +4958,9 @@ def chunked_merge(
             # classifier or the signature prepend sees it.
             snippet, _stripped_doc_lines = _strip_leading_doc_duplicate(
                 snippet, original_lines, func_start,
+            )
+            snippet = _strip_comments_of_the_next(
+                snippet, original_code, original_lines, target_node.line_end, ast_nodes or [], language,
             )
 
             # B9: how many leading snippet lines ARE the auto-prepended
@@ -5180,7 +5219,7 @@ def chunked_merge(
                 snippet_parse = [
                     n.name for n in get_ast_map_from_source(snippet, file_path, language) or []
                 ] if whole_class else _try_tldr_snippet_parse(
-                    snippet, _Path(file_path).suffix,
+                    snippet, _Path(file_path).suffix, language,
                 )
                 snippet_balance = _bracket_balance(snippet)
                 span_balance = _bracket_balance(original_func)

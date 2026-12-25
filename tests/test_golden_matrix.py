@@ -128,7 +128,7 @@ def _oracle_bytes(manifest, case_op, original_text) -> bytes:
     kind = case_op["op"]
     if kind == "insert_after":
         merged = oracle.oracle_insert_after(
-            lines, case_op["oracle"]["anchor_end_line"], case_op["snippet"],
+            lines, case_op["oracle"]["anchor_start_line"], case_op["oracle"]["anchor_end_line"], case_op["snippet"],
         )
     elif kind == "replace_symbol":
         merged = oracle.oracle_replace_span(
