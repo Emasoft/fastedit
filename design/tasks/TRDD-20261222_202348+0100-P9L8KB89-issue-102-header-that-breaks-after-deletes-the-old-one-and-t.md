@@ -1,10 +1,10 @@
 ---
 trdd-id: P9L8KB89
 title: Issue 102 header that breaks after = deletes the old one and three false refusals
-column: todo
+column: dev
 status: tasked
 created: 2026-12-22T20:23:48+0100
-updated: 2026-12-22T20:23:48+0100
+updated: 2026-12-25T13:29:00+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix
@@ -30,3 +30,4 @@ GitHub issue 102, left over from issue 101 (PR 104). A header whose value starts
 ## Approval log
 
 - 2026-12-22T20:23:48+0100 — MANDATE issued by main-agent@fastedit (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
+- 2026-12-25T13:29:00+0100 — column → dev by main-agent@fastedit. Code written, tests running

@@ -82,6 +82,15 @@ _UNICODE_ELLIPSIS_RE = re.compile(r"^\s*…\s*$")
 _SHORT_HTML_RE = re.compile(r"^<!--\s*\.\.\.\s*-->")
 _LONG_HTML_RE = re.compile(r"^<!--\s*\.\.\..*existing.*\.\.\.\s*-->")
 
+# The other comment forms of the supported languages (issue #183): ``/* ... */``
+# in the C family and CSS, ``{/* ... */}`` in JSX, ``-- ...`` in SQL, ``; ...``
+# in INI, ``% ...`` in TeX, ``(* ... *)`` in Pascal. A form that is missing here
+# is written into the file, and the lines it stands for are deleted.
+_OTHER_COMMENT_RE = re.compile(
+    r"^(?P<opener>\{?\s*/\*+|\(\*|--|;+|%+)\s*(?:\.\.\.|…)"
+    r"(?:.*\b(?:existing|rest)\b.*(?:\.\.\.|…))?\s*(?:\*+/\s*\}?|\*\))?$"
+)
+
 # Exact-form set used by ``snippet_has_keep_marker`` (text_match) —
 # deliberately NOT the permissive substring set: "# ..." / "// ..." as
 # bare substrings misclassify real code.
@@ -133,11 +142,11 @@ _MARKER_RE = re.compile(r'^\s*(?:#|//|/\*)\s*\.\.\..*(?:existing|rest).*\.\.\.')
 # chain ran up to five ``.match`` calls per line on EVERY content line of
 # every chunk (``_raw_content_lines`` runs per validation attempt). Both
 # checks have exact necessary-condition fast paths: every marker phrase and
-# every regex form begins with one of five characters, so a line whose
+# every regex form begins with one of a few characters, so a line whose
 # stripped head is anything else is decided False without touching the
 # table or the regexes.
 _MARKER_PHRASE_SET = frozenset(_MARKER_PHRASES)
-_MARKER_FIRST_CHARS = frozenset("#/.<…")
+_MARKER_FIRST_CHARS = frozenset("#/.<…{(-;%")
 
 
 def is_marker_text(stripped: str) -> bool:
@@ -156,6 +165,7 @@ def is_marker_text(stripped: str) -> bool:
         or bool(_UNICODE_ELLIPSIS_RE.match(stripped))
         or bool(_LONG_HTML_RE.match(stripped))
         or bool(_SHORT_HTML_RE.match(stripped))
+        or bool(_OTHER_COMMENT_RE.match(stripped))
     )
 
 
@@ -191,6 +201,9 @@ def normalize_markers(snippet: str) -> str:
       * ``…`` (U+2026)    → ``# ... existing code ...`` (hash form;
         ``is_marker_line`` recognizes the canonical form regardless of
         language, so one canonical form suffices)
+      * ``/* ... */`` and ``{/* ... */}``, with or without ``existing code``
+        → ``// ... existing code ...``; the other comment forms of
+        :data:`_OTHER_COMMENT_RE` → ``# ... existing code ...``
 
     Legacy long-form markers (``# ... existing code ...``,
     ``// ... existing code ...``, and the HTML/XML
@@ -219,8 +232,8 @@ def normalize_markers(snippet: str) -> str:
 
     PERFORMANCE (governor mission, PART 1): masking the whole snippet is
     the expensive half (a same-length scan over every byte). Every rewrite
-    form — exact short forms, spacing variants, the HTML forms — begins
-    with ``#``, ``/``, ``<`` or ``…`` after leading-whitespace strip (the
+    form begins with one of the few characters of
+    :data:`_MARKER_FIRST_CHARS` after leading-whitespace strip (the
     leading whitespace itself is never masked, so ``mask_string_spans``
     preserves it exactly), so a snippet whose lines carry none of those
     heads after their indent returns verbatim WITHOUT paying the mask. One
@@ -233,7 +246,7 @@ def normalize_markers(snippet: str) -> str:
     could_rewrite = False
     for raw in split_lines(snippet):
         stripped = raw.lstrip(" \t")
-        if stripped[:1] in ("#", "/", "<", "…"):
+        if stripped[:1] in _MARKER_FIRST_CHARS:
             could_rewrite = True
             break
     if not could_rewrite:
@@ -287,6 +300,8 @@ def normalize_markers(snippet: str) -> str:
             # rewritten to the exact canonical HTML text (it is already a
             # member of _MARKER_PHRASES, so this only tightens spacing).
             out.append(indent + _CANONICAL_HTML_MARKER + term)
+        elif other := _OTHER_COMMENT_RE.match(stripped):
+            out.append(indent + (_CANONICAL_SLASH_MARKER if "/" in other["opener"] else _CANONICAL_HASH_MARKER) + term)
         else:
             out.append(raw)
     return "".join(out)

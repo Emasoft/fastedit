@@ -371,9 +371,9 @@ BRANCH = "func f(a) {\n  go(a)\n  if let x = load(a) {\n    use(x)\n  }\n  end(a
     (LOOP, "while (x = load(a)) {", "while (x = next(a)) {", False),
     (LOOP, "while (x = load(a)) {", "while (x = next(a) ||\n      b) {", False),
     (BRANCH, "if let x = load(a) {", "if let x = clean(x) {", True),
-    (BRANCH, "if let x = load(a) {", "if let x = read(a)\n     && clean(x) {", True),
+    (BRANCH, "if let x = load(a) {", "if let x = read(a)\n     && clean(x) {", False),  # the new x (issue 102)
     # Reads the new `x`, but `&&` also joins two parts of one value.
-    (BRANCH, "if let x = load(a) {", "if let x = read(a) && x.ok {", True),
+    (BRANCH, "if let x = load(a) {", "if let x = read(a) && x.ok {", False),  # the new x (issue 102)
     (BRANCH, "if let x = load(a) {", "if let x = read(a) {", False),
     (BRANCH, "if let x = load(a) {", "if let x = read(a), x.ok {", False),
 ])

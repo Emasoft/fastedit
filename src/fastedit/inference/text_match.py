@@ -490,6 +490,18 @@ def _has_unpaired_quote(line: str) -> bool:
     return quote != ""
 
 
+# Letters that can stand right before a quote and belong to the string: ``rb'x'``, ``E'x'``.
+_STRING_PREFIXES = frozenset({"r", "b", "f", "u", "br", "rb", "fr", "rf", "l", "e", "n", "x", "q"})
+
+
+def _opens_unpaired_string(value: str) -> bool:
+    """:func:`_has_unpaired_quote`, but an apostrophe behind a word (``it's(x)``, ``x'``) opens no string."""
+    if not _has_unpaired_quote(value):
+        return False
+    bare = re.sub(r"(?<!\w)(\w+)'", lambda m: m[0] if m[1].lower() in _STRING_PREFIXES else m[1], value)
+    return _has_unpaired_quote(bare)
+
+
 def _statement_value(
     lines: list[str], index: int, value: str, opened: int = 0,
 ) -> tuple[list[str], list[str]]:
@@ -498,7 +510,8 @@ def _statement_value(
 
     A line continues the statement after an open string or bracket, a trailing
     backslash or operator, or when it is indented deeper or starts with an
-    operator (``.merge(x)``). After an unpaired quote nothing shows where the
+    operator (``.merge(x)``), or when the value has not begun: a statement can
+    break right after its ``=`` (issue #102). After an unpaired quote nothing shows where the
     string ends, so every following line counts as its body. *opened* counts
     the brackets that the target leaves open.
     """
@@ -507,7 +520,7 @@ def _statement_value(
     balance = opened + _bracket_balance(value)
     width = _indent_of(lines[index])
     end = _string_end(value, lines[index + 1:])
-    if end is None and _has_unpaired_quote(value):
+    if end is None and _opens_unpaired_string(value):
         return parts, lines[index + 1:]
     for i in range(index + 1, len(lines)):
         line = lines[i]
@@ -520,6 +533,7 @@ def _statement_value(
             end = None
         elif is_marker_line(line) or not (
             balance > 0
+            or not "".join(parts).strip()
             or parts[-1].rstrip()[-1:] in tuple("\\+-*/%&|^=<>?:.")
             or _indent_of(line) > width
             or (
@@ -536,7 +550,8 @@ def _statement_value(
 
 
 # The end of code whose expression goes on: an operator, a backslash or a word.
-_UNFINISHED = re.compile(r"[-=(,\[|&?+*/<>!%^\\.~]\s*$|\b(?:or|and|not|in|is|else)\s*$")
+# A ``?`` or ``!`` right behind a value ends it in Rust and Swift: ``read(a)?``.
+_UNFINISHED = re.compile(r"[-=(,\[|&+*/<>%^\\.~]\s*$|(?<![\w)\]])[?!]\s*$|\b(?:or|and|not|in|is|else)\s*$")
 
 
 def _opens_block(before: str, after: str) -> bool:
@@ -560,7 +575,7 @@ def _mentions(lines: list[str], name: str, whole: bool = False) -> bool:
 
 def _value_reads(
     value_lines: list[str], name: str, header: bool, enclosed: bool,
-    whole: bool = False,
+    whole: bool = False, chain: bool = False,
 ) -> bool:
     """True when *name* appears in the value: as code, interpolated in a string
     (``f"{x}"``, ``"$x"``, ``"\\(x)"``) or in a comment.
@@ -573,7 +588,8 @@ def _value_reads(
     the value ends with the line, unless the expression goes on, or at the
     brace of the block. *enclosed* marks a target that opens a bracket
     (``while (x = f()) {``): there it ends where that bracket closes. In both a
-    comma ends it. *whole* counts only a use of the object itself
+    comma ends it, and with *chain* (``if let x = f() && x.ok {``) so does
+    ``&&``, which cannot stand in the value of such a ``let``. *whole* counts only a use of the object itself
     (``go(user)``), not of one of its attributes (``user.base``).
     """
     tail = _WHOLE if whole else r"(?!\w)"
@@ -592,6 +608,7 @@ def _value_reads(
             if not quoted:
                 if depth <= 0 and (
                     (ch == "," and (header or enclosed))
+                    or (chain and ch == "&" and line[end + 1:end + 2] == "&")
                     or (
                         ch == "{" and header and not enclosed
                         and _opens_block("".join(code), line[end + 1:])
@@ -612,6 +629,7 @@ def _value_reads(
             return True  # in what may be a comment
         if (
             header and not enclosed and depth <= 0
+            and "".join(code).strip()
             and not _UNFINISHED.search(line[:end])
             and not re.match(r"\s*(?:[-.?|&+*/<>=%^]|(?:or|and)\b)", "".join(value_lines[i + 1:i + 2]))
         ):
@@ -649,6 +667,7 @@ def _reads_own_target(lines: list[str], index: int) -> bool:
     target, operator, value = split
     header = _leading_token(target.lstrip("} ")) in _HEADER_TOKENS
     opened = max(_bracket_balance(target.lstrip("} ")), 0)
+    chain = header and re.search(r"\blet\b", target) is not None
     target = _without_annotation(target)
     if not target:
         return False
@@ -658,11 +677,11 @@ def _reads_own_target(lines: list[str], index: int) -> bool:
     value_lines, string_body = _statement_value(lines, index, value, opened)
     names = _assigned_names(target)
     return any(
-        _value_reads(value_lines, name, header, opened > 0) or _mentions(string_body, name)
+        _value_reads(value_lines, name, header, opened > 0, chain=chain) or _mentions(string_body, name)
         for name in names
     ) or any(
         # ``user.total = add_tax(user)`` hands over the object that holds it.
-        _value_reads(value_lines, owner, header, opened > 0, whole=True)
+        _value_reads(value_lines, owner, header, opened > 0, whole=True, chain=chain)
         or _mentions(string_body, owner, whole=True)
         for owner in set().union(*map(_owners, names))
     )
@@ -855,6 +874,50 @@ def _bracket_balance(text: str) -> int:
     return balance
 
 
+# A comment or a one-line string, which holds no quote that opens a long one,
+# or a string that runs over lines: three quotes, or one backtick.
+_QUOTED_SPAN = re.compile(
+    r'(?P<long>"""(?:[^"\\]++|\\[\s\S]|"(?!""))*+"""'
+    r"|'''(?:[^'\\]++|\\[\s\S]|'(?!''))*+'''"
+    r"|(?<!`)`(?!`)(?:[^`\\]++|\\[\s\S])*+`)"
+    r"""|(?P<open>\"\"\"|'''|(?<!`)`(?!`))"""
+    r'|"(?:[^"\\\r\n]|\\.)*"?'
+    r"|'(?:[^'\\\r\n]|\\.)*'?"
+    r"|(?:(?<!\S)#|(?<![:\\])//)[^\r\n]*"
+    r"|/\*[\s\S]*?\*/|``+|\\."
+)
+
+
+def _without_long_strings(text: str) -> str | None:
+    """*text* with every string that runs over lines emptied, or ``None`` when
+    one of them does not close: then nothing shows which quote is which."""
+    unclosed = False
+
+    def emptied(span: re.Match[str]) -> str:
+        nonlocal unclosed
+        unclosed = unclosed or span["open"] is not None
+        return '""' if span["long"] else span[0]
+
+    result = _QUOTED_SPAN.sub(emptied, text)
+    return None if unclosed else result
+
+
+def _span_balances(original: str, merged: str) -> tuple[int, int]:
+    """:func:`_bracket_balance` of both texts, counted the same way.
+
+    Line by line, the closing quotes of ``dedent(\"\"\"...\"\"\")`` read as the
+    start of a string that hides the ``)`` (issue #103). When the two counts
+    differ, both texts are counted again without their long strings. In that
+    order, because the second way takes a backslash or a backtick in a Go raw
+    string or a JavaScript regex for something else.
+    """
+    balances = _bracket_balance(original), _bracket_balance(merged)
+    bare = _without_long_strings(original), _without_long_strings(merged)
+    if balances[0] == balances[1] or None in bare:
+        return balances
+    return _bracket_balance(bare[0]), _bracket_balance(bare[1])
+
+
 def _adjust_indent(
     new_line: str,
     ref_orig_idx: int,
@@ -1014,6 +1077,48 @@ def _reindent_new_lines(
     return out
 
 
+_TEXT_STATEMENT = re.compile(r"""[rRuU]?(?:(?P<long>\"{3}|'{3})|"(?:[^"\\]|\\.)*";?$|'(?:[^'\\]|\\.)*';?$)""")
+
+
+def _opening_texts(lines: list[str], above: int) -> int:
+    """How many lines right below line *above* hold a docstring or ``"use strict";``, with the comments above it and
+    the blank lines after it.
+
+    They count only as the first statements of a body, so new lines must not go above them (issue #186). 0 when
+    *above* does not end the signature.
+    """
+    opener = next((i for i, line in enumerate(lines) if line.rstrip().endswith((":", "{"))), None)
+    if opener != above:
+        return 0
+    at, end = above + 1, above + 1
+    while at < len(lines):
+        text = lines[at].strip()
+        found = _TEXT_STATEMENT.match(text) if text else None
+        if text.startswith("/*"):
+            while "*/" not in lines[at] and at + 1 < len(lines):
+                at += 1
+            if lines[at].partition("*/")[2].strip():
+                break
+        elif text and found is None and not text.startswith(("#", "//")):
+            break
+        if found is not None and found["long"]:
+            quote, rest = found["long"], text[found.end():]
+            while quote not in rest and at + 1 < len(lines):
+                at += 1
+                rest = lines[at]
+            if rest.partition(quote)[2].strip(" ;") or quote not in rest:
+                break
+        at += 1
+        end = at if found is not None else end
+    if end == above + 1:
+        return 0
+    # In a language with braces a text alone can be the value of the body.
+    alone = not any(re.search(r"\w", line) for line in lines[at:])
+    if alone and not lines[above].rstrip().endswith(":") and not lines[end - 1].rstrip().endswith(";"):
+        return 0
+    return (at if at < len(lines) else end) - above - 1
+
+
 def _emit_position_top(
     orig_lines: list[str],
     snip_raw: list[str],
@@ -1031,6 +1136,7 @@ def _emit_position_top(
         without pinning we take everything up through the signature
         anchor's orig index, defaulting to line 0 if no anchor is
         present).
+      * The docstring or directive that opens the body.
       * Re-indented new lines at body indent.
       * Remaining body lines verbatim.
     """
@@ -1039,6 +1145,7 @@ def _emit_position_top(
     # the anchor's line would drop the continuation lines and the
     # body-opening delimiter from the output.
     sig_end = max(sig_end, 1, prepend_signature_lines)
+    sig_end += _opening_texts(orig_lines, sig_end - 1)
     prefix = orig_lines[:sig_end]
     rest = orig_lines[sig_end:]
 
@@ -1659,8 +1766,7 @@ def deterministic_edit(
         also move brackets, and otherwise fall to the model via the other
         guards.
         """
-        orig_balance = _bracket_balance(original_func)
-        merged_balance = _bracket_balance(merged)
+        orig_balance, merged_balance = _span_balances(original_func, merged)
         if merged_balance != orig_balance:
             _log.info(
                 "Text-match declined: inserted lines change bracket "
@@ -2073,9 +2179,13 @@ def deterministic_edit(
             replaced = {oi for _, oi in pairs}
 
             gap_emitted = False
+            opening = 0 if wrapper_shift else min(_opening_texts(orig_lines, ctx_orig), len(gap_lines))
+            if not any(e[0] == "new" for e in section if e[1] < marker_entry[1]):
+                opening = 0
+            result.extend(gap_lines[:opening])
             for entry in section:
                 if entry[0] == "marker" and not gap_emitted:
-                    for i in range(ctx_orig + 1, next_ctx_orig):
+                    for i in range(ctx_orig + 1 + opening, next_ctx_orig):
                         gap_line = orig_lines[i]
                         if not gap_line.strip():
                             # Preserve blank lines as-is (no indent added).
@@ -2257,10 +2367,16 @@ def deterministic_edit(
         # sharing an LHS with a suffix line is an addition, not a rewrite
         # — key-based replacement never applies here (B2 fix). This is
         # what makes `data = validate / data = audit / #...` insert audit
-        # while clean survives.
+        # while clean survives. The one exception is decided before this
+        # function runs: an assignment that the suffix line would overwrite
+        # unread takes its place (``members._has_no_effect``, issue #185).
+        opening = 0
+        if not trailing_wrapper_shift and any(e[0] == "new" and e[1] < trailing_marker[1] for e in trailing):
+            opening = _opening_texts(orig_lines, last_orig)
+        result.extend(suffix_lines[:opening])
         for entry in trailing:
             if entry[0] == "marker" and not suffix_emitted:
-                for line in suffix_lines:
+                for line in suffix_lines[opening:]:
                     if not line.strip():
                         # Byte-exact preservation of blank/whitespace-only
                         # suffix lines (B32).

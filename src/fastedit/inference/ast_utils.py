@@ -326,7 +326,7 @@ def get_ast_map_from_source(
             if format_spec.reaches_the_next:
                 if surroundings is None:
                     surroundings = Surroundings(source_code, language, root)
-                end = surroundings.last_line(start, end)
+                end = surroundings.last_line(start, end, format_spec.deeper_inside)
             _add(
                 name,
                 format_spec.kind_by_node.get(nt, format_spec.kind),
@@ -1102,8 +1102,14 @@ class _FormatSymbolSpec:
     # The parser ends the symbol at the next one, so a comment above that one
     # stands inside its range (issue #135).
     reaches_the_next: bool = False
+    # The entries of a symbol stand deeper than the symbol, as in YAML, not in its column, as in a TOML table (issue #187).
+    deeper_inside: bool = False
     # The opening of a symbol that may repeat a name (a TOML ``[[array]]``).
     repeatable_head: str = ""
+    # What must stand between two symbols of one level: the comma of JSON.
+    separator: str = ""
+    # What must stand around a symbol to parse it without its file, each on a line of its own.
+    alone: tuple[str, str] = ("", "")
 
 
 def with_what_follows(snippet: str, original: str, language: str | None) -> str:
@@ -1220,11 +1226,14 @@ _FORMAT_SYMBOL_SPECS: dict[str, _FormatSymbolSpec] = {
         node_types=("pair",),
         kind="key",
         extract=_json_pair_name,
+        separator=",",
+        alone=("{\n", "}\n"),
         recurse=True,
         definition_line_required=True,
     ),
     "yaml": _FormatSymbolSpec(
         reaches_the_next=True,
+        deeper_inside=True,
         node_types=("block_mapping_pair",),
         kind="key",
         extract=_yaml_key_name,

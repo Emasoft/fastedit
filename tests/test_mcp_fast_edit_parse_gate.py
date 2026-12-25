@@ -597,6 +597,15 @@ def test_issue106_mcp_tools_place_a_field_at_the_end_of_the_class(tmp_path, monk
         assert path.read_text(encoding="utf-8") == _CLASS[:-2] + "  x = 1\n}\n", message
 
 
+def test_issue127_mcp_tools_change_a_method_beside_a_marker(tmp_path, monkeypatch):
+    _install_fake_mcp(monkeypatch)
+    path = tmp_path / "a.ts"
+    for tool in (_fast_edit, _fast_batch_edit, _fast_multi_edit):
+        path.write_text(_CLASS, encoding="utf-8")
+        message = tool(path, "class go {\n  // ... existing code ...\n  b() {\n    return 9\n  }\n}\n")
+        assert path.read_text(encoding="utf-8") == _CLASS.replace("return 2", "return 9"), message
+
+
 # ---------------------------------------------------------------------------
 # Issue 112: a failure of the shared model belongs to one edit
 # ---------------------------------------------------------------------------
