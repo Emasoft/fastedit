@@ -17,6 +17,7 @@ from fastedit.inference.move_to_file import move_to_file
 pytestmark = pytest.mark.skipif(shutil.which("tldr") is None, reason="needs tldr")
 PY = {"s.py": "def a():\n    return 1\n\n\ndef b():\n    return 2\n", "t.py": "x = 1\n"}
 TS = {"s.ts": "export function a() {\n  return 1;\n}\n\nexport function b() {\n  return 2;\n}\n", "t.ts": "export const x = 1;\n"}
+JS = {"s.js": "function a() {\n  return 1;\n}\nexports.a = a;\n", "t.js": "const x = 1;\n"}
 RS = {"src/s.rs": "pub fn a() -> i32 {\n    1\n}\n\npub fn b() -> i32 {\n    2\n}\n", "src/t.rs": "pub fn x() -> i32 {\n    3\n}\n"}
 RB = {"s.rb": "def a\n  1\nend\n\ndef b\n  2\nend\n", "t.rb": "def x\n  3\nend\n"}
 
@@ -49,7 +50,11 @@ def _move(root, files):
     (RS, "src/main.rs", "mod s;\nmod t;\nuse crate::s;\n\nfn main() {\n    println!(\"{}\", s::a());\n}\n", 6),
     (RS, "src/main.rs", "mod s;\nmod t;\n\nfn main() {\n    println!(\"{}\", crate::s::a());\n}\n", 5),
     ({"p/__init__.py": PY["s.py"], "p/t.py": "x = 1\n"}, "u.py", "import p\n\nprint(p.a())\n", 3),
-], ids=["module", "alias", "star", "after another object", "in a function", "ts namespace", "rust use", "rust path", "package"])
+    (JS, "u.js", "const q = require('./s');\n\nq.a();\n", 3), (JS, "u.js", "const { a } = require('./s');\n\na();\n", 1),
+    (TS, "u.ts", "const q = await import('./s');\n\nq.a();\n", 3),
+    (PY, "u.py", "from importlib import import_module\n\nprint(import_module('s').a())\n", 3),
+], ids=["module", "alias", "star", "after another object", "in a function", "ts namespace", "rust use", "rust path", "package",
+        "commonjs", "commonjs names", "ts import call", "python import call"])
 def test_a_use_through_the_module_is_listed(root, files, user, text, line):
     plan, review = _move(root, {**files, user: text})
     assert review == [(Path(user).name, line)]
@@ -79,6 +84,11 @@ def test_other_uses_are_not_listed(root, text):
     plan, review = _move(root, {**PY, "u.py": text})
     assert review == []
     assert "none (no import to change was found)" in plan.message
+
+
+def test_a_use_of_another_module_loaded_with_a_call_is_not_listed(root):
+    other = {"o.js": JS["s.js"].replace("1", "9"), "u.js": "const q = require('./o');\n\nq.a();\n"}
+    assert _move(root, {**JS, **other})[1] == []
 
 
 def test_a_kotlin_file_that_imports_a_java_class_still_counts(root):

@@ -1152,10 +1152,12 @@ def _rewrite_rust_braced_use(
     if payload is None:
         return None, False, "use declaration has no payload"
 
-    src_text = stripped
-
     def node_text(n) -> str:
-        return src_text[n.start_byte : n.end_byte]
+        return src_bytes[n.start_byte : n.end_byte].decode("utf-8")
+
+    def path_before(use_list_node) -> str:
+        """The path in front of a group: ``super::o`` of ``super::o::{a, b}``."""
+        return src_bytes[use_list_node.parent.start_byte : use_list_node.start_byte].decode("utf-8").rstrip(": ")
 
     def list_items(use_list_node):
         """Yield direct item children of a ``use_list`` (skip punctuation)."""
@@ -1271,13 +1273,7 @@ def _rewrite_rust_braced_use(
             return node_text(item_node)
         if t == "scoped_use_list":
             # scoped_use_list := <scoped_ident or ident> :: use_list
-            head_prefix_parts: list[str] = []
-            inner_list_node = None
-            for c in item_node.children:
-                if c.type == "use_list":
-                    inner_list_node = c
-                elif c.type in {"scoped_identifier", "identifier", "::"}:
-                    head_prefix_parts.append(node_text(c))
+            inner_list_node = next((c for c in item_node.children if c.type == "use_list"), None)
             if inner_list_node is None:
                 return node_text(item_node)  # shouldn't happen
             surviving = []
@@ -1287,7 +1283,7 @@ def _rewrite_rust_braced_use(
                     surviving.append(piece)
             if not surviving:
                 return None
-            head_prefix = "".join(head_prefix_parts).rstrip(":")
+            head_prefix = path_before(inner_list_node)
             if len(surviving) == 1:
                 # Collapse single-element group.
                 piece = surviving[0]
@@ -1317,13 +1313,7 @@ def _rewrite_rust_braced_use(
         return None, False, "braced helper invoked on non-braced payload"
 
     # Confirm the symbol is somewhere inside.
-    inner_list = None
-    head_parts: list[str] = []
-    for c in payload.children:
-        if c.type == "use_list":
-            inner_list = c
-        elif c.type in {"scoped_identifier", "identifier", "crate", "::"}:
-            head_parts.append(node_text(c))
+    inner_list = next((c for c in payload.children if c.type == "use_list"), None)
     if inner_list is None:
         return None, False, "scoped_use_list has no use_list child"
 
@@ -1351,7 +1341,7 @@ def _rewrite_rust_braced_use(
         f"{semi}{newline}"
     )
 
-    head_prefix = "".join(head_parts).rstrip(":")
+    head_prefix = path_before(inner_list)
     if not surviving:
         # Entire use-tree collapsed — just the new line.
         return new_symbol_line, False, ""
@@ -1816,6 +1806,8 @@ def _is_same_language(file: str | None, family: str) -> bool:
 
 
 _IMPORT_WORDS_RE = re.compile(r"^\s*(?:pub\s+)?(?:import|use|using|alias|require)\s+(?:(?:static|function|const|type)\s+)?")
+# ``const q = require("./s")``, ``await import("./s")`` and ``import_module("s")``: no import statement.
+_LOADS_MODULE_RE = re.compile(r"\b(?:require|\w*import\w*)\s*\(")
 # Folders at the top whose content is imported without their name.
 _SOURCE_ROOTS = ("", "src", "lib")
 
@@ -1826,9 +1818,9 @@ def _import_leads_to(
     """Whether an import *line* leads to *definition*, or None when that cannot be told (issue #175).
 
     The path can name the file or its folder, as in Kotlin, for an index file, and for a package that hands the
-    symbol on. A path that starts with dots is followed from *caller*. Any other one starts in a folder that is
-    not known here, so its end is compared, without case and underscores: Elixir writes ``Foo.Bar`` for
-    ``foo/bar``. One word alone also fits a library, so the place of the file has to speak for it.
+    symbol on. A path that starts with dots, ``self`` or ``super`` is followed from *caller*. Any other one starts
+    in a folder that is not known here, so its end is compared, without case and underscores: Elixir writes
+    ``Foo.Bar`` for ``foo/bar``. One word alone also fits a library, so the place of the file has to speak for it.
     """
     if not _is_import_line_for(family, line):
         return None  # a part of an import over several lines
@@ -1854,7 +1846,17 @@ def _import_leads_to(
         text = before + next((item for item in items if re.search(rf"(?:^|\W){re.escape(symbol)}$", item)), "")
     else:
         text = re.split(r"\{|,?\s+as:?\s|=>", text)[0]
-    parts = [part for part in re.split(r"\W+", text) if part and part not in ("crate", "self", "super")]
+    from_caller = re.match(r"(?:(?:self|super)\s*::\s*)+", text)
+    if from_caller:
+        names = [name for name in re.split(r"\W+", text[from_caller.end():]) if name]
+        if names[-1:] != [symbol] or line[:1].isspace():  # an indented line can stand in a module inside the file
+            return None
+        # The module of the caller: its folder for the file that stands for the folder.
+        base = base if caller.stem in ("mod", "lib", "main") else caller.resolve().with_suffix("")
+        for _ in range(from_caller[0].count("super")):
+            base = base.parent
+        return base.joinpath(*names[:-1]) in places
+    parts = [part for part in re.split(r"\W+", text) if part and part != "crate"]
     names_symbol = bool(parts) and parts[-1] == symbol and not quoted and not from_module
     if names_symbol:
         parts.pop()
@@ -1870,6 +1872,11 @@ def _import_leads_to(
     if len(parts) == 1 and fitting:
         return True if any(place.parent in {base, *at_the_top} for place in fitting) else None
     return bool(fitting)
+
+
+def _binds(line: str, symbol: str) -> bool:
+    """Whether an import *line* makes *symbol* a name of its file; ``import a as other`` does not."""
+    return re.search(rf"""(?<![\w/"'])(?:{re.escape(symbol)})\b(?!\s*(?:as\s|=>|import\b|::|[./\\"']))""", line) is not None
 
 
 def _only_a_member(path: Path, symbol: str) -> bool:
@@ -1937,7 +1944,7 @@ def _uses_through_the_module(
             continue
         # The words of the imports that name the module; an alias (``import s as q``) is one of them.
         imported = {
-            word for line in lines if _is_import_line_for(family, line)
+            word for line in lines if _is_import_line_for(family, line) or _LOADS_MODULE_RE.search(line)
             for word in (re.findall(r"\w+", line) if re.search(rf"\b{re.escape(module)}\b", line) else ())
         }
         # It defines the name, imports it by name, or will define it: the target.
@@ -2174,7 +2181,9 @@ def move_to_file(
         import_refs, unclear_imports, foreign = _imports_of_the_source(
             family, import_refs, symbol, from_path, definitions, root,
         )
-        in_target = [ref for ref in foreign if Path(ref["file"]).resolve() == to_path.resolve()]
+        in_target = [
+            ref for ref in foreign if Path(ref["file"]).resolve() == to_path.resolve() and _binds(ref["context"], symbol)
+        ]
         if in_target:
             raise ValueError(
                 f"{to_file} imports another '{symbol}' in line {in_target[0]['line']}, which would conflict with the "

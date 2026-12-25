@@ -12,12 +12,17 @@ from types import SimpleNamespace
 
 import pytest
 
-from fastedit.inference.move_to_file import _import_leads_to, move_to_file
+from fastedit.inference.move_to_file import (
+    _import_leads_to,
+    _rewrite_rust_import_line,
+    move_to_file,
+)
 
 pytestmark = pytest.mark.skipif(shutil.which("tldr") is None, reason="needs tldr")
 PY, USE = "def a():\n    return {}\n", "\n\nprint(a())\n"
 TS = "export function a() {{\n  return {};\n}}\n"
 RS = "pub fn a() -> i32 {{\n    {}\n}}\n"
+RS_TWO, RS_USE = {"src/p/mod.rs": RS.format(1), "src/o.rs": RS.format(9)}, "\n\npub fn f() {\n    a();\n}\n"
 KT = "package {}\n\nfun a(): Int {{\n    return 1\n}}\n"
 PHP = "<?php\nnamespace {};\n\nfunction {}() {{\n    return {};\n}}\n"
 TARGET = {".php": PHP.format("Q", "x", 3), ".py": "x = 1\n", ".ts": "export const x = 1;\n", ".rs": "pub fn x() -> i32 {\n    3\n}\n", ".kt": "package r\n\nval x = 1\n"}
@@ -74,8 +79,14 @@ def _move(root, source, target, others, user, text):
     ("src/s.rs", "src/t.rs", {"src/s.rs": RS.format(1), "src/o.rs": RS.format(9)}, "src/main.rs", "use crate::{o::a, s::b};\n\nfn main() {\n    a();\n}\n", "left"),
     ("p/s.kt", "r/t.kt", {"p/s.kt": KT.format("p"), "q/o.kt": KT.format("q")}, "u.kt", "import q.a\n\nval k = a()\n", "left"),
     ("p/s.kt", "r/t.kt", {"p/s.kt": KT.format("p"), "q/o.kt": KT.format("q")}, "u.kt", "import p.a\n\nval k = a()\n", "changed"),
+    ("src/p/mod.rs", "src/t.rs", RS_TWO, "src/p/u.rs", "use super::a;" + RS_USE, "changed"),
+    ("src/o.rs", "src/t.rs", RS_TWO, "src/p/u.rs", "use super::a;" + RS_USE, "left"),
+    ("src/o.rs", "src/t.rs", RS_TWO, "src/p/u.rs", "use super::super::o::a;" + RS_USE, "changed"),
+    ("src/p/s.rs", "src/t.rs", {"src/p/s.rs": RS.format(1), "src/s.rs": RS.format(9)}, "src/p/mod.rs", "use self::s::a;" + RS_USE, "changed"),
+    ("src/p/mod.rs", "src/t.rs", RS_TWO, "src/p/u.rs", "mod tests {\n    use super::a;\n    fn f() { a(); }\n}\n", "listed"),
 ], ids=["another module", "the source", "relative, another", "two dots", "same file name", "package with two", "library", "library with the file's name",
-        "src folder", "several lines", "several lines, the name in the first", "a method of the name", "php function", "ts another", "ts the source", "ts index", "ts library", "rust another", "rust alias", "rust crate root with two", "rust crate root", "rust group", "rust group, another", "kotlin another", "kotlin the source"])
+        "src folder", "several lines", "several lines, the name in the first", "a method of the name", "php function", "ts another", "ts the source", "ts index", "ts library", "rust another", "rust alias", "rust crate root with two", "rust crate root", "rust group", "rust group, another", "kotlin another", "kotlin the source",
+        "rust super", "rust super, another", "rust super twice", "rust self", "rust super in a module of the file"])
 def test_only_an_import_that_leads_to_the_source_is_changed(root, source, target, others, user, text, expected):
     assert _move(root, source, target, others, user, text) == expected
 
@@ -107,6 +118,16 @@ def test_the_path_of_an_import_line(tmp_path, family, line, file, expected):
     assert _import_leads_to(family, line, "a", tmp_path / "u", tmp_path / file, tmp_path) is expected
 
 
+@pytest.mark.parametrize(("line", "expected"), [
+    ("use super::{a, b};", "use super::b;"), ("pub use self::{a, b as c};", "pub use self::b as c;"),
+    ("use super::{o::a, s::b};", "use super::s::b;"), ("use crate::{self::o::{a, b}, q};", "use crate::{self::o::b, q};"),
+])
+def test_what_stays_of_a_rust_group_keeps_its_path(line, expected):
+    """``super`` and ``self`` were dropped: ``use ::b;``."""
+    text, split, _reason = _rewrite_rust_import_line(line + "\n", "a", "crate::t")
+    assert (split, text.splitlines()[0]) == (True, expected)
+
+
 @pytest.mark.parametrize(("source", "target", "class_text", "user", "text", "expected"), [
     ("P/a.cs", "Q/T.cs", "namespace P;\n\npublic class a {\n}\n", "U.cs", "using P.a;\n\nclass U {\n    a k;\n}\n", "using Q.a;"),
     ("P/s.php", "Q/t.php", "<?php\nnamespace P;\n\nfunction a() {\n    return 1;\n}\n", "U.php", "<?php\nuse function P\\a;\n\necho a();\n", "use function Q\\a;"),
@@ -130,6 +151,25 @@ def test_the_target_imports_the_name_from_elsewhere(root, text, expected):
         return
     plan = move_to_file("a", str(root / "s.py"), str(root / "t.py"), None, root)
     assert [(Path(e["file"]).name, e["line"]) for e in plan.import_rewrites if e["manual_review"]] == [("t.py", 1)]
+
+
+@pytest.mark.parametrize(("suffix", "text", "refused"), [
+    (".py", "from o import a as other\n\nx = other()\n", False), (".py", "from o import a as other, a\n\nx = a()\n", True),
+    (".ts", 'import { a as other } from "./o";\n\nexport const x = other();\n', False),
+    (".ts", 'import { a } from "./o";\n\nexport const x = a();\n', True),
+])
+def test_the_target_can_import_another_one_under_another_name(root, suffix, text, refused):
+    body = {".py": PY, ".ts": TS}[suffix]
+    source, target = root / f"s{suffix}", root / f"t{suffix}"
+    _write(root, {source.name: body.format(1), f"o{suffix}": body.format(9), target.name: text})
+    if refused:
+        with pytest.raises(ValueError, match="imports another 'a' in line 1"):
+            move_to_file("a", str(source), str(target), None, root)
+        assert target.read_text() == text
+        return
+    move_to_file("a", str(source), str(target), None, root)
+    assert target.read_text().startswith(text)
+    assert body.format(1) in target.read_text()
 
 
 @pytest.mark.parametrize("way", ["command line", "MCP tool"])
