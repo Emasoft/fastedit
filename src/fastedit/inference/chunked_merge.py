@@ -94,6 +94,7 @@ from .snippet_analysis import (  # noqa: F401
     _merge_overlapping_regions,
     _regex_extract_names,
     _split_snippet,
+    _strip_marker_lines,
     _top_level_extras,
     _try_tldr_snippet_parse,
 )
@@ -3709,6 +3710,8 @@ def _merge_preserve_siblings(
             f"Available: {available}"
         )
 
+    _refuse_symbol_the_file_has(target, ast_nodes, snippet, original_lines, file_path, language)
+
     class_start = target.line_start  # 1-indexed
     class_end = target.line_end      # 1-indexed inclusive
 
@@ -4147,6 +4150,86 @@ def _leaves_lines_out(original: str, snippet: str) -> bool:
         return True
     changes = difflib.SequenceMatcher(None, old, new, autojunk=False).get_opcodes()
     return any(kind != "equal" and i2 - i1 > j2 - j1 for kind, i1, i2, j1, j2 in changes)
+
+
+def _refuse_symbol_the_file_has(
+    target, nodes, snippet: str, original_lines: list[str], file_path: str, language: str | None,
+) -> None:
+    """Refuse a replace whose snippet also holds another symbol of the file (issues #137, #171).
+
+    The swap and the text match write the whole snippet at the lines of the
+    target, so that symbol would be in the file twice. A second symbol the
+    file does not have is written. *nodes* is the symbol map of the file. In a
+    data format the target itself may not stand in the snippet twice either.
+
+    The snippet is read in its place in the file, because a method or a list
+    of JSON pairs does not parse alone.
+    """
+    others = [
+        n for n in nodes
+        if n.parent == target.parent and not target.line_start <= n.line_start <= target.line_end
+    ]
+    snippet = _strip_marker_lines(snippet)  # A Markdown marker parses as a heading.
+    spec = _FORMAT_SYMBOL_SPECS.get(language or "")
+    # Most snippets name no neighbour: they need no second parse of the file.
+    if not any(n.name in snippet for n in others) and not (spec and snippet.count(target.name) > 1):
+        return
+    before, after = original_lines[:target.line_start - 1], original_lines[target.line_end:]
+    head = original_lines[target.line_start - 1]
+    level = _indent_width(head)
+
+    def placed(text: str) -> tuple[list[str], list]:
+        """The lines of the file with *text* for the target, and the symbols of *text* beside it."""
+        new = [line + "\n" for line in split_lines(text)]
+        lines = before + new + after
+        found = get_ast_map_from_source(normalize_bare_cr_for_ast("".join(lines)), file_path, language) or []
+        return lines, [
+            n for n in found
+            if len(before) < n.line_start <= len(before) + len(new) and n.parent == target.parent
+            and _indent_width(lines[n.line_start - 1]) <= level
+            and not (spec and spec.snippet_head_nests and spec.snippet_head_nests(lines[n.line_start - 1], head))
+        ]
+
+    lines, held = placed(_align_snippet_to_symbol_indent(snippet, head))
+    first = next((line for line in split_lines(snippet) if line.strip()), "")
+    if _indent_width(first) > level and all(n.name != target.name for n in held):
+        # It starts with lines of the body, which must keep their depth.
+        lines, held = placed(snippet)
+    top = next((i for i, line in enumerate(lines[len(before):], len(before) + 1) if line.strip()), 0)
+    own = next((n for n in held if n.name == target.name), None) or next(
+        (n for n in held if n.line_start == top), None,
+    )
+    inside = {n.name for n in nodes if target.line_start < n.line_start <= target.line_end}
+    if own is not None and own.name != target.name and own.name in inside:
+        return  # Lines of the body without their indentation; the text match puts them in the target.
+
+    def same(node, other, other_lines: list[str]) -> bool:
+        if (node.name, node.kind) != (other.name, other.kind):
+            return False
+        texts = []
+        for source, n in ((lines, node), (other_lines, other)):
+            line = source[n.line_start - 1]
+            if spec is None:
+                # An overload, a getter beside a setter and a method of another
+                # receiver share the name, not the signature.
+                line = _extract_signature_via_ast("".join(source), language, n.line_start, n.line_end, line)
+            elif spec.repeatable_head and line.lstrip().startswith(spec.repeatable_head):
+                line = "".join(source[n.line_start - 1:n.line_end])
+            else:
+                line = n.name
+            texts.append(line.split())
+        return texts[0] == texts[1]
+
+    for node in (n for n in held if n is not own):
+        if spec and own is not None and same(node, own, lines):
+            raise ValueError(f"the snippet for '{target.name}' holds the {own.kind} '{own.name}' twice. Give it once.")
+        twin = next((o for o in others if same(node, o, original_lines)), None)
+        if twin is not None:
+            raise ValueError(
+                f"the snippet for '{target.name}' also holds the {twin.kind} '{twin.name}', which the file has at "
+                f"line {twin.line_start}: it would be written twice. Keep only '{target.name}' in this edit, and "
+                f"change '{twin.name}' with an edit of its own."
+            )
 
 
 def _body_snippet_restates_original_line(
@@ -4818,6 +4901,8 @@ def chunked_merge(
                         latency_ms=0.0,
                     )
 
+            _refuse_symbol_the_file_has(target_node, ast_nodes or [], snippet, original_lines, file_path, language)
+
             # Issue #3: a snippet restating the doc comment ABOVE the
             # symbol used to duplicate it (the span starts at the
             # definition line; the comment above stayed AND the snippet's
@@ -5111,7 +5196,11 @@ def chunked_merge(
                 _top_names = _call_symbol_snippet_top_level_names(
                     snippet, file_path, language,
                 ) if _format_swap or _call_swap else []
-                _call_snippet_swap = _top_names in ([replace], [target_node.name])
+                # A further symbol of a data format is a new one: one that the
+                # file has was refused above (issue #137).
+                _call_snippet_swap = (_top_names[:1] if _format_swap else _top_names) in (
+                    [replace], [target_node.name],
+                )
                 if snippet_parse and not snippet_is_complete:
                     _log.info(
                         "Direct-swap declined for replace='%s': snippet "

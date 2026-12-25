@@ -1092,6 +1092,8 @@ class _FormatSymbolSpec:
     # deeper heading is a subsection that belongs right after the anchor's
     # naming line). ``None`` lets any same-kind head qualify.
     snippet_head_nests: Callable[[str, str], bool] | None = None
+    # The opening of a symbol that may repeat a name (a TOML ``[[array]]``).
+    repeatable_head: str = ""
 
 
 def _markdown_head_nests_in_anchor(head_line: str, anchor_line: str) -> bool:
@@ -1212,6 +1214,7 @@ _FORMAT_SYMBOL_SPECS: dict[str, _FormatSymbolSpec] = {
         extract=_toml_table_name,
         trim_trailing_blank_lines=True,
         definition_line_required=True,
+        repeatable_head="[[",
     ),
     "sql": _FormatSymbolSpec(
         node_types=(
