@@ -1,10 +1,10 @@
 ---
 trdd-id: 6UVTBGKX
 title: Issue 169 move-to-file says no consumers were found when a file needs no change
-column: todo
+column: dev
 status: tasked
 created: 2026-12-24T21:16:19+0100
-updated: 2026-12-24T21:16:19+0100
+updated: 2026-12-25T04:12:22+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix
@@ -31,3 +31,4 @@ The answer of move-to-file says that no consumers were found although a file use
 ## Approval log
 
 - 2026-12-24T21:16:19+0100 — MANDATE issued by main-agent@fastedit (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
+- 2026-12-25T04:12:22+0100 — column → dev by main-agent@fastedit. next cards, pull request 176 is merged

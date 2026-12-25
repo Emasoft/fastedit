@@ -191,6 +191,8 @@ class MoveToFilePlan:
     # Files we identified as importers but chose not to rewrite (wildcard
     # imports, re-exports, etc.). Paired with a short reason string.
     skipped_importers: list[dict] = field(default_factory=list)
+    # Files that use the symbol and import the target already (issue #169).
+    unchanged_users: list[str] = field(default_factory=list)
     # True when the plan was applied (files written), False on dry-run.
     applied: bool = False
     # Free-form human message suitable for CLI/MCP output.
@@ -219,7 +221,7 @@ _IMPORT_LINE_PATTERNS: dict[str, re.Pattern] = {
     "kotlin": re.compile(r"^\s*import\s+[\w.]+(?:\s+as\s+\w+)?\s*$"),
     "scala": re.compile(r"^\s*import\s+[\w.]+(?:\.\{[^}]+\})?\s*$"),
     "csharp": re.compile(r"^\s*using\s+[\w.]+\s*;"),
-    "php": re.compile(r"^\s*use\s+[\w\\]+(?:\s+as\s+\w+)?\s*;"),
+    "php": re.compile(r"^\s*use\s+(?:(?:function|const)\s+)?[\w\\]+(?:\s+as\s+\w+)?\s*;"),
     "go": re.compile(r"^\s*(?:import\s+)?\"[^\"]+\"\s*$"),
     "rust": re.compile(r"^\s*(?:pub\s+)?use\s+[\w:{},\s\*]+;"),
     "swift": re.compile(r"^\s*import\s+[\w.]+\s*$"),
@@ -884,9 +886,10 @@ def _rewrite_csharp_import_line(
 def _rewrite_php_import_line(
     line: str, symbol: str, new_module: str,
 ) -> tuple[str | None, bool, str]:
-    """PHP: ``use Foo\\Bar\\Symbol;``."""
+    """PHP: ``use Foo\\Bar\\Symbol;``, also ``use function`` and ``use const``."""
+    keyword = re.match(r"\s*(use(?:\s+(?:function|const)\b)?)", line)
     return _rewrite_dotted_import_line(
-        line, symbol, new_module, keyword="use", trailing_semi=True,
+        line, symbol, new_module, keyword=keyword[1] if keyword else "use", trailing_semi=True,
         path_sep="\\",
     )
 
@@ -1149,10 +1152,12 @@ def _rewrite_rust_braced_use(
     if payload is None:
         return None, False, "use declaration has no payload"
 
-    src_text = stripped
-
     def node_text(n) -> str:
-        return src_text[n.start_byte : n.end_byte]
+        return src_bytes[n.start_byte : n.end_byte].decode("utf-8")
+
+    def path_before(use_list_node) -> str:
+        """The path in front of a group: ``super::o`` of ``super::o::{a, b}``."""
+        return src_bytes[use_list_node.parent.start_byte : use_list_node.start_byte].decode("utf-8").rstrip(": ")
 
     def list_items(use_list_node):
         """Yield direct item children of a ``use_list`` (skip punctuation)."""
@@ -1268,13 +1273,7 @@ def _rewrite_rust_braced_use(
             return node_text(item_node)
         if t == "scoped_use_list":
             # scoped_use_list := <scoped_ident or ident> :: use_list
-            head_prefix_parts: list[str] = []
-            inner_list_node = None
-            for c in item_node.children:
-                if c.type == "use_list":
-                    inner_list_node = c
-                elif c.type in {"scoped_identifier", "identifier", "::"}:
-                    head_prefix_parts.append(node_text(c))
+            inner_list_node = next((c for c in item_node.children if c.type == "use_list"), None)
             if inner_list_node is None:
                 return node_text(item_node)  # shouldn't happen
             surviving = []
@@ -1284,7 +1283,7 @@ def _rewrite_rust_braced_use(
                     surviving.append(piece)
             if not surviving:
                 return None
-            head_prefix = "".join(head_prefix_parts).rstrip(":")
+            head_prefix = path_before(inner_list_node)
             if len(surviving) == 1:
                 # Collapse single-element group.
                 piece = surviving[0]
@@ -1314,13 +1313,7 @@ def _rewrite_rust_braced_use(
         return None, False, "braced helper invoked on non-braced payload"
 
     # Confirm the symbol is somewhere inside.
-    inner_list = None
-    head_parts: list[str] = []
-    for c in payload.children:
-        if c.type == "use_list":
-            inner_list = c
-        elif c.type in {"scoped_identifier", "identifier", "crate", "::"}:
-            head_parts.append(node_text(c))
+    inner_list = next((c for c in payload.children if c.type == "use_list"), None)
     if inner_list is None:
         return None, False, "scoped_use_list has no use_list child"
 
@@ -1348,7 +1341,7 @@ def _rewrite_rust_braced_use(
         f"{semi}{newline}"
     )
 
-    head_prefix = "".join(head_parts).rstrip(":")
+    head_prefix = path_before(inner_list)
     if not surviving:
         # Entire use-tree collapsed — just the new line.
         return new_symbol_line, False, ""
@@ -1799,6 +1792,177 @@ def _extract_span(
     return remaining, (start_idx + 1, target.line_end), extracted
 
 
+# Languages that use each other's symbols.
+_SHARED_SYMBOLS = (frozenset({"c", "cpp"}), frozenset({"java", "kotlin", "scala"}))
+
+
+def _is_same_language(file: str | None, family: str) -> bool:
+    """Whether a reference in *file* can mean a symbol of *family*: in Ruby ``a`` is not the ``a`` of a Python file.
+
+    A file type that is not known here counts.
+    """
+    other = _ext_family(Path(file).suffix.lower()) if file else None
+    return other in (None, family) or any({other, family} <= group for group in _SHARED_SYMBOLS)
+
+
+_IMPORT_WORDS_RE = re.compile(r"^\s*(?:pub\s+)?(?:import|use|using|alias|require)\s+(?:(?:static|function|const|type)\s+)?")
+# ``const q = require("./s")``, ``await import("./s")`` and ``import_module("s")``: no import statement.
+_LOADS_MODULE_RE = re.compile(r"\b(?:require|\w*import\w*)\s*\(")
+# Folders at the top whose content is imported without their name.
+_SOURCE_ROOTS = ("", "src", "lib")
+
+
+def _import_leads_to(
+    family: str, line: str, symbol: str, caller: Path, definition: Path, root: Path,
+) -> bool | None:
+    """Whether an import *line* leads to *definition*, or None when that cannot be told (issue #175).
+
+    The path can name the file or its folder, as in Kotlin, for an index file, and for a package that hands the
+    symbol on. A path that starts with dots, ``self`` or ``super`` is followed from *caller*. Any other one starts
+    in a folder that is not known here, so its end is compared, without case and underscores: Elixir writes
+    ``Foo.Bar`` for ``foo/bar``. One word alone also fits a library, so the place of the file has to speak for it.
+    """
+    if not _is_import_line_for(family, line):
+        return None  # a part of an import over several lines
+    places = (definition.resolve().parent, definition.resolve().with_suffix(""))
+    base = caller.resolve().parent
+    quoted = re.search(r"""["']([^"']+)["']""", line)
+    from_module = re.match(r"\s*from\s+([\w.]+)\s+import\b", line)
+    if quoted and quoted[1].startswith("."):
+        followed = Path(os.path.normpath(base / quoted[1]))
+        return any(place in (followed, followed / "index", followed.with_suffix("")) for place in places)
+    if from_module and from_module[1].startswith("."):  # one dot is the folder of the caller, each further one the folder above
+        name = from_module[1].lstrip(".")
+        for _ in range(len(from_module[1]) - len(name) - 1):
+            base = base.parent
+        return base.joinpath(*filter(None, name.split("."))) in places
+
+    text = quoted[1] if quoted else from_module[1] if from_module else _IMPORT_WORDS_RE.sub("", line)
+    before, brace, names = text.partition("{")
+    if brace and before.strip():  # ``use crate::{s::a, o::b}``: the part that names the symbol
+        if "{" in names:
+            return None
+        items = [re.split(r"\s+as\s|=>", item)[0].strip() for item in re.split(r"[,{}]", names)]
+        text = before + next((item for item in items if re.search(rf"(?:^|\W){re.escape(symbol)}$", item)), "")
+    else:
+        text = re.split(r"\{|,?\s+as:?\s|=>", text)[0]
+    from_caller = re.match(r"(?:(?:self|super)\s*::\s*)+", text)
+    if from_caller:
+        names = [name for name in re.split(r"\W+", text[from_caller.end():]) if name]
+        if names[-1:] != [symbol] or line[:1].isspace():  # an indented line can stand in a module inside the file
+            return None
+        # The module of the caller: its folder for the file that stands for the folder.
+        base = base if caller.stem in ("mod", "lib", "main") else caller.resolve().with_suffix("")
+        for _ in range(from_caller[0].count("super")):
+            base = base.parent
+        return base.joinpath(*names[:-1]) in places
+    parts = [part for part in re.split(r"\W+", text) if part and part != "crate"]
+    names_symbol = bool(parts) and parts[-1] == symbol and not quoted and not from_module
+    if names_symbol:
+        parts.pop()
+    top = root.resolve()
+    at_the_top = {top / name for name in _SOURCE_ROOTS}
+    if not parts:  # The symbol without a path means the folder at the top; else the path is in another line.
+        return places[0] in at_the_top if names_symbol else None
+
+    def plain(names) -> list[str]:
+        return [name.replace("_", "").lower() for name in names]
+
+    fitting = [place for place in places if plain(place.parts[-len(parts):]) == plain(parts)]
+    if len(parts) == 1 and fitting:
+        return True if any(place.parent in {base, *at_the_top} for place in fitting) else None
+    return bool(fitting)
+
+
+def _binds(line: str, symbol: str) -> bool:
+    """Whether an import *line* makes *symbol* a name of its file; ``import a as other`` does not."""
+    return re.search(rf"""(?<![\w/"'])(?:{re.escape(symbol)})\b(?!\s*(?:as\s|=>|import\b|::|[./\\"']))""", line) is not None
+
+
+def _only_a_member(path: Path, symbol: str) -> bool:
+    """Whether *path* defines *symbol* only inside a class. An import that means it has the class in its path."""
+    try:
+        nodes = get_ast_map(str(path), len(split_lines(read_source(path)[0])))
+    except (OSError, UnsupportedEncodingError):
+        return False
+    found = [node for node in nodes if node.name == symbol]
+    return bool(found) and all(node.parent or node.kind == "method" for node in found)
+
+
+def _imports_of_the_source(
+    family: str, refs: list[dict], symbol: str, from_path: Path, definitions: list[Path], root: Path,
+) -> tuple[list[dict], list[dict], list[dict]]:
+    """Split the imports of the name: those that lead to the source, those where that is not clear, and those
+    that lead to another definition of the name.
+
+    One that leads to none can be a library, a package that hands the symbol on, or a path that is mapped in a
+    project file, so it is not clear.
+    """
+    others = [
+        path for path in dict.fromkeys(p.resolve() for p in definitions)
+        if path != from_path.resolve() and not _only_a_member(path, symbol)
+    ]
+    change, unclear, foreign = [], [], []
+    for ref in refs:
+        def leads_to(definition: Path, ref: dict = ref) -> bool | None:
+            return _import_leads_to(family, str(ref.get("context") or ""), symbol, Path(ref["file"]), definition, root)
+
+        to_source, to_others = leads_to(from_path), [leads_to(other) for other in others]
+        if to_source and not any(answer is not False for answer in to_others):
+            change.append(ref)
+        elif to_source is False and any(to_others):
+            foreign.append(ref)
+        else:
+            unclear.append(ref)
+    return change, unclear, foreign
+
+
+def _uses_through_the_module(
+    family: str, refs: list[dict], symbol: str, from_path: Path, to_path: Path,
+) -> list[ImportRewrite]:
+    """The files that reach the symbol by the name of its module, such as ``import s`` and ``s.a()`` (issue #173).
+
+    Their import does not name the symbol, so it is not rewritten. Whether such a file needs the old module, the
+    new one or both cannot be read from one line, so its first use is listed for manual review. For languages
+    whose imports name the symbol.
+    """
+    # The name of a package or an index file is that of its folder.
+    module = from_path.parent.name if from_path.stem in ("__init__", "index", "mod") else from_path.stem
+    by_file: dict[Path, list[dict]] = {}
+    for ref in refs:
+        if ref.get("file"):
+            by_file.setdefault(Path(ref["file"]).resolve(), []).append(ref)
+    review = []
+    for path, file_refs in by_file.items():
+        if path == from_path.resolve():
+            continue
+        imports = {id(ref) for ref in _filter_refs_to_imports(file_refs, family)}
+        uses = [ref for ref in file_refs if id(ref) not in imports and ref.get("kind") != "definition"]
+        try:
+            lines = split_lines(read_source(path)[0])
+        except (OSError, UnsupportedEncodingError):
+            continue
+        # The words of the imports that name the module; an alias (``import s as q``) is one of them.
+        imported = {
+            word for line in lines if _is_import_line_for(family, line) or _LOADS_MODULE_RE.search(line)
+            for word in (re.findall(r"\w+", line) if re.search(rf"\b{re.escape(module)}\b", line) else ())
+        }
+        # It defines the name, imports it by name, or will define it: the target.
+        has_own = len(uses) < len(file_refs) or path == to_path.resolve()
+        for ref in uses:
+            line = lines[ref["line"] - 1] if 0 < ref.get("line", 0) <= len(lines) else ""
+            before = re.findall(rf"(\w+)\s*(?:\.|::)\s*{re.escape(symbol)}\b", line)
+            reached = bool({module, *imported} & set(before)) if before else bool(imported) and not has_own
+            if not reached:
+                continue
+            review.append(ImportRewrite(
+                file=ref["file"], line=ref["line"], old_import=line.strip(), new_import="", manual_review=True,
+                reason=f"it seems to reach '{symbol}' through a module named {module}, not by an import of the name",
+            ))
+            break
+    return review
+
+
 def _split_by_use(
     family: str, refs_by_file: dict[str, list[dict]], uses: dict[Path, dict], from_path: Path, to_path: Path,
 ) -> tuple[dict[str, list[dict]], list[ImportRewrite]]:
@@ -2005,7 +2169,26 @@ def move_to_file(
     search = {"strict": something_left or not file_named, "timeout": _SEARCH_TIMEOUT_S}
     answer = _run_tldr_references(symbol, root, **search)
     raw_refs = with_files_tldr_misreads(answer, symbol, root, **search, unreadable=unreadable)["references"]
+    raw_refs = [  # The first line of a file comes with its BOM, which would hide an import there.
+        {**ref, "context": str(ref.get("context") or "").lstrip("\ufeff")}
+        for ref in raw_refs if _is_same_language(ref.get("file"), family)
+    ]
     import_refs = _filter_refs_to_imports(raw_refs, family)
+
+    unclear_imports: list[dict] = []
+    if not file_named:
+        definitions = [Path(ref["file"]) for ref in raw_refs if ref.get("kind") == "definition" and ref.get("file")]
+        import_refs, unclear_imports, foreign = _imports_of_the_source(
+            family, import_refs, symbol, from_path, definitions, root,
+        )
+        in_target = [
+            ref for ref in foreign if Path(ref["file"]).resolve() == to_path.resolve() and _binds(ref["context"], symbol)
+        ]
+        if in_target:
+            raise ValueError(
+                f"{to_file} imports another '{symbol}' in line {in_target[0]['line']}, which would conflict with the "
+                f"moved one. No file was changed."
+            )
 
     # For langs where imports name the FILE (not the symbol) — ruby,
     # go, lua, c/cpp — tldr won't find the import line via the symbol
@@ -2087,8 +2270,18 @@ def move_to_file(
     if something_left:
         refs_by_file, without_import = _split_by_use(family, refs_by_file, uses, from_path, to_path)
         dest_rewrites += without_import
+    if not file_named:
+        dest_rewrites += _uses_through_the_module(family, raw_refs, symbol, from_path, to_path)
+        dest_rewrites += [
+            ImportRewrite(
+                file=ref["file"], line=ref["line"], old_import=str(ref.get("context") or "").strip(), new_import="",
+                manual_review=True, reason=f"it is not clear whether this import leads to {from_path.name}",
+            )
+            for ref in unclear_imports if Path(ref["file"]).resolve() != from_path.resolve()
+        ]
     rewrites: list[ImportRewrite] = list(dest_rewrites)
     skipped: list[dict] = []
+    unchanged: list[str] = []
     # Every write is staged, so a dry-run is a no-op: content, encoding and stat of the read.
     # The target comes first and the source last: whatever stops the writes, the symbol is never lost.
     staged_writes: list[tuple[Path, str, str, os.stat_result]] = [(to_path, new_to_content, dst_encoding, dst_stat)]
@@ -2149,6 +2342,7 @@ def move_to_file(
                 if reason:
                     new_text = None
             if has_target and something_left:
+                unchanged.append(file_str)
                 continue
             if has_target:  # a second one would define everything twice in C
                 new_text = ""
@@ -2212,6 +2406,7 @@ def move_to_file(
             for r in rewrites
         ],
         skipped_importers=skipped,
+        unchanged_users=list(dict.fromkeys(unchanged)),
         applied=False,
     )
     if unreadable:
@@ -2280,8 +2475,8 @@ def _format_plan_message(plan: MoveToFilePlan, preview: bool) -> str:
     ]
     rewritten = [r for r in plan.import_rewrites if not r["manual_review"]]
     review = [r for r in plan.import_rewrites if r["manual_review"]]
-    if not plan.import_rewrites:
-        lines.append("  imports rewritten: none (no consumers found)")
+    if not plan.import_rewrites and not plan.unchanged_users:
+        lines.append("  imports rewritten: none (no import to change was found)")
     for title, tag, entries in (("imports rewritten", "", rewritten), ("not changed, for manual review", " [manual review]", review)):
         if not entries:
             continue
@@ -2294,6 +2489,11 @@ def _format_plan_message(plan: MoveToFilePlan, preview: bool) -> str:
             )
         if len(entries) > 10:
             lines.append(f"    ... and {len(entries) - 10} more")
+    if plan.unchanged_users:
+        lines.append(f"  no change needed, the target is imported already: {len(plan.unchanged_users)} file(s)")
+        lines += [f"    {name}" for name in plan.unchanged_users[:10]]
+        if len(plan.unchanged_users) > 10:
+            lines.append(f"    ... and {len(plan.unchanged_users) - 10} more")
     if plan.skipped_importers:
         lines.append(f"  skipped importers: {len(plan.skipped_importers)}")
     return "\n".join(lines)

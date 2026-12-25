@@ -1,10 +1,10 @@
 ---
 trdd-id: T3RH5N7X
 title: Issue 173 move-to-file breaks a Python file that uses the function through its module
-column: todo
+column: dev
 status: tasked
 created: 2026-12-25T02:50:26+0100
-updated: 2026-12-25T02:50:26+0100
+updated: 2026-12-25T04:12:27+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix
@@ -31,3 +31,4 @@ A Python file that uses the moved function through its module (import s, s.a()) 
 ## Approval log
 
 - 2026-12-25T02:50:26+0100 — MANDATE issued by main-agent@fastedit (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
+- 2026-12-25T04:12:27+0100 — column → dev by main-agent@fastedit. next cards, pull request 176 is merged
