@@ -1,10 +1,10 @@
 ---
 trdd-id: YF2CNSKW
 title: Issue 165 move-to-file puts a function below the include guard of a C or C++ header
-column: todo
+column: dev
 status: tasked
 created: 2026-12-24T17:23:54+0100
-updated: 2026-12-24T17:23:54+0100
+updated: 2026-12-24T20:31:06+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix
@@ -31,3 +31,4 @@ move-to-file adds the function at the end of the target. In a C or C++ header wi
 ## Approval log
 
 - 2026-12-24T17:23:54+0100 — MANDATE issued by main-agent@fastedit (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
+- 2026-12-24T20:31:06+0100 — column → dev by main-agent@fastedit. same pull request for issues 165 and 167

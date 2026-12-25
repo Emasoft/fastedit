@@ -62,6 +62,7 @@ from .ast_utils import (
     get_ast_map,
 )
 from .file_named_imports import (
+    end_of_guard,
     find_import_of_target,
     leads_to,
     names_go_folder,
@@ -1832,7 +1833,8 @@ def _insert_into_destination(
 ) -> tuple[str, int]:
     """Return the new content of to_path and the insertion line.
 
-    When after is None we append to end-of-file. When it's a name we
+    When after is None we append to end-of-file, or above the #endif of a
+    C or C++ include guard around the whole file. When it's a name we
     locate the matching AST node and insert just after its last line.
     Raises ValueError when after is given but not found.
 
@@ -1854,7 +1856,11 @@ def _insert_into_destination(
     line_ending = detect_line_ending(dst_text)
     extracted = split_lines_keepends(normalize_line_endings("".join(extracted), line_ending))
 
-    if after is None:
+    # Issue 165: below the #endif of its include guard, a header would define the symbol twice.
+    is_c = to_path.suffix.lower() in _C_EXTS | _CPP_EXTS
+    insert_at = end_of_guard(dst_lines) if after is None and is_c else None
+
+    if after is None and insert_at is None:
         prefix = [line for line in dst_lines if line]  # Issue 39: drop "" lines
         if prefix and not prefix[-1].endswith(("\n", "\r")):
             prefix = list(prefix)
@@ -1870,17 +1876,16 @@ def _insert_into_destination(
             merged[-1] = merged[-1] + line_ending
         return "".join(merged), len(prefix)
 
-    # after is named -- resolve via the destination's AST.
-    ast_nodes = get_ast_map(str(to_path), total)
-    anchor = _resolve_symbol(after, ast_nodes)
-    if anchor is None:
-        available = _qualified_symbol_names(ast_nodes)
-        raise ValueError(
-            f"Anchor '{after}' not found in {to_path}. "
-            f"Available: {available}"
-        )
-
-    insert_at = anchor.line_end  # 0-indexed exclusive == 1-indexed end
+    if after is not None:  # resolve via the destination's AST
+        ast_nodes = get_ast_map(str(to_path), total)
+        anchor = _resolve_symbol(after, ast_nodes)
+        if anchor is None:
+            available = _qualified_symbol_names(ast_nodes)
+            raise ValueError(
+                f"Anchor '{after}' not found in {to_path}. "
+                f"Available: {available}"
+            )
+        insert_at = anchor.line_end  # 0-indexed exclusive == 1-indexed end
     # Issue 39: lines an override dropped ("") leave here; split_lines_keepends
     # never yields an empty line, so "" can only be a dropped one.
     prefix = [line for line in dst_lines[:insert_at] if line]
