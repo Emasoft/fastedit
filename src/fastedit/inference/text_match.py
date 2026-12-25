@@ -490,6 +490,18 @@ def _has_unpaired_quote(line: str) -> bool:
     return quote != ""
 
 
+# Letters that can stand right before a quote and belong to the string: ``rb'x'``, ``E'x'``.
+_STRING_PREFIXES = frozenset({"r", "b", "f", "u", "br", "rb", "fr", "rf", "l", "e", "n", "x", "q"})
+
+
+def _opens_unpaired_string(value: str) -> bool:
+    """:func:`_has_unpaired_quote`, but an apostrophe behind a word (``it's(x)``, ``x'``) opens no string."""
+    if not _has_unpaired_quote(value):
+        return False
+    bare = re.sub(r"(?<!\w)(\w+)'", lambda m: m[0] if m[1].lower() in _STRING_PREFIXES else m[1], value)
+    return _has_unpaired_quote(bare)
+
+
 def _statement_value(
     lines: list[str], index: int, value: str, opened: int = 0,
 ) -> tuple[list[str], list[str]]:
@@ -498,7 +510,8 @@ def _statement_value(
 
     A line continues the statement after an open string or bracket, a trailing
     backslash or operator, or when it is indented deeper or starts with an
-    operator (``.merge(x)``). After an unpaired quote nothing shows where the
+    operator (``.merge(x)``), or when the value has not begun: a statement can
+    break right after its ``=`` (issue #102). After an unpaired quote nothing shows where the
     string ends, so every following line counts as its body. *opened* counts
     the brackets that the target leaves open.
     """
@@ -507,7 +520,7 @@ def _statement_value(
     balance = opened + _bracket_balance(value)
     width = _indent_of(lines[index])
     end = _string_end(value, lines[index + 1:])
-    if end is None and _has_unpaired_quote(value):
+    if end is None and _opens_unpaired_string(value):
         return parts, lines[index + 1:]
     for i in range(index + 1, len(lines)):
         line = lines[i]
@@ -520,6 +533,7 @@ def _statement_value(
             end = None
         elif is_marker_line(line) or not (
             balance > 0
+            or not "".join(parts).strip()
             or parts[-1].rstrip()[-1:] in tuple("\\+-*/%&|^=<>?:.")
             or _indent_of(line) > width
             or (
@@ -536,7 +550,8 @@ def _statement_value(
 
 
 # The end of code whose expression goes on: an operator, a backslash or a word.
-_UNFINISHED = re.compile(r"[-=(,\[|&?+*/<>!%^\\.~]\s*$|\b(?:or|and|not|in|is|else)\s*$")
+# A ``?`` or ``!`` right behind a value ends it in Rust and Swift: ``read(a)?``.
+_UNFINISHED = re.compile(r"[-=(,\[|&+*/<>%^\\.~]\s*$|(?<![\w)\]])[?!]\s*$|\b(?:or|and|not|in|is|else)\s*$")
 
 
 def _opens_block(before: str, after: str) -> bool:
@@ -560,7 +575,7 @@ def _mentions(lines: list[str], name: str, whole: bool = False) -> bool:
 
 def _value_reads(
     value_lines: list[str], name: str, header: bool, enclosed: bool,
-    whole: bool = False,
+    whole: bool = False, chain: bool = False,
 ) -> bool:
     """True when *name* appears in the value: as code, interpolated in a string
     (``f"{x}"``, ``"$x"``, ``"\\(x)"``) or in a comment.
@@ -573,7 +588,8 @@ def _value_reads(
     the value ends with the line, unless the expression goes on, or at the
     brace of the block. *enclosed* marks a target that opens a bracket
     (``while (x = f()) {``): there it ends where that bracket closes. In both a
-    comma ends it. *whole* counts only a use of the object itself
+    comma ends it, and with *chain* (``if let x = f() && x.ok {``) so does
+    ``&&``, which cannot stand in the value of such a ``let``. *whole* counts only a use of the object itself
     (``go(user)``), not of one of its attributes (``user.base``).
     """
     tail = _WHOLE if whole else r"(?!\w)"
@@ -592,6 +608,7 @@ def _value_reads(
             if not quoted:
                 if depth <= 0 and (
                     (ch == "," and (header or enclosed))
+                    or (chain and ch == "&" and line[end + 1:end + 2] == "&")
                     or (
                         ch == "{" and header and not enclosed
                         and _opens_block("".join(code), line[end + 1:])
@@ -612,6 +629,7 @@ def _value_reads(
             return True  # in what may be a comment
         if (
             header and not enclosed and depth <= 0
+            and "".join(code).strip()
             and not _UNFINISHED.search(line[:end])
             and not re.match(r"\s*(?:[-.?|&+*/<>=%^]|(?:or|and)\b)", "".join(value_lines[i + 1:i + 2]))
         ):
@@ -649,6 +667,7 @@ def _reads_own_target(lines: list[str], index: int) -> bool:
     target, operator, value = split
     header = _leading_token(target.lstrip("} ")) in _HEADER_TOKENS
     opened = max(_bracket_balance(target.lstrip("} ")), 0)
+    chain = header and re.search(r"\blet\b", target) is not None
     target = _without_annotation(target)
     if not target:
         return False
@@ -658,11 +677,11 @@ def _reads_own_target(lines: list[str], index: int) -> bool:
     value_lines, string_body = _statement_value(lines, index, value, opened)
     names = _assigned_names(target)
     return any(
-        _value_reads(value_lines, name, header, opened > 0) or _mentions(string_body, name)
+        _value_reads(value_lines, name, header, opened > 0, chain=chain) or _mentions(string_body, name)
         for name in names
     ) or any(
         # ``user.total = add_tax(user)`` hands over the object that holds it.
-        _value_reads(value_lines, owner, header, opened > 0, whole=True)
+        _value_reads(value_lines, owner, header, opened > 0, whole=True, chain=chain)
         or _mentions(string_body, owner, whole=True)
         for owner in set().union(*map(_owners, names))
     )
