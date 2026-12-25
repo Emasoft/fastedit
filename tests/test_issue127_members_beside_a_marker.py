@@ -144,6 +144,7 @@ REFUSED = {
     "new between two markers": ("python", "C", PY, "class C:\n    …\n    def new(self):\n        return 0\n    …\n", "'new' is new and stands between two keep-markers"),
     "nested class that loses a method": ("python", "C", RICH, "class C:\n    …\n    class In:\n        z = 2\n", "leaves out In.f"),
     "nested class with a renamed method": ("python", "C", RICH, "class C:\n    …\n    class In:\n        z = 1\n\n        def g(self):\n            return 1\n", "leaves out In.f"),
+    "nested class with one property": ("kotlin", "K", "class K {\n  val n = 1\n  class In {\n    val m = 1\n  }\n}\n", "class K {\n  …\n  class In {\n    val m = 9\n  }\n}\n", "it needs the merge model"),
     "one of two nested classes with a name": ("python", "C", TWINS, "class C:\n    class In(A):\n        def b(self):\n            return 1\n    …\n", "the class 'In' is there more than once"),
     "yaml key that loses an entry": ("yaml", "a", YAML, "a:\n  …\n  z:\n    k: 9\n", "'a.z' cannot be changed beside a keep-marker"),
     "marker inside an array": ("toml", "a", TOML, "[a]\n…\ny = [\n  5,\n  …\n]\n…\n", "'y' has a keep-marker of its own"),
