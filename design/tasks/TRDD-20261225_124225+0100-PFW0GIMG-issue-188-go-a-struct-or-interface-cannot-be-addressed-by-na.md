@@ -1,10 +1,10 @@
 ---
 trdd-id: PFW0GIMG
 title: Issue 188 Go a struct or interface cannot be addressed by name
-column: todo
+column: dev
 status: tasked
 created: 2026-12-25T12:42:25+0100
-updated: 2026-12-25T12:42:25+0100
+updated: 2026-12-25T15:01:26+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix
@@ -31,3 +31,4 @@ The Go entry of the class-like node types is missing, so a type declaration is n
 ## Approval log
 
 - 2026-12-25T12:42:25+0100 — MANDATE issued by main-agent@fastedit (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
+- 2026-12-25T15:01:26+0100 — column → dev by main-agent@fastedit. Code and tests written in a scratch copy
