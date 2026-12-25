@@ -30,7 +30,9 @@ class FakeEngine:
 
 
 @pytest.fixture(autouse=True)
-def _engine_in_this_process(monkeypatch):
+def _engine_in_this_process(tmp_path, monkeypatch):
+    (tmp_path / "model").mkdir()  # The folder has to exist (issue #172).
+    monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("FASTEDIT_SHARED_MODEL", "0")
     monkeypatch.setenv("FASTEDIT_SLOT_WAIT_TIMEOUT_S", "2")
     monkeypatch.setattr(model_server, "_build_mlx_engine", FakeEngine)

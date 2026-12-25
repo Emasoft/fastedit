@@ -51,7 +51,7 @@ def get_model_path(
 
     # 1. Explicit env var
     env_path = os.environ.get("FASTEDIT_MODEL_PATH")
-    if env_path and os.path.isdir(env_path):
+    if env_path:  # also a wrong one: SharedEngine reports it when a merge needs the model (issue #172)
         return env_path
 
     # 2. Local ./models/ directory (for development)

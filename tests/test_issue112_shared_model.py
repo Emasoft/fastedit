@@ -348,12 +348,14 @@ def test_cli_commands_go_to_the_shared_model_and_hold_no_slot(
     assert path.read_text() == "one\ntwo\nthree\n"
 
 
-def test_the_mcp_pool_reaches_the_shared_model_only_for_a_merge(shared):
+def test_the_mcp_pool_reaches_the_shared_model_only_for_a_merge(shared, tmp_path):
     import asyncio
 
     from fastedit.mcp.server import ModelPool
 
-    pool = ModelPool("model-a", size=3)
+    folder = tmp_path / "model-a"
+    folder.mkdir()
+    pool = ModelPool(str(folder), size=3)
 
     async def scenario():
         async with pool.acquire():

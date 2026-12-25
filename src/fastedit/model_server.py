@@ -521,6 +521,10 @@ class SharedEngine:
             raise ModelRequestError("this edit has ended, so its merge does not run")
 
     def _merge(self, args: tuple, kwargs: dict[str, Any]):
+        if self._build_engine is _build_mlx_engine and not Path(self._model_path).is_dir():
+            raise ModelRequestError(
+                f"there is no model folder {self._model_path}; check FASTEDIT_MODEL_PATH or --model-path"
+            )
         if self._own_engine is None and shared_model_enabled():
             try:
                 return self._merge_shared(args, kwargs)
