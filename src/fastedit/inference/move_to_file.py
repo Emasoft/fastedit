@@ -1846,27 +1846,34 @@ def _import_leads_to(
         return base.joinpath(*filter(None, name.split("."))) in places
 
     text = quoted[1] if quoted else from_module[1] if from_module else _IMPORT_WORDS_RE.sub("", line)
-    text = re.split(r"\{|,?\s+as:?\s|=>", text)[0]
+    before, brace, names = text.partition("{")
+    if brace and before.strip():  # ``use crate::{s::a, o::b}``: the part that names the symbol
+        if "{" in names:
+            return None
+        items = [re.split(r"\s+as\s|=>", item)[0].strip() for item in re.split(r"[,{}]", names)]
+        text = before + next((item for item in items if re.search(rf"(?:^|\W){re.escape(symbol)}$", item)), "")
+    else:
+        text = re.split(r"\{|,?\s+as:?\s|=>", text)[0]
     parts = [part for part in re.split(r"\W+", text) if part and part not in ("crate", "self", "super")]
     names_symbol = bool(parts) and parts[-1] == symbol and not quoted and not from_module
     if names_symbol:
         parts.pop()
     top = root.resolve()
+    at_the_top = {top / name for name in _SOURCE_ROOTS}
     if not parts:  # The symbol without a path means the folder at the top; else the path is in another line.
-        return places[0] == top if names_symbol else None
+        return places[0] in at_the_top if names_symbol else None
 
     def plain(names) -> list[str]:
         return [name.replace("_", "").lower() for name in names]
 
     fitting = [place for place in places if plain(place.parts[-len(parts):]) == plain(parts)]
     if len(parts) == 1 and fitting:
-        starts = {base, *(top / name for name in _SOURCE_ROOTS)}
-        return True if any(place.parent in starts for place in fitting) else None
+        return True if any(place.parent in {base, *at_the_top} for place in fitting) else None
     return bool(fitting)
 
 
 def _only_a_member(path: Path, symbol: str) -> bool:
-    """Whether *path* defines *symbol* only inside a class, where no import can mean it."""
+    """Whether *path* defines *symbol* only inside a class. An import that means it has the class in its path."""
     try:
         nodes = get_ast_map(str(path), len(split_lines(read_source(path)[0])))
     except (OSError, UnsupportedEncodingError):

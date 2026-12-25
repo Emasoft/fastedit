@@ -68,10 +68,14 @@ def _move(root, source, target, others, user, text):
     ("s.ts", "t.ts", {"s.ts": TS.format(1)}, "u.ts", "import { a } from 'react';\n\nconsole.log(a());\n", "listed"),
     ("src/s.rs", "src/t.rs", {"src/s.rs": RS.format(1), "src/o.rs": RS.format(9)}, "src/main.rs", "use crate::o::a;\n\nfn main() {\n    a();\n}\n", "left"),
     ("src/s.rs", "src/t.rs", {"src/s.rs": RS.format(1), "src/o.rs": RS.format(9)}, "src/main.rs", "use crate::s::a as b;\n\nfn main() {\n    b();\n}\n", "changed"),
+    ("src/lib.rs", "src/t.rs", {"src/lib.rs": RS.format(1), "build.rs": RS.format(9)}, "src/u.rs", "use crate::a;\n\npub fn f() {\n    a();\n}\n", "listed"),
+    ("src/lib.rs", "src/t.rs", {"src/lib.rs": RS.format(1)}, "src/u.rs", "use crate::a;\n\npub fn f() {\n    a();\n}\n", "changed"),
+    ("src/s.rs", "src/t.rs", {"src/s.rs": RS.format(1), "src/o.rs": RS.format(9)}, "src/main.rs", "use crate::{s::a, o::b};\n\nfn main() {\n    a();\n}\n", "changed"),
+    ("src/s.rs", "src/t.rs", {"src/s.rs": RS.format(1), "src/o.rs": RS.format(9)}, "src/main.rs", "use crate::{o::a, s::b};\n\nfn main() {\n    a();\n}\n", "left"),
     ("p/s.kt", "r/t.kt", {"p/s.kt": KT.format("p"), "q/o.kt": KT.format("q")}, "u.kt", "import q.a\n\nval k = a()\n", "left"),
     ("p/s.kt", "r/t.kt", {"p/s.kt": KT.format("p"), "q/o.kt": KT.format("q")}, "u.kt", "import p.a\n\nval k = a()\n", "changed"),
 ], ids=["another module", "the source", "relative, another", "two dots", "same file name", "package with two", "library", "library with the file's name",
-        "src folder", "several lines", "several lines, the name in the first", "a method of the name", "php function", "ts another", "ts the source", "ts index", "ts library", "rust another", "rust alias", "kotlin another", "kotlin the source"])
+        "src folder", "several lines", "several lines, the name in the first", "a method of the name", "php function", "ts another", "ts the source", "ts index", "ts library", "rust another", "rust alias", "rust crate root with two", "rust crate root", "rust group", "rust group, another", "kotlin another", "kotlin the source"])
 def test_only_an_import_that_leads_to_the_source_is_changed(root, source, target, others, user, text, expected):
     assert _move(root, source, target, others, user, text) == expected
 
@@ -80,6 +84,7 @@ def test_only_an_import_that_leads_to_the_source_is_changed(root, source, target
     ("elixir", "alias Foo.MyMod, as: M", "lib/foo/my_mod.ex", True), ("elixir", "alias Foo.Bar", "lib/foo/zz.ex", False),
     ("csharp", "using P.a;", "P/a.cs", True), ("php", "use P\\a;", "P/s.php", True), ("php", "use function P\\a;", "P/s.php", True), ("scala", "import p.{a, b}", "p/s.scala", True),
     ("rust", "pub use crate::s::a;", "src/s.rs", True), ("java", "import Foo;", "Foo.java", True), ("python", "    a,", "s.py", None), ("ts", "import { a,", "s.ts", None),
+    ("rust", "use crate::{p::s::{a, z}, o::y};", "src/lib.rs", None), ("rust", "use crate::{p::s::{a, z}, o::y};", "src/p/s.rs", None),
 ])
 def test_the_path_of_an_import_line(tmp_path, family, line, file, expected):
     assert _import_leads_to(family, line, "a", tmp_path / "u", tmp_path / file, tmp_path) is expected
