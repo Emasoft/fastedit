@@ -20,6 +20,11 @@ def add_boundary_parser(subparsers) -> None:
             "--content", required=True,
             help="Text to insert, @path to read it from a file, or - for piped stdin",
         )
+        parser.add_argument(
+            "--content-is-literal", action="store_true",
+            help="Use --content text as typed: never resolve @path and never "
+                 "auto-read content that names an existing file",
+        )
         if operation == "append":
             parser.add_argument(
                 "--as-last-member", action="store_true",
@@ -42,7 +47,9 @@ def cmd_boundary(args) -> None:
     try:
         payload = (
             cli._read_dash_stdin("--content") if args.content == "-"
-            else cli._resolve_snippet_text_arg(args.content, "--content", False)
+            else cli._resolve_snippet_text_arg(
+                args.content, "--content", getattr(args, "content_is_literal", False),
+            )
         )
         from .inference.boundary_edit import edit_boundary
         placement = None
