@@ -1675,11 +1675,14 @@ def _op_tag(seed: int | str) -> str:
     return digits or "00000000"
 
 
-def _leading_separator_count(anchor_line: str, following: list[str]) -> int:
-    # Borrow the next-symbol gap. With no next symbol, keep the single
-    # separator that also terminates an unterminated EOF anchor.
+def _leading_separator_count(anchor_line: str, following: list[str], above: list[str]) -> int:
+    # Borrow the next-symbol gap. With no next symbol, the gap above the
+    # anchor (issue #145), and at least the single separator that also
+    # terminates an unterminated EOF anchor.
     if not anchor_line.strip():
         return 0
+    if not any(line.strip() for line in following):
+        following = above[::-1]
     return max(1, next((i for i, line in enumerate(following) if line.strip()), 0))
 
 
@@ -1703,7 +1706,7 @@ def _make_splice_op(
     assert not (following and following[0].strip() != ""), (
         f"{anchor.name}: expected a blank separator after the anchor"
     )
-    sep_before = _leading_separator_count(anchor_last_line, following)
+    sep_before = _leading_separator_count(anchor_last_line, following, lines[:anchor.start_line - 1])
     sep_after = bool(following) and following[0].strip() != ""
     return CorpusOp(
         kind=kind,
@@ -1959,7 +1962,8 @@ def apply_op_oracle(original_text: str, op: CorpusOp) -> str:
 
     * ``insert_after_symbol`` / ``append_at_eof`` — splice the payload's
       EOL-terminated lines after the anchor's last line, borrowing the next-symbol
-      gap for the leading separator, with a one-separator minimum; add a
+      gap for the leading separator, or the gap above the anchor when nothing
+      follows, with a one-separator minimum; add a
       trailing separator only when the next line is non-blank (the pipeline's zero-token fast path).
     * ``replace_symbol_body`` — replace the recorded span's lines with the
       payload's terminated lines (the deterministic direct swap). The
@@ -1990,7 +1994,7 @@ def apply_op_oracle(original_text: str, op: CorpusOp) -> str:
             f"{op.kind} {op.symbol}: payload line count drifted"
         )
         following = lines[anchor_end:]
-        sep_before = [op.eol] * _leading_separator_count(raw_anchor, following)
+        sep_before = [op.eol] * _leading_separator_count(raw_anchor, following, lines[:op.anchor_start_line - 1])
         sep_after = [op.eol] if following and following[0].strip() != "" else []
         assert len(sep_before) == op.sep_before and bool(sep_after) == op.sep_after, (
             f"{op.kind} {op.symbol}: separator counts drifted "

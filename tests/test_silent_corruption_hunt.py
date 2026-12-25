@@ -15,6 +15,7 @@ FIXTURE_NAME = "mod." + "py"
 
 
 def _run(args: list[str], cwd: Path) -> subprocess.CompletedProcess:
+    # ubs:ignore -- a fixed program and a list of arguments, no shell
     return subprocess.run(
         FASTEDIT + args, cwd=cwd, capture_output=True, text=True, timeout=30, check=False
     )
@@ -44,8 +45,17 @@ def test_delete_preserves_two_blank_line_separator_style(tmp_path: Path):
     )
     assert target.read_bytes() == expected
 
-def test_delete_last_symbol_leaves_the_preceding_bytes_untouched(tmp_path: Path):
-    """Deleting the LAST symbol must not rewrite the bytes that precede it.
+def test_delete_last_symbol_takes_only_the_blank_lines_above_it(tmp_path: Path):
+    """Deleting the LAST symbol takes the blank lines above it, and nothing else before it.
+
+    CHANGED 2026-12-25 for issue #144: the rule below left the separator of the
+    deleted symbol behind, as blank lines at the end of the file, and in a class
+    it made the gap to the next class or function too small. `move` takes that
+    separator since issue #136. Whole lines leave and none is rewritten, so the
+    bytes that stay are the original ones in every encoding. The six tests named
+    below expect the prefix without that separator since then.
+
+    The rule until then:
     ADJUDICATED 2026-09-13, reversing an earlier draft fix. That draft trimmed
     the now-dangling separator blank lines when the deleted symbol ran to EOF,
     arguing they had nothing left to separate. It was DROPPED, because it popped
@@ -67,5 +77,5 @@ def test_delete_last_symbol_leaves_the_preceding_bytes_untouched(tmp_path: Path)
     result = _run(["delete", str(target), "beta"], tmp_path)
     assert result.returncode == 0, result.stderr
 
-    # Byte-for-byte the original prefix, dangling blank lines included.
-    assert target.read_bytes() == original[: original.index(b"def beta()")]
+    # Byte-for-byte the original prefix, without the separator of the deleted symbol.
+    assert target.read_bytes() == original[: original.index(b"\n\n\ndef beta()") + 1]

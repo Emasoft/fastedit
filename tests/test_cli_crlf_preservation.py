@@ -234,7 +234,8 @@ class TestCLIDeletePreservesLineEndings:
 
         after = target.read_bytes()
         assert b"\n" not in after, "a bare LF leaked into a CR-only file: " + repr(after)
-        assert after == b"def keep_this_fn():\r    return 1\r\r"
+        # The blank line above it leaves with it (issue #144).
+        assert after == b"def keep_this_fn():\r    return 1\r"
 
     def test_bom_survives_a_delete(self, tmp_path: Path) -> None:
         """A UTF-8 BOM survives a delete that touches a later symbol."""

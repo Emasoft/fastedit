@@ -107,16 +107,14 @@ class TestSymbolAtFileEnd:
     def test_delete_symbol_at_absolute_end_of_file_no_trailing_content(self, tmp_path: Path) -> None:
         """Deleting the last symbol in the file must leave the head symbol byte-exact.
 
-        Observed: unlike deleting a leading symbol, deleting the trailing
-        symbol does NOT consume the blank separator lines before it -- they
-        survive as trailing blank lines. Pinned here as the actual contract
-        (see the sibling head-deletion test for the asymmetric case).
+        Its separator, the blank lines before it, leaves with it (issue #144):
+        until then they stayed as blank lines at the end of the file.
         """
         f = tmp_path / "m.py"
         f.write_bytes(b"def first():\n    return 1\n\n\ndef last():\n    return 2\n")
         result = run_cli("delete", str(f), "last")
         assert result.returncode == 0, result.stderr
-        assert f.read_bytes() == b"def first():\n    return 1\n\n\n"
+        assert f.read_bytes() == b"def first():\n    return 1\n"
 
 
 class TestOnlySymbolInFile:

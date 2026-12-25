@@ -13,6 +13,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from ..split_join import split_lines
+from .surroundings import Surroundings
 
 
 @dataclass
@@ -111,6 +112,7 @@ class DeleteResult:
     deleted_kind: str  # "function", "method", "class", etc.
     deleted_lines: tuple[int, int]  # (start, end) that were removed
     lines_removed: int
+    note: str = ""  # that comments or attributes above the symbol left with it
 
 
 @dataclass
@@ -123,6 +125,7 @@ class MoveResult:
     from_lines: tuple[int, int]  # original position
     after_symbol: str
     new_lines: tuple[int, int]   # new position after move
+    note: str = ""  # that comments or attributes above the symbol moved with it
 
 
 def get_ast_map_from_source(
@@ -207,6 +210,7 @@ def get_ast_map_from_source(
     # Step D2 stress: the split-lines view the trailing-blank trim below
     # scans (one O(lines) pass, shared by every trimmed symbol span).
     trim_lines: list[str] | None = None
+    surroundings: Surroundings | None = None
 
     nodes: list[ASTNode] = []
     seen_keys: set[tuple[int, int, str]] = set()
@@ -296,7 +300,7 @@ def get_ast_map_from_source(
     call_name_counts: dict[str, int] = {}
 
     def _walk(node, parent_class: str | None) -> None:
-        nonlocal trim_lines
+        nonlocal trim_lines, surroundings
         nt = node.type
 
         # B3: data/config/markup formats — one declarative spec per
@@ -314,6 +318,10 @@ def get_ast_map_from_source(
                     trim_lines = split_lines(source_code)
                 while end > start and not trim_lines[end - 1].strip():
                     end -= 1
+            if format_spec.reaches_the_next:
+                if surroundings is None:
+                    surroundings = Surroundings(source_code, language, root)
+                end = surroundings.last_line(start, end)
             _add(
                 name,
                 format_spec.kind_by_node.get(nt, format_spec.kind),
@@ -1083,6 +1091,9 @@ class _FormatSymbolSpec:
     # deeper heading is a subsection that belongs right after the anchor's
     # naming line). ``None`` lets any same-kind head qualify.
     snippet_head_nests: Callable[[str, str], bool] | None = None
+    # The parser ends the symbol at the next one, so a comment above that one
+    # stands inside its range (issue #135).
+    reaches_the_next: bool = False
     # The opening of a symbol that may repeat a name (a TOML ``[[array]]``).
     repeatable_head: str = ""
 
@@ -1170,6 +1181,7 @@ _FORMAT_SYMBOL_SPECS: dict[str, _FormatSymbolSpec] = {
         definition_line_required=True,
     ),
     "markdown": _FormatSymbolSpec(
+        reaches_the_next=True,
         node_types=("section",),
         kind="section",
         extract=_markdown_section_name,
@@ -1187,6 +1199,7 @@ _FORMAT_SYMBOL_SPECS: dict[str, _FormatSymbolSpec] = {
         definition_line_required=True,
     ),
     "yaml": _FormatSymbolSpec(
+        reaches_the_next=True,
         node_types=("block_mapping_pair",),
         kind="key",
         extract=_yaml_key_name,
@@ -1200,6 +1213,7 @@ _FORMAT_SYMBOL_SPECS: dict[str, _FormatSymbolSpec] = {
         definition_line_required=True,
     ),
     "toml": _FormatSymbolSpec(
+        reaches_the_next=True,
         node_types=("table", "table_array_element"),
         kind="table",
         extract=_toml_table_name,

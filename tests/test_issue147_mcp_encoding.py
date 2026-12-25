@@ -28,5 +28,4 @@ def test_the_file_keeps_its_encoding(tmp_path, monkeypatch, encoding, tool, argu
     asyncio.run(getattr(tools_ast, tool)(file_path=str(path), **arguments))
     result = path.read_bytes()
     assert result != SOURCE.encode(encoding)
-    assert result.decode(encoding).startswith("# é\n")
-    assert "def a():\n    return 'café'\n" in result.decode(encoding)
+    assert "# é\ndef a():\n    return 'café'\n" in result.decode(encoding)  # the comment goes with `a` (issue #142)

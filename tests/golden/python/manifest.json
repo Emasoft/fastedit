@@ -51,7 +51,7 @@
     "op": {
       "op": "insert_after",
       "symbol": "beta",
-      "snippet": "def gamma(z):\n    return z - 1\n",
+      "snippet": "\ndef gamma(z):\n    return z - 1\n",
       "path": "fast_path",
       "prepend_signature_lines": 0,
       "oracle": {

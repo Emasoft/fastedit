@@ -162,7 +162,7 @@ async def fast_delete(file_path: str, symbol: str, force: bool = False) -> str:
                 f"Warning: parse errors after deleting {result.deleted_kind} "
                 f"'{result.deleted_symbol}' from {file_path}. "
                 f"Removed L{result.deleted_lines[0]}-{result.deleted_lines[1]} "
-                f"({result.lines_removed} lines). Wrote anyway. 0 model tokens."
+                f"({result.lines_removed} lines).{result.note} Wrote anyway. 0 model tokens."
             )
 
         error = _persist_ast(
@@ -175,7 +175,7 @@ async def fast_delete(file_path: str, symbol: str, force: bool = False) -> str:
             f"Deleted {result.deleted_kind} '{result.deleted_symbol}' "
             f"from {file_path}. "
             f"Removed L{result.deleted_lines[0]}-{result.deleted_lines[1]} "
-            f"({result.lines_removed} lines). 0 model tokens."
+            f"({result.lines_removed} lines).{result.note} 0 model tokens."
         )
 
 
@@ -249,7 +249,7 @@ async def fast_move(file_path: str, symbol: str, after: str) -> str:
             f"from L{result.from_lines[0]}-{result.from_lines[1]} "
             f"to after '{result.after_symbol}' "
             f"(now L{result.new_lines[0]}-{result.new_lines[1]}) "
-            f"in {file_path}. 0 model tokens."
+            f"in {file_path}.{result.note} 0 model tokens."
         )
 
 

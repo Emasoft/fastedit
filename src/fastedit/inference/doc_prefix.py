@@ -84,6 +84,12 @@ def _matches_transparent(
     return any(pattern.match(text) is not None for pattern in spec.transparent_prefixes)
 
 
+def is_doc_or_attached(node: tree_sitter.Node, source_bytes: bytes, language: str) -> bool:
+    """Whether *node* is a documentation prefix, or stands between one and its definition: ``@doc``, ``@spec``."""
+    spec = _DOC_SPECS.get(language)
+    return spec is not None and (_matches(node, source_bytes, spec) or _matches_transparent(node, source_bytes, spec))
+
+
 def _standalone_node(
     node: tree_sitter.Node,
     lines: list[str],

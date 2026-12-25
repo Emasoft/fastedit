@@ -49,6 +49,7 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from ..data_gen.ast_analyzer import detect_language
 from ..io_utils import UnsupportedEncodingError, read_source
 from ..split_join import (
     detect_line_ending,
@@ -75,6 +76,7 @@ from .rename import (
     _run_tldr_references,
     with_files_tldr_misreads,
 )
+from .surroundings import Surroundings, header_length
 
 # ---------------------------------------------------------------------------
 # Supported extensions and language families.
@@ -1776,10 +1778,12 @@ def _extract_span(
             f"Available: {available}"
         )
 
-    start_idx = target.line_start - 1  # 0-indexed
+    header = header_length(file_path, lines)
+    # Comments and attributes right above the symbol belong to it (issue #142).
+    start_idx = Surroundings(original, detect_language(file_path)).first_line(target.line_start, header) - 1  # 0-indexed
     end_idx = target.line_end           # exclusive
     # The span can start below line 1 and still hold a header line, after a blank first line.
-    start_idx = max(start_idx, _header_length(_ext_family(Path(file_path).suffix), lines))
+    start_idx = max(start_idx, header)
 
     # Include a single trailing blank line as separator (mirrors
     # move_symbol's behaviour).
