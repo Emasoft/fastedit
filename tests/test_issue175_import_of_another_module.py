@@ -1,0 +1,110 @@
+"""Issue 175: move-to-file only changes an import that leads to the source file."""
+
+from __future__ import annotations
+
+import asyncio
+import shutil
+import subprocess
+import sys
+from collections import defaultdict
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from fastedit.inference.move_to_file import _import_leads_to, move_to_file
+
+pytestmark = pytest.mark.skipif(shutil.which("tldr") is None, reason="needs tldr")
+PY, USE = "def a():\n    return {}\n", "\n\nprint(a())\n"
+TS = "export function a() {{\n  return {};\n}}\n"
+RS = "pub fn a() -> i32 {{\n    {}\n}}\n"
+KT = "package {}\n\nfun a(): Int {{\n    return 1\n}}\n"
+TARGET = {".py": "x = 1\n", ".ts": "export const x = 1;\n", ".rs": "pub fn x() -> i32 {\n    3\n}\n", ".kt": "package r\n\nval x = 1\n"}
+
+
+@pytest.fixture
+def root(tmp_path, monkeypatch):
+    monkeypatch.setenv("FASTEDIT_BACKUP_DIR", str(tmp_path / "backups"))
+    folder = tmp_path / "project"
+    folder.mkdir()
+    subprocess.run(["git", "init", "-q", str(folder)], check=True, timeout=60)
+    return folder
+
+
+def _write(root, files):
+    for name, text in files.items():
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).write_text(text)
+
+
+def _move(root, source, target, others, user, text):
+    """What becomes of *user*: "changed", "listed" for manual review, or "left"."""
+    _write(root, {target: TARGET[Path(target).suffix], **others, user: text})
+    plan = move_to_file("a", str(root / source), str(root / target), None, root)
+    reviews = [e for e in plan.import_rewrites if e["manual_review"] and Path(e["file"]).name == Path(user).name]
+    if (root / user).read_text() != text:
+        return "changed"
+    return "listed" if reviews else "left"
+
+
+@pytest.mark.parametrize(("source", "target", "others", "user", "text", "expected"), [
+    ("s.py", "t.py", {"s.py": PY.format(1), "o.py": PY.format(9)}, "u.py", "from o import a" + USE, "left"),
+    ("s.py", "t.py", {"s.py": PY.format(1), "o.py": PY.format(9)}, "u.py", "from s import a" + USE, "changed"),
+    ("p/s.py", "p/t.py", {"p/s.py": PY.format(1), "p/o.py": PY.format(9)}, "p/u.py", "from .o import a" + USE, "left"),
+    ("p/s.py", "p/t.py", {"p/s.py": PY.format(1), "o.py": PY.format(9)}, "p/q/u.py", "from ..s import a" + USE, "changed"),
+    ("x/s.py", "x/t.py", {"x/s.py": PY.format(1), "y/s.py": PY.format(9)}, "u.py", "from y.s import a" + USE, "left"),
+    ("p/s.py", "p/t.py", {"p/s.py": PY.format(1), "p/o.py": PY.format(9)}, "u.py", "from p import a" + USE, "listed"),
+    ("s.py", "t.py", {"s.py": PY.format(1)}, "u.py", "from json import a" + USE, "listed"),
+    ("utils/logging.py", "t.py", {"utils/logging.py": PY.format(1)}, "u.py", "from logging import a" + USE, "listed"),
+    ("src/s.py", "src/t.py", {"src/s.py": PY.format(1)}, "tests/u.py", "from s import a" + USE, "changed"),
+    ("p/s.py", "p/t.py", {"p/s.py": PY.format(1), "o.py": PY.format(9)}, "u.py", "from p.s import (\n    a,\n)" + USE, "listed"),
+    ("s.ts", "t.ts", {"s.ts": TS.format(1), "o.ts": TS.format(9)}, "u.ts", "import { a } from './o';\n\nconsole.log(a());\n", "left"),
+    ("s.ts", "t.ts", {"s.ts": TS.format(1), "o.ts": TS.format(9)}, "u.ts", "import { a } from './s.js';\n\nconsole.log(a());\n", "changed"),
+    ("p/index.ts", "p/t.ts", {"p/index.ts": TS.format(1), "o.ts": TS.format(9)}, "u.ts", "import { a } from './p';\n\na();\n", "changed"),
+    ("s.ts", "t.ts", {"s.ts": TS.format(1)}, "u.ts", "import { a } from 'react';\n\nconsole.log(a());\n", "listed"),
+    ("src/s.rs", "src/t.rs", {"src/s.rs": RS.format(1), "src/o.rs": RS.format(9)}, "src/main.rs", "use crate::o::a;\n\nfn main() {\n    a();\n}\n", "left"),
+    ("src/s.rs", "src/t.rs", {"src/s.rs": RS.format(1), "src/o.rs": RS.format(9)}, "src/main.rs", "use crate::s::a as b;\n\nfn main() {\n    b();\n}\n", "changed"),
+    ("p/s.kt", "r/t.kt", {"p/s.kt": KT.format("p"), "q/o.kt": KT.format("q")}, "u.kt", "import q.a\n\nval k = a()\n", "left"),
+    ("p/s.kt", "r/t.kt", {"p/s.kt": KT.format("p"), "q/o.kt": KT.format("q")}, "u.kt", "import p.a\n\nval k = a()\n", "changed"),
+], ids=["another module", "the source", "relative, another", "two dots", "same file name", "package with two", "library", "library with the file's name",
+        "src folder", "several lines", "ts another", "ts the source", "ts index", "ts library", "rust another", "rust alias", "kotlin another", "kotlin the source"])
+def test_only_an_import_that_leads_to_the_source_is_changed(root, source, target, others, user, text, expected):
+    assert _move(root, source, target, others, user, text) == expected
+
+
+@pytest.mark.parametrize(("family", "line", "file", "expected"), [
+    ("elixir", "alias Foo.MyMod, as: M", "lib/foo/my_mod.ex", True), ("elixir", "alias Foo.Bar", "lib/foo/zz.ex", False),
+    ("csharp", "using P.a;", "P/a.cs", True), ("php", "use P\\a;", "P/s.php", True), ("php", "use function P\\a;", "P/s.php", None), ("scala", "import p.{a, b}", "p/s.scala", True),
+    ("rust", "pub use crate::s::a;", "src/s.rs", True), ("java", "import Foo;", "Foo.java", True), ("python", "    a,", "s.py", None),
+])
+def test_the_path_of_an_import_line(tmp_path, family, line, file, expected):
+    assert _import_leads_to(family, line, "a", tmp_path / "u", tmp_path / file, tmp_path) is expected
+
+
+@pytest.mark.parametrize(("text", "expected"), [("from o import a\n\nx = a()\n", "refused"), ("from json import a\n\nx = a()\n", "listed")])
+def test_the_target_imports_the_name_from_elsewhere(root, text, expected):
+    files = {"s.py": PY.format(1), "o.py": PY.format(9), "t.py": text}
+    _write(root, files)
+    if expected == "refused":
+        with pytest.raises(ValueError, match="imports another 'a' in line 1"):
+            move_to_file("a", str(root / "s.py"), str(root / "t.py"), None, root)
+        assert {name: (root / name).read_text() for name in files} == files
+        return
+    plan = move_to_file("a", str(root / "s.py"), str(root / "t.py"), None, root)
+    assert [(Path(e["file"]).name, e["line"]) for e in plan.import_rewrites if e["manual_review"]] == [("t.py", 1)]
+
+
+@pytest.mark.parametrize("way", ["command line", "MCP tool"])
+def test_the_program_calls_the_same_function_after_the_move(root, way):
+    _write(root, {"s.py": PY.format(1), "o.py": PY.format(9), "t.py": "x = 1\n", "u.py": "from o import a\n\nprint(a())\n", "v.py": "from s import a\n\nprint(a())\n"})
+    source, target = str(root / "s.py"), str(root / "t.py")
+    if way == "command line":
+        subprocess.run([sys.executable, "-m", "fastedit", "move-to-file", "a", source, target], capture_output=True, timeout=120, check=True, cwd=root)
+    else:
+        tools_ast = pytest.importorskip("fastedit.mcp.tools_ast")
+        context = SimpleNamespace(request_context=SimpleNamespace(lifespan_context={"file_locks": defaultdict(asyncio.Lock)}))
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setattr(tools_ast, "mcp", SimpleNamespace(get_context=lambda: context))
+            asyncio.run(tools_ast.fast_move_to_file("a", source, target))
+    values = [subprocess.run([sys.executable, name], cwd=root, capture_output=True, text=True, timeout=60, check=True).stdout for name in ("u.py", "v.py")]
+    assert values == ["9\n", "1\n"]

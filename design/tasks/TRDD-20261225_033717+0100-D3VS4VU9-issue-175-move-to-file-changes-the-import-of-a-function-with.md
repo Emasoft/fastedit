@@ -1,10 +1,10 @@
 ---
 trdd-id: D3VS4VU9
 title: Issue 175 move-to-file changes the import of a function with the same name from another module
-column: todo
+column: dev
 status: tasked
 created: 2026-12-25T03:37:17+0100
-updated: 2026-12-25T03:37:17+0100
+updated: 2026-12-25T04:23:32+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix
@@ -31,3 +31,4 @@ An import of a function with the same name from another module is changed to the
 ## Approval log
 
 - 2026-12-25T03:37:17+0100 — MANDATE issued by main-agent@fastedit (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
+- 2026-12-25T04:23:32+0100 — column → dev by main-agent@fastedit. same pull request as issues 169 and 173

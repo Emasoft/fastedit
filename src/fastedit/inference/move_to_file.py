@@ -1814,6 +1814,80 @@ def _is_same_language(file: str | None, family: str) -> bool:
     return other in (None, family) or any({other, family} <= group for group in _SHARED_SYMBOLS)
 
 
+_IMPORT_WORDS_RE = re.compile(r"^\s*(?:pub\s+)?(?:import|use|using|alias|require)\s+(?:(?:static|function|const|type)\s+)?")
+# Folders at the top whose content is imported without their name.
+_SOURCE_ROOTS = ("", "src", "lib")
+
+
+def _import_leads_to(
+    family: str, line: str, symbol: str, caller: Path, definition: Path, root: Path,
+) -> bool | None:
+    """Whether an import *line* leads to *definition*, or None when that cannot be told (issue #175).
+
+    The path can name the file or its folder, as in Kotlin, for an index file, and for a package that hands the
+    symbol on. A path that starts with dots is followed from *caller*. Any other one starts in a folder that is
+    not known here, so its end is compared, without case and underscores: Elixir writes ``Foo.Bar`` for
+    ``foo/bar``. One word alone also fits a library, so the place of the file has to speak for it.
+    """
+    if not _is_import_line_for(family, line):
+        return None  # a part of an import over several lines
+    places = (definition.resolve().parent, definition.resolve().with_suffix(""))
+    base = caller.resolve().parent
+    quoted = re.search(r"""["']([^"']+)["']""", line)
+    from_module = re.match(r"\s*from\s+([\w.]+)\s+import\b", line)
+    if quoted and quoted[1].startswith("."):
+        followed = Path(os.path.normpath(base / quoted[1]))
+        return any(place in (followed, followed / "index", followed.with_suffix("")) for place in places)
+    if from_module and from_module[1].startswith("."):  # one dot is the folder of the caller, each further one the folder above
+        name = from_module[1].lstrip(".")
+        for _ in range(len(from_module[1]) - len(name) - 1):
+            base = base.parent
+        return base.joinpath(*filter(None, name.split("."))) in places
+
+    text = quoted[1] if quoted else from_module[1] if from_module else _IMPORT_WORDS_RE.sub("", line)
+    text = re.split(r"\{|,?\s+as:?\s|=>", text)[0]
+    parts = [part for part in re.split(r"\W+", text) if part and part not in ("crate", "self", "super")]
+    if parts and parts[-1] == symbol and not quoted and not from_module:
+        parts.pop()
+    top = root.resolve()
+    if not parts:  # no path: the folder at the top
+        return places[0] == top
+
+    def plain(names) -> list[str]:
+        return [name.replace("_", "").lower() for name in names]
+
+    fitting = [place for place in places if plain(place.parts[-len(parts):]) == plain(parts)]
+    if len(parts) == 1 and fitting:
+        starts = {base, *(top / name for name in _SOURCE_ROOTS)}
+        return True if any(place.parent in starts for place in fitting) else None
+    return bool(fitting)
+
+
+def _imports_of_the_source(
+    family: str, refs: list[dict], symbol: str, from_path: Path, definitions: list[Path], root: Path,
+) -> tuple[list[dict], list[dict], list[dict]]:
+    """Split the imports of the name: those that lead to the source, those where that is not clear, and those
+    that lead to another definition of the name.
+
+    One that leads to none can be a library, a package that hands the symbol on, or a path that is mapped in a
+    project file, so it is not clear.
+    """
+    others = [path for path in dict.fromkeys(p.resolve() for p in definitions) if path != from_path.resolve()]
+    change, unclear, foreign = [], [], []
+    for ref in refs:
+        def leads_to(definition: Path, ref: dict = ref) -> bool | None:
+            return _import_leads_to(family, str(ref.get("context") or ""), symbol, Path(ref["file"]), definition, root)
+
+        to_source, to_others = leads_to(from_path), [leads_to(other) for other in others]
+        if to_source and not any(answer is not False for answer in to_others):
+            change.append(ref)
+        elif to_source is False and any(to_others):
+            foreign.append(ref)
+        else:
+            unclear.append(ref)
+    return change, unclear, foreign
+
+
 def _uses_through_the_module(
     family: str, refs: list[dict], symbol: str, from_path: Path, to_path: Path,
 ) -> list[ImportRewrite]:
@@ -2069,6 +2143,19 @@ def move_to_file(
     raw_refs = [ref for ref in raw_refs if _is_same_language(ref.get("file"), family)]
     import_refs = _filter_refs_to_imports(raw_refs, family)
 
+    unclear_imports: list[dict] = []
+    if not file_named:
+        definitions = [Path(ref["file"]) for ref in raw_refs if ref.get("kind") == "definition" and ref.get("file")]
+        import_refs, unclear_imports, foreign = _imports_of_the_source(
+            family, import_refs, symbol, from_path, definitions, root,
+        )
+        in_target = [ref for ref in foreign if Path(ref["file"]).resolve() == to_path.resolve()]
+        if in_target:
+            raise ValueError(
+                f"{to_file} imports another '{symbol}' in line {in_target[0]['line']}, which would conflict with the "
+                f"moved one. No file was changed."
+            )
+
     # For langs where imports name the FILE (not the symbol) — ruby,
     # go, lua, c/cpp — tldr won't find the import line via the symbol
     # name. Scan consumer files directly for import-shaped lines that
@@ -2151,6 +2238,13 @@ def move_to_file(
         dest_rewrites += without_import
     if not file_named:
         dest_rewrites += _uses_through_the_module(family, raw_refs, symbol, from_path, to_path)
+        dest_rewrites += [
+            ImportRewrite(
+                file=ref["file"], line=ref["line"], old_import=str(ref.get("context") or "").strip(), new_import="",
+                manual_review=True, reason=f"it is not clear whether this import leads to {from_path.name}",
+            )
+            for ref in unclear_imports if Path(ref["file"]).resolve() != from_path.resolve()
+        ]
     rewrites: list[ImportRewrite] = list(dest_rewrites)
     skipped: list[dict] = []
     unchanged: list[str] = []
