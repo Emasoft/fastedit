@@ -1106,6 +1106,10 @@ class _FormatSymbolSpec:
     deeper_inside: bool = False
     # The opening of a symbol that may repeat a name (a TOML ``[[array]]``).
     repeatable_head: str = ""
+    # What must stand between two symbols of one level: the comma of JSON.
+    separator: str = ""
+    # What must stand around a symbol to parse it without its file, each on a line of its own.
+    alone: tuple[str, str] = ("", "")
 
 
 def with_what_follows(snippet: str, original: str, language: str | None) -> str:
@@ -1222,6 +1226,8 @@ _FORMAT_SYMBOL_SPECS: dict[str, _FormatSymbolSpec] = {
         node_types=("pair",),
         kind="key",
         extract=_json_pair_name,
+        separator=",",
+        alone=("{\n", "}\n"),
         recurse=True,
         definition_line_required=True,
     ),

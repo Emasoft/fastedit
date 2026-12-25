@@ -81,7 +81,7 @@ fastedit edit src/app.py --replace handle_request --snippet '
 ```
 - Whole replacement — include the header and full body to replace or rename it. A body-only
   edit preserves the signature; restating an original line makes it a partial edit. A function snippet with header and last line is
-  the whole function: lines it leaves out are removed (a note says so from two on) or it is refused. Mark kept lines. To add to a class, send only the new lines and a marker. In `batch-edit`, `multi-edit` and the MCP tools, a class snippet with methods must be the complete class, without a marker; a missing or renamed member is refused.
+  the whole function: lines it leaves out are removed (a note says so from two on) or it is refused. Mark kept lines. In a class, table, key or CSS rule, send the changed and new members with a marker for the rest: a changed member is replaced whole (put a marker inside it to keep a part), a new one goes beside its neighbour in the snippet. Without a marker the snippet is the complete class; a missing or renamed member is refused.
 - `--snippet @file.py` reads a file; `--snippet -` reads piped stdin until EOF
   (`FASTEDIT_STDIN_TIMEOUT_S`, default 60 seconds). A path that names an
   existing file is auto-read. Use `--snippet-is-literal` for literal text,

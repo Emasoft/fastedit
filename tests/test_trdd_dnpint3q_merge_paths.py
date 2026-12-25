@@ -125,11 +125,11 @@ def test_c_single_renamed_definition_is_not_an_additional_symbol():
         pass  # reached the model: the guard did not refuse
 
 
-def test_c_class_snippet_with_methods_beside_a_marker_names_the_member_tools():
-    """Refused with a message naming `fastedit delete`; without the marker it is written (issue 111)."""
+def test_c_renamed_class_with_methods_beside_a_marker_names_the_member_tools():
+    """Refused with a message naming `fastedit delete`; under its own name it is written (issue 127)."""
     original = "class T:\n    def a(self):\n        return 1\n"
     snippet = (
-        "class T:\n    # ... existing code ...\n    def a(self):\n        return 2\n\n"
+        "class U:\n    # ... existing code ...\n    def a(self):\n        return 2\n\n"
         "    def b(self):\n        return 3\n"
     )
     with pytest.raises(ValueError) as info:
@@ -139,6 +139,8 @@ def test_c_class_snippet_with_methods_beside_a_marker_names_the_member_tools():
         )
     assert "fastedit delete" in str(info.value)
     assert "replace='T.a'" in str(info.value)
+    written = chunked_merge(original, snippet.replace("U", "T"), "m.py", _no_model, language="python", replace="T")
+    assert written.merged_code == original.replace("1", "2") + "\n    def b(self):\n        return 3\n"
 
 
 def test_c_extra_top_level_definition_keeps_the_batch_message():

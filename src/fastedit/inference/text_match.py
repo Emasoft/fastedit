@@ -1077,6 +1077,42 @@ def _reindent_new_lines(
     return out
 
 
+_TEXT_STATEMENT = re.compile(r"""[rRuU]?(?:(?P<long>\"{3}|'{3})|"(?:[^"\\]|\\.)*";?$|'(?:[^'\\]|\\.)*';?$)""")
+
+
+def _opening_texts(lines: list[str], above: int) -> int:
+    """How many lines right below line *above* hold a docstring or ``"use strict";``, with the blank lines after it.
+
+    They count only as the first statements of a body, so new lines must not go above them (issue #186). 0 when
+    *above* does not end the signature.
+    """
+    opener = next((i for i, line in enumerate(lines) if line.rstrip().endswith((":", "{"))), None)
+    if opener != above:
+        return 0
+    at, end = above + 1, above + 1
+    while at < len(lines):
+        text = lines[at].strip()
+        found = _TEXT_STATEMENT.match(text) if text else None
+        if text and found is None:
+            break
+        if found is not None and found["long"]:
+            quote, rest = found["long"], text[found.end():]
+            while quote not in rest and at + 1 < len(lines):
+                at += 1
+                rest = lines[at]
+            if rest.partition(quote)[2].strip(" ;") or quote not in rest:
+                break
+        at += 1
+        end = at if found is not None else end
+    if end == above + 1:
+        return 0
+    # In a language with braces a text alone can be the value of the body.
+    alone = not any(re.search(r"\w", line) for line in lines[at:])
+    if alone and not lines[above].rstrip().endswith(":") and not lines[end - 1].rstrip().endswith(";"):
+        return 0
+    return (at if at < len(lines) else end) - above - 1
+
+
 def _emit_position_top(
     orig_lines: list[str],
     snip_raw: list[str],
@@ -1094,6 +1130,7 @@ def _emit_position_top(
         without pinning we take everything up through the signature
         anchor's orig index, defaulting to line 0 if no anchor is
         present).
+      * The docstring or directive that opens the body.
       * Re-indented new lines at body indent.
       * Remaining body lines verbatim.
     """
@@ -1102,6 +1139,7 @@ def _emit_position_top(
     # the anchor's line would drop the continuation lines and the
     # body-opening delimiter from the output.
     sig_end = max(sig_end, 1, prepend_signature_lines)
+    sig_end += _opening_texts(orig_lines, sig_end - 1)
     prefix = orig_lines[:sig_end]
     rest = orig_lines[sig_end:]
 
@@ -2135,9 +2173,13 @@ def deterministic_edit(
             replaced = {oi for _, oi in pairs}
 
             gap_emitted = False
+            opening = 0 if wrapper_shift else min(_opening_texts(orig_lines, ctx_orig), len(gap_lines))
+            if not any(e[0] == "new" for e in section if e[1] < marker_entry[1]):
+                opening = 0
+            result.extend(gap_lines[:opening])
             for entry in section:
                 if entry[0] == "marker" and not gap_emitted:
-                    for i in range(ctx_orig + 1, next_ctx_orig):
+                    for i in range(ctx_orig + 1 + opening, next_ctx_orig):
                         gap_line = orig_lines[i]
                         if not gap_line.strip():
                             # Preserve blank lines as-is (no indent added).
@@ -2319,10 +2361,16 @@ def deterministic_edit(
         # sharing an LHS with a suffix line is an addition, not a rewrite
         # — key-based replacement never applies here (B2 fix). This is
         # what makes `data = validate / data = audit / #...` insert audit
-        # while clean survives.
+        # while clean survives. The one exception is decided before this
+        # function runs: an assignment that the suffix line would overwrite
+        # unread takes its place (``members._has_no_effect``, issue #185).
+        opening = 0
+        if not trailing_wrapper_shift and any(e[0] == "new" and e[1] < trailing_marker[1] for e in trailing):
+            opening = _opening_texts(orig_lines, last_orig)
+        result.extend(suffix_lines[:opening])
         for entry in trailing:
             if entry[0] == "marker" and not suffix_emitted:
-                for line in suffix_lines:
+                for line in suffix_lines[opening:]:
                     if not line.strip():
                         # Byte-exact preservation of blank/whitespace-only
                         # suffix lines (B32).

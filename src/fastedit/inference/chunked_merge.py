@@ -81,6 +81,7 @@ from .markers import (  # noqa: F401  -- re-exported for backward compat
     is_marker_text,
     normalize_markers,
 )
+from .members import Part, fault_of, has_marker, member_fault, put_in_place
 from .snippet_analysis import (  # noqa: F401
     _DEFINITION_PATTERNS,
     _MARKER_RE,
@@ -113,6 +114,7 @@ from .symbols import (  # noqa: F401
 from .text_match import (  # noqa: F401 -- deterministic_edit re-exported
     _bracket_balance,
     _indent_width,
+    _opening_texts,
     _reads_own_target,
     _replacement_key,
     deterministic_edit,
@@ -2023,13 +2025,14 @@ def _merge_unfaithful_reason(
         allow_complete_replacement
         and bool(_complete_restatement_removals(orig, tokens))
     )
-    for (
+    for rank, (
         orig_seg, merged_seg, seg_tokens, orig_seg_raw, merged_seg_raw,
-    ) in _build_segments(orig, merged, tokens, anchors, merged_pos, orig_raw, merged_raw):
+    ) in enumerate(_build_segments(orig, merged, tokens, anchors, merged_pos, orig_raw, merged_raw), -1):
         reason = _segment_unfaithful_reason(
             orig_seg, merged_seg, seg_tokens, orig_seg_raw, merged_seg_raw,
             wrap_insertion_only=wrap_insertion_only,
             allow_complete_replacement=span_replacement,
+            opening=_opening_texts(merged, merged_pos[rank]) if rank >= 0 else 0,
         )
         if reason is not None:
             return reason
@@ -2140,6 +2143,7 @@ def _segment_unfaithful_reason(
     merged_seg_raw: list[str],
     wrap_insertion_only: bool = False,
     allow_complete_replacement: bool = False,
+    opening: int = 0,
 ) -> str | None:
     """First violation in one segment, naming the line and rule (issue #12).
 
@@ -2169,6 +2173,9 @@ def _segment_unfaithful_reason(
     :func:`_complete_restatement_removals`: when the snippet restates the
     whole span except one line, the single one-for-one deletion in a
     segment is the declared replacement instead of an unmentioned drop.
+
+    ``opening`` counts the first lines of the merged segment that hold the
+    docstring of the function or class, see :func:`_side_order_violation`.
     """
     new_all = [t[2] for t in seg_tokens if t[0] == "new"]
     has_marker = any(t[0] == "marker" for t in seg_tokens)
@@ -2199,7 +2206,7 @@ def _segment_unfaithful_reason(
     # new line can violate the invariant with no deletion at all (the
     # survivor multiset is intact — only the relative placement is corrupt).
     if has_marker:
-        reason = _side_order_violation(seg_tokens, merged_seg, kept_merged)
+        reason = _side_order_violation(seg_tokens, merged_seg, kept_merged, opening)
         if reason is not None:
             return reason
 
@@ -2621,9 +2628,11 @@ def _new_side_order_ok(
     A snippet-new line declared *before the first marker* is a top-of-gap
     insertion — it must occur before every surviving original in the merge.
     A new line declared *after the last marker* is a bottom-of-gap
-    insertion — it must occur after every survivor. A new line declared
-    *between* two markers is position-ambiguous and imposes no constraint;
-    the caller's invention/omission/deletion checks still apply to it.
+    insertion — it must occur after every survivor. Only a docstring or a
+    directive such as ``"use strict"`` may stand above the first kind, as
+    it counts only at the top of the body. A new line declared *between*
+    two markers is position-ambiguous and imposes no constraint; the
+    caller's invention/omission/deletion checks still apply to it.
 
     The k-th unmatched merged occurrence (in merge order) corresponds to the
     k-th declared new line, because the caller has already verified the
@@ -2644,6 +2653,7 @@ def _side_order_violation(
     seg_tokens: list[tuple[str, int | None, str | None]],
     merged_seg: list[str],
     kept_merged: set[int],
+    opening: int = 0,
 ) -> str | None:
     """Name the first marker side-order violation (issue #12 diagnostics).
 
@@ -2676,7 +2686,9 @@ def _side_order_violation(
     survivors = sorted(kept_merged)
     if not survivors:
         return None
-    first_survivor, last_survivor = survivors[0], survivors[-1]
+    last_survivor = survivors[-1]
+    # A docstring or directive stays the first statement of the body (issue #186): the first *opening* lines.
+    first_survivor = next((j for j in survivors if j >= opening), len(merged_seg))
 
     unmatched = [j for j in range(len(merged_seg)) if j not in kept_merged]
     for side, j in zip(new_sides, unmatched, strict=True):
@@ -4327,6 +4339,64 @@ def _finish_documented_replace(
     return replace_result(result, merged_code=merged)
 
 
+def _refuse_model(*_args, **_kwargs):
+    raise ValueError("it needs the merge model, which cannot tell the old lines from the new ones here")
+
+
+def _with_members_in_place(
+    original_code: str, snippet: str, target, nodes, symbol: str, file_path: str, language: str | None, place,
+) -> ChunkedMergeResult | None:
+    """Replace the members of *target* that a snippet with a keep-marker changes, then place its new lines (issue #127).
+
+    ``place(code, snippet)`` runs the replace of the caller on what is left. None when the snippet changes no member,
+    so that the caller goes on as it would.
+    """
+    notes: list[str] = []
+
+    def edit(code: str, member: str, text: str) -> str:
+        try:
+            result = chunked_merge(code, text, file_path, _refuse_model, language=language, replace=member)
+        except ValueError as exc:
+            raise ValueError(f"'{member}' cannot be changed beside a keep-marker: {exc}") from None
+        if not result.parse_valid:
+            raise ValueError(f"'{member}' would not parse after this edit")
+        notes.append(result.note)
+        return result.merged_code
+
+    if language is None or not has_marker(snippet):
+        return None
+    part = Part.around(original_code, target, nodes, file_path, language)
+    placed = put_in_place(part.code, snippet, part.target, symbol, file_path, language, edit)
+    if placed is None:
+        return None
+    code = part.file(placed.code)
+    from ..data_gen.ast_analyzer import parse_diagnostics
+    valid, reason = merged_is_acceptable(
+        parse_diagnostics(original_code, language), parse_diagnostics(code, language),
+    )
+    if not valid:
+        raise ValueError(member_fault(symbol, f"the result would not parse ({reason})"))
+    markers = [sum(map(_is_marker_line, split_lines(text))) for text in (original_code, code)]
+    if markers[1] > markers[0]:
+        raise ValueError(member_fault(symbol, "the marker would be written into the file"))
+    if not placed.snippets:
+        return ChunkedMergeResult(
+            merged_code=_normalize_merged_eol(code, original_code), parse_valid=True, chunks_used=0,
+            chunk_regions=[], model_tokens=0, latency_ms=0.0, note="".join(notes),
+        )
+    fault = None
+    for text in placed.snippets:
+        try:
+            result = place(code, text)
+        except ValueError as exc:
+            fault = fault or str(exc)
+            continue
+        if result is not None and result.parse_valid:
+            result.note = "".join(notes) + result.note
+            return result
+    raise ValueError(member_fault(symbol, fault or "the text match finds no safe place for the new lines"))
+
+
 def _refuse_snippet_fan_out(original_code: str, snippet: str, merged_code: str) -> None:
     """Raise when the merge holds a snippet line more often than the edit asked.
 
@@ -4455,6 +4525,7 @@ def chunked_merge(
     replace: str | None = None,
     preserve_siblings: bool = False,
     max_validation_retries: int | None = None,
+    members_in_place: bool = False,
 ) -> ChunkedMergeResult:
     """Merge a snippet into a large file using chunked extraction.
 
@@ -4483,6 +4554,9 @@ def chunked_merge(
             with the existing bookkeeping. Parse validation is RELATIVE
             (req. 9): a preserved pre-existing defect is a trait, new
             breakage is not tolerated.
+        members_in_place: Set by the second pass of a `replace=` edit with a
+            keep-marker: the members that the snippet changes already have
+            their new text in ``original_code`` (issue #127).
 
     Returns:
         ChunkedMergeResult with the fully merged file. ``retries`` counts
@@ -4902,7 +4976,7 @@ def chunked_merge(
             or not targets_class
         ):
             raise member_refusal
-        whole_class = member_refusal is not None
+        whole_class = member_refusal is not None and not members_in_place
         if target_node is None and language:
             from .explicit_repair import declared_signature_repair
 
@@ -4962,6 +5036,15 @@ def chunked_merge(
             snippet = _strip_comments_of_the_next(
                 snippet, original_code, original_lines, target_node.line_end, ast_nodes or [], language,
             )
+            if not members_in_place:
+                in_place = _with_members_in_place(
+                    original_code, snippet, target_node, ast_nodes or [], replace, file_path, language,
+                    lambda code, text: chunked_merge(
+                        code, text, file_path, _refuse_model, language=language, replace=replace, members_in_place=True,
+                    ),
+                )
+                if in_place is not None:
+                    return in_place
 
             # B9: how many leading snippet lines ARE the auto-prepended
             # signature span (0 when no prepend happens). Threaded into
@@ -5089,6 +5172,10 @@ def chunked_merge(
                 # the terminator deterministic_edit's own finisher gave it)
                 # and enforces the original's trailing state at EOF.
                 merged = _normalize_merged_eol(merged, original_code)
+                if (fault := fault_of(
+                    merged, original_code, snippet, target_node, ast_nodes or [], file_path, language,
+                )) is not None:
+                    raise ValueError(member_fault(replace, fault))
 
                 # Step A2: RELATIVE parse gate (req. 9). The original's own
                 # diagnostics are the baseline: a clean original must stay
