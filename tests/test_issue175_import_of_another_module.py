@@ -19,7 +19,8 @@ PY, USE = "def a():\n    return {}\n", "\n\nprint(a())\n"
 TS = "export function a() {{\n  return {};\n}}\n"
 RS = "pub fn a() -> i32 {{\n    {}\n}}\n"
 KT = "package {}\n\nfun a(): Int {{\n    return 1\n}}\n"
-TARGET = {".py": "x = 1\n", ".ts": "export const x = 1;\n", ".rs": "pub fn x() -> i32 {\n    3\n}\n", ".kt": "package r\n\nval x = 1\n"}
+PHP = "<?php\nnamespace {};\n\nfunction {}() {{\n    return {};\n}}\n"
+TARGET = {".php": PHP.format("Q", "x", 3), ".py": "x = 1\n", ".ts": "export const x = 1;\n", ".rs": "pub fn x() -> i32 {\n    3\n}\n", ".kt": "package r\n\nval x = 1\n"}
 
 
 @pytest.fixture
@@ -58,6 +59,9 @@ def _move(root, source, target, others, user, text):
     ("utils/logging.py", "t.py", {"utils/logging.py": PY.format(1)}, "u.py", "from logging import a" + USE, "listed"),
     ("src/s.py", "src/t.py", {"src/s.py": PY.format(1)}, "tests/u.py", "from s import a" + USE, "changed"),
     ("p/s.py", "p/t.py", {"p/s.py": PY.format(1), "o.py": PY.format(9)}, "u.py", "from p.s import (\n    a,\n)" + USE, "listed"),
+    ("p/s.ts", "p/t.ts", {"p/s.ts": TS.format(1), "o.ts": TS.format(9)}, "u.ts", "import { a,\n  b } from './p/s';\n\nconsole.log(a());\n", "listed"),
+    ("p/s.py", "p/t.py", {"p/s.py": PY.format(1), "p/k.py": "class K:\n    def a(self):\n        return 9\n"}, "u.py", "from p import a" + USE, "changed"),
+    ("P/s.php", "Q/t.php", {"P/s.php": PHP.format("P", "a", 1)}, "u.php", "<?php\nuse function P\\a;\n\necho a();\n", "changed"),
     ("s.ts", "t.ts", {"s.ts": TS.format(1), "o.ts": TS.format(9)}, "u.ts", "import { a } from './o';\n\nconsole.log(a());\n", "left"),
     ("s.ts", "t.ts", {"s.ts": TS.format(1), "o.ts": TS.format(9)}, "u.ts", "import { a } from './s.js';\n\nconsole.log(a());\n", "changed"),
     ("p/index.ts", "p/t.ts", {"p/index.ts": TS.format(1), "o.ts": TS.format(9)}, "u.ts", "import { a } from './p';\n\na();\n", "changed"),
@@ -67,18 +71,30 @@ def _move(root, source, target, others, user, text):
     ("p/s.kt", "r/t.kt", {"p/s.kt": KT.format("p"), "q/o.kt": KT.format("q")}, "u.kt", "import q.a\n\nval k = a()\n", "left"),
     ("p/s.kt", "r/t.kt", {"p/s.kt": KT.format("p"), "q/o.kt": KT.format("q")}, "u.kt", "import p.a\n\nval k = a()\n", "changed"),
 ], ids=["another module", "the source", "relative, another", "two dots", "same file name", "package with two", "library", "library with the file's name",
-        "src folder", "several lines", "ts another", "ts the source", "ts index", "ts library", "rust another", "rust alias", "kotlin another", "kotlin the source"])
+        "src folder", "several lines", "several lines, the name in the first", "a method of the name", "php function", "ts another", "ts the source", "ts index", "ts library", "rust another", "rust alias", "kotlin another", "kotlin the source"])
 def test_only_an_import_that_leads_to_the_source_is_changed(root, source, target, others, user, text, expected):
     assert _move(root, source, target, others, user, text) == expected
 
 
 @pytest.mark.parametrize(("family", "line", "file", "expected"), [
     ("elixir", "alias Foo.MyMod, as: M", "lib/foo/my_mod.ex", True), ("elixir", "alias Foo.Bar", "lib/foo/zz.ex", False),
-    ("csharp", "using P.a;", "P/a.cs", True), ("php", "use P\\a;", "P/s.php", True), ("php", "use function P\\a;", "P/s.php", None), ("scala", "import p.{a, b}", "p/s.scala", True),
-    ("rust", "pub use crate::s::a;", "src/s.rs", True), ("java", "import Foo;", "Foo.java", True), ("python", "    a,", "s.py", None),
+    ("csharp", "using P.a;", "P/a.cs", True), ("php", "use P\\a;", "P/s.php", True), ("php", "use function P\\a;", "P/s.php", True), ("scala", "import p.{a, b}", "p/s.scala", True),
+    ("rust", "pub use crate::s::a;", "src/s.rs", True), ("java", "import Foo;", "Foo.java", True), ("python", "    a,", "s.py", None), ("ts", "import { a,", "s.ts", None),
 ])
 def test_the_path_of_an_import_line(tmp_path, family, line, file, expected):
     assert _import_leads_to(family, line, "a", tmp_path / "u", tmp_path / file, tmp_path) is expected
+
+
+@pytest.mark.parametrize(("source", "target", "class_text", "user", "text", "expected"), [
+    ("P/a.cs", "Q/T.cs", "namespace P;\n\npublic class a {\n}\n", "U.cs", "using P.a;\n\nclass U {\n    a k;\n}\n", "using Q.a;"),
+    ("P/s.php", "Q/t.php", "<?php\nnamespace P;\n\nfunction a() {\n    return 1;\n}\n", "U.php", "<?php\nuse function P\\a;\n\necho a();\n", "use function Q\\a;"),
+    ("P/a.php", "Q/T.php", "<?php\nnamespace P;\n\nclass a {\n}\n", "U.php", "<?php\nuse P\\a;\n\nclass U extends a {\n}\n", "use Q\\a;"),
+    ("p/a.scala", "q/T.scala", "package p\n\nclass a {\n}\n", "U.scala", "import p.a\n\nclass U extends a {\n}\n", "import q.a"),
+], ids=["csharp", "php function", "php", "scala"])
+def test_the_text_of_the_new_import(root, source, target, class_text, user, text, expected):
+    _write(root, {source: class_text, target: class_text.replace("P;", "Q;").replace("package p", "package q").replace("class a", "class T").replace("a()", "x()"), user: text})
+    move_to_file("a", str(root / source), str(root / target), None, root)
+    assert expected in (root / user).read_text().splitlines()
 
 
 @pytest.mark.parametrize(("text", "expected"), [("from o import a\n\nx = a()\n", "refused"), ("from json import a\n\nx = a()\n", "listed")])

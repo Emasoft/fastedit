@@ -221,7 +221,7 @@ _IMPORT_LINE_PATTERNS: dict[str, re.Pattern] = {
     "kotlin": re.compile(r"^\s*import\s+[\w.]+(?:\s+as\s+\w+)?\s*$"),
     "scala": re.compile(r"^\s*import\s+[\w.]+(?:\.\{[^}]+\})?\s*$"),
     "csharp": re.compile(r"^\s*using\s+[\w.]+\s*;"),
-    "php": re.compile(r"^\s*use\s+[\w\\]+(?:\s+as\s+\w+)?\s*;"),
+    "php": re.compile(r"^\s*use\s+(?:(?:function|const)\s+)?[\w\\]+(?:\s+as\s+\w+)?\s*;"),
     "go": re.compile(r"^\s*(?:import\s+)?\"[^\"]+\"\s*$"),
     "rust": re.compile(r"^\s*(?:pub\s+)?use\s+[\w:{},\s\*]+;"),
     "swift": re.compile(r"^\s*import\s+[\w.]+\s*$"),
@@ -886,9 +886,10 @@ def _rewrite_csharp_import_line(
 def _rewrite_php_import_line(
     line: str, symbol: str, new_module: str,
 ) -> tuple[str | None, bool, str]:
-    """PHP: ``use Foo\\Bar\\Symbol;``."""
+    """PHP: ``use Foo\\Bar\\Symbol;``, also ``use function`` and ``use const``."""
+    keyword = re.match(r"\s*(use(?:\s+(?:function|const)\b)?)", line)
     return _rewrite_dotted_import_line(
-        line, symbol, new_module, keyword="use", trailing_semi=True,
+        line, symbol, new_module, keyword=keyword[1] if keyword else "use", trailing_semi=True,
         path_sep="\\",
     )
 
@@ -1847,11 +1848,12 @@ def _import_leads_to(
     text = quoted[1] if quoted else from_module[1] if from_module else _IMPORT_WORDS_RE.sub("", line)
     text = re.split(r"\{|,?\s+as:?\s|=>", text)[0]
     parts = [part for part in re.split(r"\W+", text) if part and part not in ("crate", "self", "super")]
-    if parts and parts[-1] == symbol and not quoted and not from_module:
+    names_symbol = bool(parts) and parts[-1] == symbol and not quoted and not from_module
+    if names_symbol:
         parts.pop()
     top = root.resolve()
-    if not parts:  # no path: the folder at the top
-        return places[0] == top
+    if not parts:  # The symbol without a path means the folder at the top; else the path is in another line.
+        return places[0] == top if names_symbol else None
 
     def plain(names) -> list[str]:
         return [name.replace("_", "").lower() for name in names]
@@ -1863,6 +1865,16 @@ def _import_leads_to(
     return bool(fitting)
 
 
+def _only_a_member(path: Path, symbol: str) -> bool:
+    """Whether *path* defines *symbol* only inside a class, where no import can mean it."""
+    try:
+        nodes = get_ast_map(str(path), len(split_lines(read_source(path)[0])))
+    except (OSError, UnsupportedEncodingError):
+        return False
+    found = [node for node in nodes if node.name == symbol]
+    return bool(found) and all(node.parent or node.kind == "method" for node in found)
+
+
 def _imports_of_the_source(
     family: str, refs: list[dict], symbol: str, from_path: Path, definitions: list[Path], root: Path,
 ) -> tuple[list[dict], list[dict], list[dict]]:
@@ -1872,7 +1884,10 @@ def _imports_of_the_source(
     One that leads to none can be a library, a package that hands the symbol on, or a path that is mapped in a
     project file, so it is not clear.
     """
-    others = [path for path in dict.fromkeys(p.resolve() for p in definitions) if path != from_path.resolve()]
+    others = [
+        path for path in dict.fromkeys(p.resolve() for p in definitions)
+        if path != from_path.resolve() and not _only_a_member(path, symbol)
+    ]
     change, unclear, foreign = [], [], []
     for ref in refs:
         def leads_to(definition: Path, ref: dict = ref) -> bool | None:
