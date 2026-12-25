@@ -240,6 +240,7 @@ EXTENSION_TO_LANGUAGE: dict[str, str] = {
     ".dtd": "xml_dtd",
     ".md": "markdown",
     ".markdown": "markdown",
+    ".mdx": "markdown",
     ".json": "json",
     ".yaml": "yaml",
     ".yml": "yaml",

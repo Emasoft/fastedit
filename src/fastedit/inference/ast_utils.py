@@ -30,6 +30,7 @@ class ASTNode:
     end_col: int | None = None
     word: str = ""  # the word before the name of a class: `class`, `struct`, `impl`
     name_line: int | None = None  # the line of that name, below any decorators
+    end_known: bool = True  # False: *line_end* is only the line of the name (issue #178)
 
 
 @dataclass
@@ -1464,8 +1465,32 @@ def _enrich_parents_from_extract(nodes: list[ASTNode], file_path: str) -> None:
             node.parent = line_to_parent[node.line_start]
 
 
+_OPENED_QUOTE_RE = re.compile(r"""[^=:]*[=:]\s*(?P<quote>\"{3}|'{3}|["'])(?!.*(?P=quote))""")
+
+
+def _is_one_line_key(defn: dict, lines: list[str]) -> bool:
+    """Whether a definition is a key whose value ends on its line, as ``x = 1`` in an INI file.
+
+    The next line is not deeper, the value does not start with a quote that stays open, and the line has no
+    backslash at its end.
+    """
+    if defn.get("kind") != "key" or not defn["line_start"] <= len(lines):
+        return False
+    line, below = lines[defn["line_start"] - 1], lines[defn["line_start"]:defn["line_start"] + 1]
+    goes_on = any(text.strip() and _leading_width(text) > _leading_width(line) for text in below)
+    return not goes_on and not line.rstrip().endswith("\\") and not _OPENED_QUOTE_RE.match(line)
+
+
+def _leading_width(line: str) -> int:
+    return len(line) - len(line.lstrip())
+
+
 def _get_ast_via_structure(file_path: str) -> list[ASTNode]:
-    """Primary: tldr structure --format compact → definitions with line ranges."""
+    """Primary: tldr structure --format compact → definitions with line ranges.
+
+    For a file that tldr reads as text (GraphQL, a Makefile, INI) the range is
+    the line of the name, also when the definition goes on below it.
+    """
     try:
         result = subprocess.run(
             ["tldr", "structure", file_path, "--format", "compact"],
@@ -1479,6 +1504,10 @@ def _get_ast_via_structure(file_path: str) -> list[ASTNode]:
         if not files:
             return []
         definitions = files[0].get("definitions", [])
+        text_lines = None
+        if data.get("language") == "text":
+            with open(file_path, encoding="utf-8", errors="replace") as handle:
+                text_lines = split_lines(handle.read())
 
         nodes = []
         for defn in definitions:
@@ -1489,6 +1518,7 @@ def _get_ast_via_structure(file_path: str) -> list[ASTNode]:
                     line_start=defn["line_start"],
                     line_end=defn["line_end"],
                     signature=defn.get("signature", ""),
+                    end_known=text_lines is None or _is_one_line_key(defn, text_lines),
                 ))
         return nodes
     except (subprocess.TimeoutExpired, json.JSONDecodeError, FileNotFoundError):
@@ -1722,6 +1752,18 @@ def _has_ancestor_chain(
 
 
 def _resolve_symbol(name: str, ast_nodes: list[ASTNode]) -> ASTNode | None:
+    """The node that :func:`_find_symbol` finds. ValueError when its end is not known (issue #178)."""
+    node = _find_symbol(name, ast_nodes)
+    if node is not None and not node.end_known:
+        raise ValueError(
+            f"fastedit cannot tell where the {node.kind} '{name}' ends in this type of file; it starts at line "
+            f"{node.line_start}. Give the lines instead: `fastedit edit <file> --lines FROM:TO` with --snippet or --delete. "
+            f"To change only that line, `--lines {node.line_start}:{node.line_start}` does it."
+        )
+    return node
+
+
+def _find_symbol(name: str, ast_nodes: list[ASTNode]) -> ASTNode | None:
     """Find an AST node by name, supporting dotted qualification.
 
     Grammar:
