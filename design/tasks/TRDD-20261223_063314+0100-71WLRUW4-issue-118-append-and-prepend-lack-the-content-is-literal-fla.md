@@ -1,10 +1,10 @@
 ---
 trdd-id: 71WLRUW4
 title: Issue 118 append and prepend lack the content-is-literal flag
-column: todo
+column: dev
 status: tasked
 created: 2026-12-23T06:33:14+0100
-updated: 2026-12-23T06:33:14+0100
+updated: 2026-12-25T02:51:09+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix
@@ -24,3 +24,4 @@ GitHub issue 118. append reads --content as a file when it names one and tells t
 ## Approval log
 
 - 2026-12-23T06:33:14+0100 — MANDATE issued by main-agent@fastedit (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
+- 2026-12-25T02:51:09+0100 — column → dev by main-agent@fastedit. next cards, pull request 170 is merged

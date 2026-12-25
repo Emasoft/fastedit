@@ -1,10 +1,10 @@
 ---
 trdd-id: JH0AKSBT
 title: Issue 172 an invalid FASTEDIT_MODEL_PATH is ignored without a word
-column: todo
+column: dev
 status: tasked
 created: 2026-12-25T02:18:34+0100
-updated: 2026-12-25T02:18:34+0100
+updated: 2026-12-25T02:51:13+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix
@@ -31,3 +31,4 @@ An invalid FASTEDIT_MODEL_PATH is ignored without a word and another model is us
 ## Approval log
 
 - 2026-12-25T02:18:34+0100 — MANDATE issued by main-agent@fastedit (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
+- 2026-12-25T02:51:13+0100 — column → dev by main-agent@fastedit. next cards, pull request 170 is merged
