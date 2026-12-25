@@ -2162,7 +2162,10 @@ def move_to_file(
     search = {"strict": something_left or not file_named, "timeout": _SEARCH_TIMEOUT_S}
     answer = _run_tldr_references(symbol, root, **search)
     raw_refs = with_files_tldr_misreads(answer, symbol, root, **search, unreadable=unreadable)["references"]
-    raw_refs = [ref for ref in raw_refs if _is_same_language(ref.get("file"), family)]
+    raw_refs = [  # The first line of a file comes with its BOM, which would hide an import there.
+        {**ref, "context": str(ref.get("context") or "").lstrip("\ufeff")}
+        for ref in raw_refs if _is_same_language(ref.get("file"), family)
+    ]
     import_refs = _filter_refs_to_imports(raw_refs, family)
 
     unclear_imports: list[dict] = []

@@ -80,6 +80,23 @@ def test_only_an_import_that_leads_to_the_source_is_changed(root, source, target
     assert _move(root, source, target, others, user, text) == expected
 
 
+@pytest.mark.parametrize(("source", "target", "source_text", "text", "expected"), [
+    ("s.py", "t.py", PY.format(1), "from s import a" + USE, "from t import a"),
+    ("s.py", "t.py", PY.format(1), "import s\n\nprint(s.a())\n", None),
+    ("s.ts", "t.ts", TS.format(1), 'import { a } from "./s";\n\na();\n', 'import { a } from "./t";'),
+    ("p/s.kt", "r/t.kt", KT.format("p"), "import p.a\n\nval k = a()\n", "import r.a"),
+], ids=["python", "python module", "ts", "kotlin"])
+def test_an_import_in_the_first_line_of_a_file_with_a_bom(root, source, target, source_text, text, expected):
+    """None as the expected line: the file keeps its text and is listed."""
+    _write(root, {source: source_text, target: TARGET[Path(target).suffix]})
+    user = root / f"u{Path(source).suffix}"
+    user.write_text(text, encoding="utf-8-sig")
+    plan = move_to_file("a", str(root / source), str(root / target), None, root)
+    after = user.read_bytes().decode()
+    assert after == "\ufeff" + (text.replace(text.split("\n")[0], expected) if expected else text)
+    assert any(e["manual_review"] and e["line"] == 3 for e in plan.import_rewrites) is (expected is None)
+
+
 @pytest.mark.parametrize(("family", "line", "file", "expected"), [
     ("elixir", "alias Foo.MyMod, as: M", "lib/foo/my_mod.ex", True), ("elixir", "alias Foo.Bar", "lib/foo/zz.ex", False),
     ("csharp", "using P.a;", "P/a.cs", True), ("php", "use P\\a;", "P/s.php", True), ("php", "use function P\\a;", "P/s.php", True), ("scala", "import p.{a, b}", "p/s.scala", True),
