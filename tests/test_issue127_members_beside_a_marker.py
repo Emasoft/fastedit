@@ -55,6 +55,7 @@ TS = "class C {\n  a() {\n    return 1;\n  }\n  b() {\n    return 2;\n  }\n  fb 
 JAVA = "class K {\n  int n = 1;\n\n  K() {\n    n = 2;\n  }\n\n  int f(int a) {\n    return a;\n  }\n\n  int f(String a) {\n    return 1;\n  }\n}\n"
 LOOP = "class C:\n    def s(self, v):\n        for x in v:\n            t = x\n            return t\n    def b(self):\n        return 2\n"
 PHP = "<?php\nclass K {\n  private $n = 1;\n  function a() {\n    return 1;\n  }\n  function b() {\n    return 2;\n  }\n}\n"
+TWINS = "class C:\n    class In(A):\n        def a(self):\n            return 1\n\n    class In(B):\n        def c(self):\n            return 3\n"
 RUST = "struct S {\n    a: u8,\n    b: u16\n}\n"
 YAML = "a:\n  x: 1\n  y: 2\n  z:\n    k: 1\n    m: 2\nb:\n  x: 4\n"
 TOML = "[a]\nx = 1\ny = [\n  1,\n  2,\n]\nz = 3\n\n[b]\nx = 4\n"
@@ -91,6 +92,9 @@ WRITTEN = {
     "new last rust field": ("rust", "S", RUST, "struct S {\n    …\n    c: u8,\n}\n", [("b: u16\n", "b: u16,\n    c: u8\n")]),
     "a python tuple keeps its comma": ("python", "C", "class C:\n    a = 1,\n    b = 2\n", "class C:\n    …\n    b = 3,\n", [("b = 2", "b = 3,")]),
     "a python tuple loses its comma": ("python", "C", "class C:\n    a = 1,\n    b = 2\n", "class C:\n    a = 1\n    …\n", [("a = 1,", "a = 1")]),
+    "whole nested class": ("python", "C", RICH, "class C:\n    …\n    class In:\n        z = 1\n\n        def f(self):\n            return 9\n", [("        def f(self):\n            return 1\n", "        def f(self):\n            return 9\n")]),
+    "whole nested java class": ("java", "K", "class K {\n  int n;\n  static class In {\n    int a() { return 1; }\n  }\n}\n", "class K {\n  …\n  static class In {\n    int a() { return 9; }\n  }\n}\n", [("return 1", "return 9")]),
+    "whole nested kotlin class": ("kotlin", "K", "class K {\n  val n = 1\n  class In {\n    fun a(): Int { return 1 }\n    fun b() {}\n  }\n}\n", "class K {\n  …\n  class In {\n    fun a(): Int { return 9 }\n    fun b() {}\n  }\n}\n", [("return 1", "return 9")]),
     "yaml, first key": ("yaml", "a", YAML, "a:\n  x: 9\n  …\n", [("x: 1", "x: 9")]),
     "yaml, a key that is not the first": ("yaml", "a", YAML, "a:\n  y: 9\n  …\n", [("y: 2", "y: 9")]),
     "yaml, marker above": ("yaml", "a", YAML, "a:\n  …\n  y: 9\n", [("y: 2", "y: 9")]),
@@ -140,6 +144,7 @@ REFUSED = {
     "new between two markers": ("python", "C", PY, "class C:\n    …\n    def new(self):\n        return 0\n    …\n", "'new' is new and stands between two keep-markers"),
     "nested class that loses a method": ("python", "C", RICH, "class C:\n    …\n    class In:\n        z = 2\n", "leaves out In.f"),
     "nested class with a renamed method": ("python", "C", RICH, "class C:\n    …\n    class In:\n        z = 1\n\n        def g(self):\n            return 1\n", "leaves out In.f"),
+    "one of two nested classes with a name": ("python", "C", TWINS, "class C:\n    class In(A):\n        def b(self):\n            return 1\n    …\n", "the class 'In' is there more than once"),
     "yaml key that loses an entry": ("yaml", "a", YAML, "a:\n  …\n  z:\n    k: 9\n", "'a.z' cannot be changed beside a keep-marker"),
     "marker inside an array": ("toml", "a", TOML, "[a]\n…\ny = [\n  5,\n  …\n]\n…\n", "'y' has a keep-marker of its own"),
     "same key twice in the file": ("yaml", "a", "a:\n  x: 1\n  x: 2\n  y: 3\n", "a:\n  x: 9\n  …\n", "'x' is there more than once"),

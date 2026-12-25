@@ -565,6 +565,8 @@ def _one_step(
         several = child.kind == "value" or sum(m.name == child.name for m in old.members) > 1
         if several and partial:
             raise ValueError(f"'{child.name}' has a keep-marker of its own. Change it with an edit of its own")
+        if several and child.kind == "class":  # no name tells `edit` which one, so its methods cannot be compared
+            raise ValueError(f"the class '{child.name}' is there more than once. Change it with `--lines FROM:TO`")
         # The number of lines says nothing about the methods of a nested class: `edit` compares those.
         if several or not (
             partial or child.kind == "class" or _leaves_lines_out("".join(old.lines[twin.first - 1:twin.last]), text)
