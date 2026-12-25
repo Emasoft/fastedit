@@ -783,8 +783,10 @@ def _try_deterministic_replace(path, original_code, original_lines, snippet, rep
                 chunks_used=0, chunk_regions=[], model_tokens=0, latency_ms=0.0,
             )
 
+    from .inference.ast_utils import with_what_follows
     from .inference.chunked_merge import _refuse_symbol_the_file_has
     _refuse_symbol_the_file_has(target_node, ast_nodes, snippet, original_lines, str(path), language)
+    snippet = with_what_follows(snippet, original_func, language)
 
     # Issue #3: a snippet restating the doc comment ABOVE the symbol (the
     # span starts at the definition line, so the comment above survived

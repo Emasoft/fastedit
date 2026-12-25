@@ -1,8 +1,8 @@
 FROM python:3.12 AS builder
 
-WORKDIR /build
-
 RUN pip install requests
+
+WORKDIR /build
 
 FROM alpine AS runtime
 

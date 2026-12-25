@@ -12,7 +12,7 @@ import subprocess
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
-from ..split_join import split_lines
+from ..split_join import split_lines, split_lines_keepends
 from .surroundings import Surroundings
 
 
@@ -313,6 +313,11 @@ def get_ast_map_from_source(
             name = format_spec.extract(node, language, source_bytes)
             start = node.start_point[0] + 1
             end = _line_end(node)
+            below = node.next_named_sibling if format_spec.holds_what_follows else None
+            while below is not None and below.type not in format_spec.node_types:
+                if below.type != "comment":
+                    end = _line_end(below)
+                below = below.next_named_sibling
             if format_spec.trim_trailing_blank_lines:
                 if trim_lines is None:
                     trim_lines = split_lines(source_code)
@@ -1091,11 +1096,31 @@ class _FormatSymbolSpec:
     # deeper heading is a subsection that belongs right after the anchor's
     # naming line). ``None`` lets any same-kind head qualify.
     snippet_head_nests: Callable[[str, str], bool] | None = None
+    # The parser lists what belongs to the symbol after its node, not inside it: the instructions of a Dockerfile
+    # stage after its FROM. The symbol goes on to the last one before the next symbol (issue #179).
+    holds_what_follows: bool = False
     # The parser ends the symbol at the next one, so a comment above that one
     # stands inside its range (issue #135).
     reaches_the_next: bool = False
     # The opening of a symbol that may repeat a name (a TOML ``[[array]]``).
     repeatable_head: str = ""
+
+
+def with_what_follows(snippet: str, original: str, language: str | None) -> str:
+    """A snippet of only the first instruction of a symbol, with the rest of *original*, the text of that symbol.
+
+    ``FROM python:3.13 AS build`` for a stage changes the base image; the stage keeps its instructions (issue #179).
+    """
+    from ..data_gen.ast_analyzer import parse_code
+
+    spec = _FORMAT_SYMBOL_SPECS.get(language or "")
+    if spec is None or not spec.holds_what_follows:
+        return snippet
+    parts = [parse_code(text, language).root_node.named_children for text in (snippet, original)]
+    if [c.type in spec.node_types for c in parts[0]] != [True] or len(parts[1]) < 2:
+        return snippet
+    first, lines = parts[1][0], split_lines_keepends(original)
+    return snippet.rstrip("\r\n") + "\n" + "".join(lines[first.end_point[0] + (first.end_point[1] > 0):])
 
 
 def _markdown_head_nests_in_anchor(head_line: str, anchor_line: str) -> bool:
@@ -1241,6 +1266,7 @@ _FORMAT_SYMBOL_SPECS: dict[str, _FormatSymbolSpec] = {
         kind="stage",
         extract=_dockerfile_stage_name,
         definition_line_required=True,
+        holds_what_follows=True,
     ),
     # B3: all-grammars extra, sampled by the golden matrix. Schema type
     # definitions are the addressable symbols of a GraphQL document.

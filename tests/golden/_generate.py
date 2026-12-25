@@ -1320,9 +1320,10 @@ CREATE TABLE broken (
     {
         "language": "dockerfile", "ext": "dockerfile", "filename": "original.dockerfile",
         "symbol_semantics": (
-            "FROM instructions (build stages), named by the `AS` alias when "
-            "present, else by the image spec; other instructions are steps, "
-            "not symbols"
+            "build stages, from the FROM instruction to the last one before "
+            "the next stage, named by the `AS` alias when present, else by "
+            "the image spec. A snippet of only the FROM instruction replaces "
+            "only that one"
         ),
         "original": '''FROM python:3.12 AS builder
 
@@ -1339,7 +1340,7 @@ CMD ["python"]
                 "op": "insert_after", "symbol": "builder",
                 "snippet": "WORKDIR /build\n",
                 "anchor_start_line": 1, "anchor_head": "FROM python:3.12 AS builder",
-                "anchor_end_line": 1, "anchor_tail": "FROM python:3.12 AS builder",
+                "anchor_end_line": 3, "anchor_tail": "RUN pip install requests",
                 "snippet_head": "WORKDIR /build",
             },
             {
@@ -1352,9 +1353,9 @@ CMD ["python"]
             },
             {
                 "op": "delete_symbol", "symbol": "builder",
-                "start_line": 1, "end_line": 1,
+                "start_line": 1, "end_line": 3,
                 "span_head": "FROM python:3.12 AS builder",
-                "span_tail": "FROM python:3.12 AS builder",
+                "span_tail": "RUN pip install requests",
             },
         ],
     },

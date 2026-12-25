@@ -2,7 +2,7 @@
   "language": "dockerfile",
   "ext": "dockerfile",
   "filename": "original.dockerfile",
-  "symbol_semantics": "FROM instructions (build stages), named by the `AS` alias when present, else by the image spec; other instructions are steps, not symbols",
+  "symbol_semantics": "build stages, from the FROM instruction to the last one before the next stage, named by the `AS` alias when present, else by the image spec. A snippet of only the FROM instruction replaces only that one",
   "ops": [
     {
       "op": "insert_after",
@@ -12,7 +12,7 @@
       "prepend_signature_lines": 0,
       "oracle": {
         "anchor_start_line": 1,
-        "anchor_end_line": 1
+        "anchor_end_line": 3
       },
       "expected": "expected_insert_after_builder.dockerfile"
     },
@@ -36,7 +36,7 @@
       "prepend_signature_lines": 0,
       "oracle": {
         "start_line": 1,
-        "end_line": 1
+        "end_line": 3
       },
       "expected": "expected_delete_symbol_builder.dockerfile"
     }

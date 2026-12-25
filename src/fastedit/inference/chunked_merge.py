@@ -55,6 +55,7 @@ from .ast_utils import (  # noqa: F401
     _snippet_head_is_same_kind_definition,
     get_ast_map,
     get_ast_map_from_source,
+    with_what_follows,
 )
 from .chunk_locator import (  # noqa: F401
     _MAX_BLOCK_LINES,
@@ -4948,6 +4949,7 @@ def chunked_merge(
                     )
 
             _refuse_symbol_the_file_has(target_node, ast_nodes or [], snippet, original_lines, file_path, language)
+            snippet = with_what_follows(snippet, original_func, language)
 
             # Issue #3: a snippet restating the doc comment ABOVE the
             # symbol used to duplicate it (the span starts at the
@@ -5217,7 +5219,7 @@ def chunked_merge(
                 snippet_parse = [
                     n.name for n in get_ast_map_from_source(snippet, file_path, language) or []
                 ] if whole_class else _try_tldr_snippet_parse(
-                    snippet, _Path(file_path).suffix,
+                    snippet, _Path(file_path).suffix, language,
                 )
                 snippet_balance = _bracket_balance(snippet)
                 span_balance = _bracket_balance(original_func)
