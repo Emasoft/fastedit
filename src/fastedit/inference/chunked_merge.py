@@ -4143,6 +4143,18 @@ def _multi_unit_replace_snippet(
     return len(units)
 
 
+def _part_of_the_target(snippet: str, file_path: str, language: str | None) -> str:
+    """The snippet without the new symbols of a data format below the first one.
+
+    Their lines must not count as replacements of lines that the target loses.
+    """
+    if language not in _FORMAT_SYMBOL_SPECS:
+        return snippet
+    nodes = get_ast_map_from_source(normalize_bare_cr_for_ast(textwrap.dedent(snippet)), file_path, language) or []
+    starts = [n.line_start for n in nodes if n.parent is None]
+    return snippet if len(starts) < 2 else "".join(split_lines_keepends(snippet)[:starts[1] - 1])
+
+
 def _leaves_lines_out(original: str, snippet: str) -> bool:
     """Whether *snippet* drops lines of *original* and puts no new line in the place of each."""
     old, new = ([line.strip() for line in split_lines(text) if line.strip()] for text in (original, snippet))
@@ -5190,7 +5202,7 @@ def chunked_merge(
                 _call_spec = _CALL_SYMBOL_SPECS.get(language or "")
                 _format_swap = (
                     edited is None and _FORMAT_SYMBOL_SPECS.get(language or "") is not None
-                    and not _leaves_lines_out(original_func, snippet)
+                    and not _leaves_lines_out(original_func, _part_of_the_target(snippet, file_path, language))
                 )
                 _call_swap = _call_spec is not None and target_node.kind == _call_spec.kind
                 _top_names = _call_symbol_snippet_top_level_names(
@@ -5296,7 +5308,7 @@ def chunked_merge(
                     if (
                         completeness_unproven
                         and not _snippet_splice_covers_deleted_lines(
-                            original_func, snippet_text,
+                            original_func, _part_of_the_target(snippet_text, file_path, language),
                         )
                     ):
                         _log.warning(

@@ -42,8 +42,9 @@ def run(tmp_path, monkeypatch):
     ("a.graphql", GRAPHQL, "A", "B", 1), ("Dockerfile", DOCKER, "build", "run", 1), ("Makefile", MAKE, "all", "b", 1), ("a.ini", INI, "a", "b", 1),
     ("a.ini", INI, "w", "z", 7), ("a.properties", PROPERTIES, "B", "C", 2),
     ("a.properties", 'A="1\n2"\nC=4\n', "A", "C", 1), ("a.properties", "A='it\n2'\nC=4\n", "A", "C", 1),
+    ("a.ini", "[s]\nA = 1\n\n  2\nC = 4\n", "A", "C", 2), ("a.ini", "[s]\nA = 1\n; c\n  2\nC = 4\n", "A", "C", 2),
     ("a.ini", '[s]\nA = """1\n2"""\nC = 4\n', "A", "C", 2),
-], ids=["graphql", "dockerfile", "makefile", "ini section", "ini value on two lines", "backslash", "double quote", "single quote", "three quotes"])
+], ids=["graphql", "dockerfile", "makefile", "ini section", "ini value on two lines", "backslash", "double quote", "single quote", "a blank line in the value", "a comment in the value", "three quotes"])
 def test_a_symbol_without_a_known_end_is_refused(run, command, name, text, symbol, other, line):
     arguments = {"edit": ["--replace", symbol, "--snippet", f"{symbol} new\n"], "delete": [symbol], "move": [symbol, "--after", other]}
     done, after = run(name, text, command, *arguments[command])
@@ -57,7 +58,8 @@ def test_a_symbol_without_a_known_end_is_refused(run, command, name, text, symbo
     ("a.ini", INI, "x", "x = 9", INI.replace("x = 1", "x = 9")), ("a.properties", PROPERTIES, "A", "A=9", PROPERTIES.replace("A=1", "A=9")),
     ("a.ini", "[s]\nt = Don't panic\ny = 2\n", "t", "t = Do", "[s]\nt = Do\ny = 2\n"),
     ("a.properties", "A=\"it's\" # x\nB=2\n", "A", "A=1", "A=1\nB=2\n"),
-], ids=["ini", "properties", "apostrophe", "closed quote"])
+    ("a.ini", "[s]\nA = 1\n; c\n\nC = 4\n", "A", "A = 2", "[s]\nA = 2\n; c\n\nC = 4\n"),
+], ids=["ini", "properties", "apostrophe", "closed quote", "a comment below"])
 def test_a_key_on_one_line_is_still_replaced_and_deleted(run, name, text, symbol, snippet, expected):
     done, after = run(name, text, "edit", "--replace", symbol, "--snippet", snippet)
     assert (done.returncode, after) == (0, expected), done.stderr

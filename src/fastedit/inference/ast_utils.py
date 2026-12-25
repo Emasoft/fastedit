@@ -1471,13 +1471,15 @@ _OPENED_QUOTE_RE = re.compile(r"""[^=:]*[=:]\s*(?P<quote>\"{3}|'{3}|["'])(?!.*(?
 def _is_one_line_key(defn: dict, lines: list[str]) -> bool:
     """Whether a definition is a key whose value ends on its line, as ``x = 1`` in an INI file.
 
-    The next line is not deeper, the value does not start with a quote that stays open, and the line has no
-    backslash at its end.
+    The next line with a value is not deeper: one can follow below blank lines and comments. The value does not
+    start with a quote that stays open, and the line has no backslash at its end.
     """
     if defn.get("kind") != "key" or not defn["line_start"] <= len(lines):
         return False
-    line, below = lines[defn["line_start"] - 1], lines[defn["line_start"]:defn["line_start"] + 1]
-    goes_on = any(text.strip() and _leading_width(text) > _leading_width(line) for text in below)
+    line, width = lines[defn["line_start"] - 1], _leading_width(lines[defn["line_start"] - 1])
+    filled = (text for text in lines[defn["line_start"]:] if text.strip())
+    below = next((text for text in filled if _leading_width(text) > width or not text.lstrip().startswith(("#", ";"))), "")
+    goes_on = _leading_width(below) > width
     return not goes_on and not line.rstrip().endswith("\\") and not _OPENED_QUOTE_RE.match(line)
 
 

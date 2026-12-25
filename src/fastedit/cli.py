@@ -660,6 +660,7 @@ def _try_deterministic_replace(path, original_code, original_lines, snippet, rep
         _kept_lines_note,
         _misplaced_member,
         _normalize_merged_eol,
+        _part_of_the_target,
         _qualified_symbol_names,
         _refuse_lost_methods,
         _removed_lines_note,
@@ -1174,7 +1175,9 @@ def _try_deterministic_replace(path, original_code, original_lines, snippet, rep
         if (
             format_spec is not None
             and format_spec.definition_line_required
-            and not _snippet_splice_covers_deleted_lines(original_func, snippet_text)
+            and not _snippet_splice_covers_deleted_lines(
+                original_func, _part_of_the_target(snippet_text, str(path), language),
+            )
         ):
             print(
                 f"Deterministic replace for '{replace_sym}' would delete "

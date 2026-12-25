@@ -97,15 +97,40 @@ TLS = "server:\n  host: 1\n  port: 2\n  tls:\n    a: 1\n    b: 2\n"
 @pytest.mark.parametrize(("source", "snippet"), [
     (YAML, "server:\n  host: 9\n"),
     (YAML, "  host: 9\n  port: 2\n"),
+    (YAML, "server:\n  host: 9\nnew:\n  z: 3\n"),
+    (YAML, "server:\n  port: 2\nnew:\n  a: 1\n  b: 2\n"),
     (TLS, TLS.replace("  port: 2\n", "").replace("host: 1", "host: 9")),
     (TLS, TLS.replace("  port: 2\n", "")),
     (TLS, TLS.replace("  port: 2\n", "") + "    c: 3\n    d: 4\n"),
     ("server:\n  # why\n  host: 1\n  port: 2\n", "server:\n  host: 9\n  port: 2\n"),
-], ids=["a key left out", "no first line", "a key left out, the last line stays", "only left out", "left out, others added", "a comment left out"])
+], ids=["a key left out", "no first line", "a key left out, a new one below", "a key left out, a larger one below", "a key left out, the last line stays", "only left out", "left out, others added", "a comment left out"])
 def test_what_leaves_something_out_is_still_not_swapped(source, snippet):
     """The swap would delete it. The model has to decide, as before."""
     with pytest.raises(_ModelCalled):
         chunked_merge(source, snippet, "a.yaml", _model, language="yaml", replace="server")
+
+
+@pytest.mark.parametrize(("name", "target", "source", "snippet"), [
+    ("a.yaml", "server", YAML, "server:\n  host: 9\nnew:\n  a: 1\n  b: 2\n"),
+    ("a.toml", "a", "[a]\nx = 1\ny = 2\n", "[a]\nx = 9\n\n[n]\nr = 1\ns = 2\n"),
+], ids=["yaml", "toml"])
+def test_the_command_line_does_not_count_the_lines_of_a_new_symbol(tmp_path, monkeypatch, name, target, source, snippet):
+    """Without a model the edit fails; it wrote the snippet and dropped the line that is left out."""
+    for variable in ("FASTEDIT_BACKUP_DIR", "FASTEDIT_HUB_DIR", "FASTEDIT_MODEL_PATH"):
+        monkeypatch.setenv(variable, str(tmp_path / variable.lower()))
+    path = tmp_path / name
+    path.write_text(source)
+    done = subprocess.run(
+        [sys.executable, "-m", "fastedit", "edit", str(path), "--replace", target, "--snippet", snippet],
+        capture_output=True, text=True, timeout=120, check=False,
+    )
+    assert (done.returncode, path.read_text()) == (1, source), done.stderr
+
+
+def test_a_new_symbol_below_the_whole_target_is_written():
+    snippet = "server:\n  host: 9\n  port: 2\nnew:\n  z: 3\n"
+    merged = chunked_merge(YAML, snippet, "a.yaml", _no_model, language="yaml", replace="server").merged_code
+    assert merged == snippet + YAML[YAML.index("\nother"):]
 
 
 def test_a_markdown_paragraph_left_out_is_still_not_swapped():
