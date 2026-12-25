@@ -10,6 +10,7 @@ import tempfile
 from collections import Counter
 from pathlib import Path
 
+from ..data_gen.ast_analyzer import detect_language
 from .ast_utils import (
     _IMPORTS_SYMBOL_KIND,
     BatchEdit,
@@ -103,7 +104,7 @@ def delete_symbol(
 
     # For methods, delete just the method. For top-level items, find
     # enclosing boundaries to clean up properly.
-    around = Surroundings(original_code, language)
+    around = Surroundings(original_code, language or detect_language(file_path))
     first_line = around.first_line(target.line_start, header_length(file_path, original_lines))
     start_idx, end_idx = first_line - 1, target.line_end  # 0-indexed, exclusive end
     while end_idx > target.line_start and not original_lines[end_idx - 1].strip():
@@ -246,7 +247,7 @@ def move_symbol(
             f"Cannot move '{symbol}' after '{after}': their indentation differs, and move does not change it. "
             "Delete it first, then insert its code with `edit --after`."
         )
-    around = Surroundings(original_code, language)
+    around = Surroundings(original_code, language or detect_language(file_path))
     first_line = around.first_line(source_node.line_start, header_length(file_path, original_lines))
     src_start = first_line - 1
     moved = original_lines[src_start:src_end]

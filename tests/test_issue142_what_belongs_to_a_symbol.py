@@ -91,6 +91,25 @@ def test_what_does_not_belong_to_it_stays(tmp_path, ending, text, symbol, expect
     assert result.note == ""
 
 
+@pytest.mark.parametrize(("text", "symbol", "expected"), [
+    ("//! crate\n//! more\nfn b() {}\n\nfn c() {}\n", "b", "//! crate\n//! more\nfn c() {}\n"),
+    ("/*! crate */\nfn b() {}\n\nfn c() {}\n", "b", "/*! crate */\nfn c() {}\n"),
+    ("//! crate\n/// about b\nfn b() {}\n\nfn c() {}\n", "b", "//! crate\nfn c() {}\n"),
+    ("mod m {\n    //! about m\n    fn b() {}\n\n    fn c() {}\n}\n", "b", "mod m {\n    //! about m\n    fn c() {}\n}\n"),
+], ids=["lines", "block", "above the comment of b", "module"])
+def test_a_rust_comment_about_the_whole_module_stays(tmp_path, text, symbol, expected):
+    path = _file(tmp_path, "rs", text)
+    assert delete_symbol(path, symbol, "rust").merged_code == expected
+    moved = move_symbol(path, symbol, "c", "rust").merged_code
+    assert moved.index("rate" if "crate" in text else "about m") < moved.index("fn c") < moved.index("fn b")
+
+
+def test_without_a_language_the_file_name_gives_it(tmp_path):
+    path = _file(tmp_path, "rs", "fn a() {}\n\n#[test]\nfn b() {}\n\nfn c() {}\n")
+    assert delete_symbol(path, "b").merged_code == "fn a() {}\n\nfn c() {}\n"
+    assert move_symbol(path, "b", "c").merged_code == "fn a() {}\n\nfn c() {}\n\n#[test]\nfn b() {}\n"
+
+
 TEMPLATE_CLASS = "template <typename T>\nclass K {\n public:\n  void a() {}\n\n  void b() {}\n\n  void c() {}\n};\n"
 
 

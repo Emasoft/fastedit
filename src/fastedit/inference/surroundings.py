@@ -20,6 +20,8 @@ _ATTACHED_NODE_TYPES: dict[str, frozenset[str]] = {
 }
 # Nodes around a definition whose first line stands above it: ``template <typename T>``.
 _WRAPPER_NODE_TYPES: dict[str, frozenset[str]] = {"cpp": frozenset({"template_declaration"})}
+# Comments that describe the file or block they stand in, not what follows: ``//! About this crate`` in Rust.
+_INNER_COMMENTS: dict[str, tuple[bytes, ...]] = {"rust": (b"//!", b"/*!"), "zig": (b"//!",)}
 # Texts whose last blank lines can be part of the value: YAML ``|+``.
 _TEXT_NODE_TYPES: dict[str, frozenset[str]] = {"yaml": frozenset({"block_scalar"})}
 
@@ -51,6 +53,8 @@ class Surroundings:
     def _belongs_to_what_follows(self, node: tree_sitter.Node) -> bool:
         from .doc_prefix import is_doc_or_attached
 
+        if self._bytes.startswith(_INNER_COMMENTS.get(self.language, ()), node.start_byte):
+            return False
         if "comment" in node.type or node.type in _ATTACHED_NODE_TYPES.get(self.language, ()):
             return True
         if node.type == "html_block":  # a comment in Markdown
