@@ -4087,6 +4087,12 @@ def cmd_pull(args):
     """Pull the merge model from HuggingFace."""
     from .model_download import get_model_path
     path = get_model_path(model_name=args.model)
+    if not Path(path).is_dir():
+        print(
+            f"Error: FASTEDIT_MODEL_PATH names a folder that does not exist: {path}. Nothing was downloaded; "
+            f"unset the variable to download the model.", file=sys.stderr,
+        )
+        sys.exit(1)
     print(f"Model ready at: {path}")
 
 
