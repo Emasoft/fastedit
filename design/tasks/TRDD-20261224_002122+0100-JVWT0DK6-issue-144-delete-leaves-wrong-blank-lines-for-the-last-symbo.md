@@ -1,10 +1,10 @@
 ---
 trdd-id: JVWT0DK6
 title: Issue 144 delete leaves wrong blank lines for the last symbol of a class or a file
-column: todo
+column: dev
 status: tasked
 created: 2026-12-24T00:21:22+0100
-updated: 2026-12-24T00:21:22+0100
+updated: 2026-12-25T08:31:47+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix

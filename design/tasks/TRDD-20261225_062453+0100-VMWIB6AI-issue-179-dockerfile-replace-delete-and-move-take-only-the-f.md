@@ -1,10 +1,10 @@
 ---
 trdd-id: VMWIB6AI
 title: Issue 179 Dockerfile replace, delete and move take only the FROM line of a build stage
-column: todo
+column: dev
 status: tasked
 created: 2026-12-25T06:24:53+0100
-updated: 2026-12-25T06:24:53+0100
+updated: 2026-12-25T08:32:02+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix

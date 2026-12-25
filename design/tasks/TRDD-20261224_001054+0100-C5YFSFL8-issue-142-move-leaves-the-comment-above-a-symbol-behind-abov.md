@@ -1,10 +1,10 @@
 ---
 trdd-id: C5YFSFL8
 title: Issue 142 move leaves the comment above a symbol behind above the wrong symbol
-column: todo
+column: dev
 status: tasked
 created: 2026-12-24T00:10:54+0100
-updated: 2026-12-24T00:10:54+0100
+updated: 2026-12-25T08:31:38+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix

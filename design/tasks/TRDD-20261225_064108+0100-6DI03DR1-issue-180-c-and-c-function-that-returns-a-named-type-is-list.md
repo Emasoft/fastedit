@@ -1,10 +1,10 @@
 ---
 trdd-id: 6DI03DR1
 title: Issue 180 C and C++ function that returns a named type is listed under the name of that type
-column: todo
+column: dev
 status: tasked
 created: 2026-12-25T06:41:08+0100
-updated: 2026-12-25T06:41:08+0100
+updated: 2026-12-25T08:31:57+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix
