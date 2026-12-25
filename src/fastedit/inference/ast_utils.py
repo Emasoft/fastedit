@@ -170,6 +170,7 @@ def get_ast_map_from_source(
         PATHOLOGICAL_RECOVERY_GRAMMARS,
         bounded_parse_diagnostics,
         canonical_language_name,
+        declared_name,
         detect_language,
         get_parser,
     )
@@ -218,6 +219,8 @@ def get_ast_map_from_source(
             return source_bytes[name_child.start_byte:name_child.end_byte].decode(
                 "utf-8", errors="replace",
             )
+        if declared := declared_name(node, source_bytes):
+            return declared
         # Fallback: scan for common identifier node types.
         for child in node.children:
             if child.type in (
@@ -227,19 +230,6 @@ def get_ast_map_from_source(
                 return source_bytes[child.start_byte:child.end_byte].decode(
                     "utf-8", errors="replace",
                 )
-        # B3: C/C++ `function_definition` carries the name inside a
-        # `function_declarator` (the `declarator` field), not as a direct
-        # identifier child — descend into it so C/C++ functions surface in
-        # the map instead of being silently dropped as anonymous.
-        for child in node.children:
-            if child.type == "function_declarator":
-                identifier = _first_descendant_of_type(
-                    child, ("identifier", "field_identifier"),
-                )
-                if identifier is not None:
-                    return source_bytes[
-                        identifier.start_byte:identifier.end_byte
-                    ].decode("utf-8", errors="replace")
         return ""
 
     def _definition(node) -> tuple[str, int | None]:

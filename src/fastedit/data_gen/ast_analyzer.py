@@ -721,6 +721,26 @@ def parse_code(source: str, language: str) -> tree_sitter.Tree:
     return parser.parse(normalize_bare_cr_for_ast(source).encode("utf-8"))
 
 
+def declared_name(node: tree_sitter.Node, source_bytes: bytes) -> str:
+    """The name of a C or C++ function, which its ``declarator`` holds; "" for a node without one.
+
+    The return type stands before it and can be an identifier too: ``Foo make(void)`` (issue #180).
+    """
+    declarator = node.child_by_field_name("declarator")
+    if declarator is None:
+        return ""
+    while declarator.type != "operator_cast":
+        inner = declarator.child_by_field_name("declarator")
+        if inner is None and declarator.type.endswith("_declarator"):  # ``&ref`` and ``(par)`` have no field for it
+            inner = next((child for child in declarator.named_children if child.type != "comment"), None)
+        inner = inner or declarator.child_by_field_name("name")  # ``Foo::make``
+        if inner is None:
+            break
+        declarator = inner
+    end = declarator.child_by_field_name("type") or declarator  # ``operator bool`` of ``operator bool() const``
+    return source_bytes[declarator.start_byte:end.end_byte].decode("utf-8")
+
+
 def _get_node_name(
     node: tree_sitter.Node,
     source_bytes: bytes,
@@ -730,6 +750,8 @@ def _get_node_name(
     # Elixir: every defining construct is a `call` — use the dedicated extractor.
     if language == "elixir" and node.type == "call":
         return _elixir_definition_name(node, source_bytes)
+    if name := declared_name(node, source_bytes):
+        return name
 
     # Look for an identifier child node
     for child in node.children:
