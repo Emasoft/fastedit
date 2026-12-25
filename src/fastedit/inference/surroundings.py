@@ -21,7 +21,7 @@ _ATTACHED_NODE_TYPES: dict[str, frozenset[str]] = {
 # Nodes around a definition whose first line stands above it: ``template <typename T>``.
 _WRAPPER_NODE_TYPES: dict[str, frozenset[str]] = {"cpp": frozenset({"template_declaration"})}
 # Comments that describe the file or block they stand in, not what follows: ``//! About this crate`` in Rust.
-_INNER_COMMENTS: dict[str, tuple[bytes, ...]] = {"rust": (b"//!", b"/*!"), "zig": (b"//!",)}
+_INNER_COMMENTS: dict[str, tuple[bytes, ...]] = {"rust": (b"//!", b"/*!")}
 # Texts whose last blank lines can be part of the value: YAML ``|+``.
 _TEXT_NODE_TYPES: dict[str, frozenset[str]] = {"yaml": frozenset({"block_scalar"})}
 
@@ -96,11 +96,12 @@ class Surroundings:
                 row = around.start_point[0]
         return self.attached_block(row, column, header) + 1
 
-    def last_line(self, line_start: int, line_end: int) -> int:
+    def last_line(self, line_start: int, line_end: int, deeper_inside: bool = False) -> int:
         """The last line of a symbol whose range reaches down to the next one, as in TOML and Markdown.
 
         A comment below a blank line does not belong to it: it can describe the next symbol, and a delete must not
         take it (issue #135). One right below a value, such as a disabled entry, does, and so does a deeper one.
+        With *deeper_inside* the entries stand deeper than the symbol, so one that does not is about the next symbol.
         """
         column, end = _width(self.lines[line_start - 1]), line_end
         while True:
@@ -111,7 +112,9 @@ class Surroundings:
             if place is None or place[1] > column:
                 return end
             first = self.attached_block(last, place[1])
-            if first <= line_start or self.lines[first - 1].strip():
+            above = self.lines[first - 1]
+            of_the_next = deeper_inside and (first == line_start or _width(above) > place[1])
+            if first < line_start or (above.strip() and not of_the_next):
                 return end
             end = first
             while not self.lines[end - 1].strip():
