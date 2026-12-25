@@ -191,6 +191,8 @@ class MoveToFilePlan:
     # Files we identified as importers but chose not to rewrite (wildcard
     # imports, re-exports, etc.). Paired with a short reason string.
     skipped_importers: list[dict] = field(default_factory=list)
+    # Files that use the symbol and import the target already (issue #169).
+    unchanged_users: list[str] = field(default_factory=list)
     # True when the plan was applied (files written), False on dry-run.
     applied: bool = False
     # Free-form human message suitable for CLI/MCP output.
@@ -1799,6 +1801,65 @@ def _extract_span(
     return remaining, (start_idx + 1, target.line_end), extracted
 
 
+# Languages that use each other's symbols.
+_SHARED_SYMBOLS = (frozenset({"c", "cpp"}), frozenset({"java", "kotlin", "scala"}))
+
+
+def _is_same_language(file: str | None, family: str) -> bool:
+    """Whether a reference in *file* can mean a symbol of *family*: in Ruby ``a`` is not the ``a`` of a Python file.
+
+    A file type that is not known here counts.
+    """
+    other = _ext_family(Path(file).suffix.lower()) if file else None
+    return other in (None, family) or any({other, family} <= group for group in _SHARED_SYMBOLS)
+
+
+def _uses_through_the_module(
+    family: str, refs: list[dict], symbol: str, from_path: Path, to_path: Path,
+) -> list[ImportRewrite]:
+    """The files that reach the symbol by the name of its module, such as ``import s`` and ``s.a()`` (issue #173).
+
+    Their import does not name the symbol, so it is not rewritten. Whether such a file needs the old module, the
+    new one or both cannot be read from one line, so its first use is listed for manual review. For languages
+    whose imports name the symbol.
+    """
+    # The name of a package or an index file is that of its folder.
+    module = from_path.parent.name if from_path.stem in ("__init__", "index", "mod") else from_path.stem
+    by_file: dict[Path, list[dict]] = {}
+    for ref in refs:
+        if ref.get("file"):
+            by_file.setdefault(Path(ref["file"]).resolve(), []).append(ref)
+    review = []
+    for path, file_refs in by_file.items():
+        if path == from_path.resolve():
+            continue
+        imports = {id(ref) for ref in _filter_refs_to_imports(file_refs, family)}
+        uses = [ref for ref in file_refs if id(ref) not in imports and ref.get("kind") != "definition"]
+        try:
+            lines = split_lines(read_source(path)[0])
+        except (OSError, UnsupportedEncodingError):
+            continue
+        # The words of the imports that name the module; an alias (``import s as q``) is one of them.
+        imported = {
+            word for line in lines if _is_import_line_for(family, line)
+            for word in (re.findall(r"\w+", line) if re.search(rf"\b{re.escape(module)}\b", line) else ())
+        }
+        # It defines the name, imports it by name, or will define it: the target.
+        has_own = len(uses) < len(file_refs) or path == to_path.resolve()
+        for ref in uses:
+            line = lines[ref["line"] - 1] if 0 < ref.get("line", 0) <= len(lines) else ""
+            before = re.findall(rf"(\w+)\s*(?:\.|::)\s*{re.escape(symbol)}\b", line)
+            reached = bool({module, *imported} & set(before)) if before else bool(imported) and not has_own
+            if not reached:
+                continue
+            review.append(ImportRewrite(
+                file=ref["file"], line=ref["line"], old_import=line.strip(), new_import="", manual_review=True,
+                reason=f"it seems to reach '{symbol}' through a module named {module}, not by an import of the name",
+            ))
+            break
+    return review
+
+
 def _split_by_use(
     family: str, refs_by_file: dict[str, list[dict]], uses: dict[Path, dict], from_path: Path, to_path: Path,
 ) -> tuple[dict[str, list[dict]], list[ImportRewrite]]:
@@ -2005,6 +2066,7 @@ def move_to_file(
     search = {"strict": something_left or not file_named, "timeout": _SEARCH_TIMEOUT_S}
     answer = _run_tldr_references(symbol, root, **search)
     raw_refs = with_files_tldr_misreads(answer, symbol, root, **search, unreadable=unreadable)["references"]
+    raw_refs = [ref for ref in raw_refs if _is_same_language(ref.get("file"), family)]
     import_refs = _filter_refs_to_imports(raw_refs, family)
 
     # For langs where imports name the FILE (not the symbol) — ruby,
@@ -2087,8 +2149,11 @@ def move_to_file(
     if something_left:
         refs_by_file, without_import = _split_by_use(family, refs_by_file, uses, from_path, to_path)
         dest_rewrites += without_import
+    if not file_named:
+        dest_rewrites += _uses_through_the_module(family, raw_refs, symbol, from_path, to_path)
     rewrites: list[ImportRewrite] = list(dest_rewrites)
     skipped: list[dict] = []
+    unchanged: list[str] = []
     # Every write is staged, so a dry-run is a no-op: content, encoding and stat of the read.
     # The target comes first and the source last: whatever stops the writes, the symbol is never lost.
     staged_writes: list[tuple[Path, str, str, os.stat_result]] = [(to_path, new_to_content, dst_encoding, dst_stat)]
@@ -2149,6 +2214,7 @@ def move_to_file(
                 if reason:
                     new_text = None
             if has_target and something_left:
+                unchanged.append(file_str)
                 continue
             if has_target:  # a second one would define everything twice in C
                 new_text = ""
@@ -2212,6 +2278,7 @@ def move_to_file(
             for r in rewrites
         ],
         skipped_importers=skipped,
+        unchanged_users=list(dict.fromkeys(unchanged)),
         applied=False,
     )
     if unreadable:
@@ -2280,8 +2347,8 @@ def _format_plan_message(plan: MoveToFilePlan, preview: bool) -> str:
     ]
     rewritten = [r for r in plan.import_rewrites if not r["manual_review"]]
     review = [r for r in plan.import_rewrites if r["manual_review"]]
-    if not plan.import_rewrites:
-        lines.append("  imports rewritten: none (no consumers found)")
+    if not plan.import_rewrites and not plan.unchanged_users:
+        lines.append("  imports rewritten: none (no import to change was found)")
     for title, tag, entries in (("imports rewritten", "", rewritten), ("not changed, for manual review", " [manual review]", review)):
         if not entries:
             continue
@@ -2294,6 +2361,11 @@ def _format_plan_message(plan: MoveToFilePlan, preview: bool) -> str:
             )
         if len(entries) > 10:
             lines.append(f"    ... and {len(entries) - 10} more")
+    if plan.unchanged_users:
+        lines.append(f"  no change needed, the target is imported already: {len(plan.unchanged_users)} file(s)")
+        lines += [f"    {name}" for name in plan.unchanged_users[:10]]
+        if len(plan.unchanged_users) > 10:
+            lines.append(f"    ... and {len(plan.unchanged_users) - 10} more")
     if plan.skipped_importers:
         lines.append(f"  skipped importers: {len(plan.skipped_importers)}")
     return "\n".join(lines)
