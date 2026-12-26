@@ -179,6 +179,7 @@ def _persist_merge(
         "• replace a whole class:                replace='Class', snippet=<complete class, no marker>\n"
         "• change some members of a class:       replace='Class', snippet=<changed and new members, a marker for the rest>\n"
         "• surgical class-member edit:           replace='Class', preserve_siblings=True, snippet=<class shell + changed members>\n"
+        "Symbol names in after/replace: NAME@top is the NAME that is no member of anything.\n"
         "\n"
         "MARKERS (all accepted — pick the shortest):\n"
         "• #...   — 2 tokens (Python / Ruby / Elixir)\n"

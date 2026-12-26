@@ -664,6 +664,8 @@ def _try_deterministic_replace(path, original_code, original_lines, snippet, rep
         _snippet_splice_covers_deleted_lines,
         get_ast_map,
         get_ast_map_from_source,
+        refuse_extension,
+        refuse_namesake,
     )
     from .inference.text_match import (
         _marker_snippet_placement_refusal,
@@ -755,6 +757,8 @@ def _try_deterministic_replace(path, original_code, original_lines, snippet, rep
     func_start = target_node.line_start - 1  # 0-indexed
     func_end = target_node.line_end  # exclusive
     original_func = "".join(original_lines[func_start:func_end])
+    refuse_extension(target_node, original_func, snippet, language)
+    refuse_namesake(target_node, ast_nodes, snippet, str(path), language)
 
     # Issue #4: JSON key-level edits — a bare JSON VALUE snippet ("new",
     # new, true, {"debug": true}) or a restated `"key": value` pair
@@ -1110,7 +1114,9 @@ def _try_deterministic_replace(path, original_code, original_lines, snippet, rep
             f"or use --after to insert."
         )
 
-    _refuse_lost_methods(target_node, ast_nodes, snippet, str(path), language)
+    renamed_note = _refuse_lost_methods(
+        target_node, ast_nodes, snippet, str(path), language, text=original_code,
+    )
 
     # Direct replacement: snippet IS the new symbol. Swap line ranges.
     snippet_text = normalize_line_endings(snippet, line_ending).rstrip("\r\n") + line_ending
@@ -1207,7 +1213,7 @@ def _try_deterministic_replace(path, original_code, original_lines, snippet, rep
             chunks_used=0, chunk_regions=[], model_tokens=0, latency_ms=0.0,
             note=_removed_lines_note(
                 replace_sym, target_node.kind, original_func, snippet_text,
-            ),
+            ) + renamed_note,
         )
     if indent_override is not None:
         # The whole symbol WAS passed; the chosen level is the likely cause,
@@ -4487,7 +4493,7 @@ def main():
     # alone (argparse exits 2 before anything is read).
     after_group = edit_p.add_mutually_exclusive_group()
     after_group.add_argument(
-        "--after", default=None, type=_symbol_name, help="Insert new code after this symbol",
+        "--after", default=None, type=_symbol_name, help="Insert new code after this symbol (NAME@top: the NAME that is no member)",
     )
     after_group.add_argument(
         "--after-imports", dest="after_imports", action="store_true",
@@ -4495,7 +4501,7 @@ def main():
              "(equivalent to --after imports)",
     )
     edit_p.add_argument(
-        "--replace", default=None, type=_symbol_name, help="Replace this symbol with the snippet",
+        "--replace", default=None, type=_symbol_name, help="Replace this symbol with the snippet (NAME@top: the NAME that is no member)",
     )
     edit_p.add_argument(
         "--indent", type=_indent_columns, default=None, dest="indent",
@@ -4578,7 +4584,7 @@ def main():
              "(refuses if cross-file callers exist; use --force to override)",
     )
     del_p.add_argument("file", help="Path to source file")
-    del_p.add_argument("symbol", help="Symbol name to delete (e.g. 'my_func' or 'MyClass.method')")
+    del_p.add_argument("symbol", help="Symbol name to delete (e.g. 'my_func' or 'MyClass.method'; NAME@top: the NAME that is no member)")
     del_p.add_argument(
         "--force", action="store_true",
         help="Delete even if other files still reference the symbol "
@@ -4588,8 +4594,8 @@ def main():
     # --- move (no model) ---
     mv_p = sub.add_parser("move", help="Move a symbol to after another symbol")
     mv_p.add_argument("file", help="Path to source file")
-    mv_p.add_argument("symbol", help="Symbol to move")
-    mv_p.add_argument("--after", required=True, help="Move after this symbol")
+    mv_p.add_argument("symbol", help="Symbol to move (NAME@top: the NAME that is no member)")
+    mv_p.add_argument("--after", required=True, help="Move after this symbol (NAME@top: the NAME that is no member)")
 
     # --- rename (no model) ---
     rn_p = sub.add_parser(
@@ -4628,7 +4634,7 @@ def main():
         "move-to-file",
         help="Move a symbol from one file to another and rewrite imports",
     )
-    mtf_p.add_argument("symbol", help="Symbol to move")
+    mtf_p.add_argument("symbol", help="Symbol to move (NAME@top: the NAME that is no member)")
     mtf_p.add_argument("from_file", help="Source file (must contain the symbol)")
     mtf_p.add_argument("to_file", help="Destination file (must exist, same language)")
     mtf_p.add_argument(
