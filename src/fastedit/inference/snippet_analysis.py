@@ -11,6 +11,7 @@ import os
 import re
 import tempfile
 
+from ..data_gen.ast_analyzer import detect_language, with_opening
 from ..io_utils import write_all
 from ..split_join import split_lines, split_lines_keepends
 from .ast_utils import (
@@ -288,7 +289,7 @@ def _top_level_extras(
         tmp_path = None
         try:
             fd, tmp_path = tempfile.mkstemp(suffix=ext)
-            write_all(fd, snippet.encode())
+            write_all(fd, with_opening(snippet, language).encode())
             os.close(fd)
             files = (_snippet_structure(tmp_path) or {}).get("files", [])
             if files:
@@ -409,7 +410,7 @@ def _try_tldr_snippet_parse(snippet: str, ext: str, language: str | None = None)
     tmp_path = None
     try:
         fd, tmp_path = tempfile.mkstemp(suffix=ext)
-        write_all(fd, snippet.encode())
+        write_all(fd, with_opening(snippet, detect_language(f"snippet{ext}")).encode())
         os.close(fd)
 
         files = (_snippet_structure(tmp_path) or {}).get("files", [])
@@ -447,7 +448,7 @@ def _get_snippet_definitions(snippet: str, language: str | None) -> list[ASTNode
     tmp_path = None
     try:
         fd, tmp_path = tempfile.mkstemp(suffix=ext)
-        write_all(fd, snippet.encode())
+        write_all(fd, with_opening(snippet, language).encode())
         os.close(fd)
         nodes = _get_ast_via_structure(tmp_path)
         if not nodes and not nodes.failure:

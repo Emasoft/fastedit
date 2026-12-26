@@ -5032,7 +5032,7 @@ def chunked_merge(
                     f"replace='{named}.{extras[0]}', remove one with "
                     f"`fastedit delete <file> {named}.{extras[0]}`, or "
                     f"send the complete class alone, without a keep-marker, if it "
-                    f"parses on its own (a PHP class does not)."
+                    f"parses on its own."
                     + (
                         f" To name it '{head_name}', first use fast_rename (`fastedit rename`), "
                         f"which changes that name in the whole file."
@@ -5394,7 +5394,7 @@ def chunked_merge(
             ):
                 from pathlib import Path as _Path
                 # A whole class is swapped only when it can be compared, which
-                # takes this parser. A PHP class without `<?php` gives nothing.
+                # takes this parser.
                 snippet_parse = [
                     n.name for n in get_ast_map_from_source(snippet, file_path, language) or []
                 ] if whole_class else _try_tldr_snippet_parse(
