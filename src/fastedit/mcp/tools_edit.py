@@ -28,6 +28,7 @@ from ..write_gates import (
     _all_chunks_rejected,
     _rejection_cause_and_advice,
     _rejection_refusal,
+    no_change_message,
 )
 from .server import ConcurrentModificationError, _atomic_write, mcp
 
@@ -411,6 +412,9 @@ async def fast_edit(
                 f"Wrote to {file_path} anyway. {metrics}"
             )
 
+        if result.merged_code == original_code:
+            return no_change_message(file_path)
+
         # B23: write with the codec the file was read with, so untouched
         # bytes (a latin-1 é, a BOM) round-trip exactly. B37: the read-time
         # stat guards against clobbering an external write.
@@ -618,6 +622,8 @@ async def fast_batch_edit(
                 f"Wrote to {file_path} anyway. {metrics}"
             )
 
+        if result.merged_code == original_code:
+            return no_change_message(file_path)
         try:
             _atomic_write(
                 path, result.merged_code, backups=backups, encoding=encoding,
@@ -678,6 +684,7 @@ async def fast_multi_edit(
     results: list[str] = []
     written_files = 0
     refused_files = 0
+    unchanged_files = 0
     total_tokens = 0
     total_latency = 0.0
     total_edits = 0
@@ -792,6 +799,9 @@ async def fast_multi_edit(
                     f"anyway."
                 )
                 refused_files += 1
+            elif result.merged_code == original_code:
+                results.append(f"{fp}: {no_change_message(fp)}")
+                unchanged_files += 1
             else:
                 try:
                     _atomic_write(
@@ -842,6 +852,8 @@ async def fast_multi_edit(
             f"Applied {total_edits} edit(s) across {written_files} of "
             f"{len(file_edits_list)} file(s); {refused_files} file(s) not written. "
         )
+    elif unchanged_files:
+        header = f"Applied {total_edits} edit(s) across {written_files} of {len(file_edits_list)} file(s). "
     else:
         header = (
             f"Applied {total_edits} edit(s) across {len(file_edits_list)} file(s). "

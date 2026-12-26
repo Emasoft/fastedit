@@ -597,6 +597,19 @@ def test_issue106_mcp_tools_place_a_field_at_the_end_of_the_class(tmp_path, monk
         assert path.read_text(encoding="utf-8") == _CLASS[:-2] + "  x = 1\n}\n", message
 
 
+def test_issue189_mcp_tools_say_when_nothing_changed(tmp_path, monkeypatch):
+    _install_fake_mcp(monkeypatch)
+    path = tmp_path / "a.ts"
+    path.write_text(_CLASS, encoding="utf-8")
+    before = path.stat()
+    for tool in (_fast_edit, _fast_batch_edit, _fast_multi_edit):
+        message = tool(path, _CLASS)
+        assert f"No change resulted from the edits to {path}" in message, message
+        assert "Applied 1 edit" not in message, message
+    assert "Applied 0 edit(s) across 0 of 1 file(s)." in message
+    assert (path.stat().st_mtime_ns, path.stat().st_ino) == (before.st_mtime_ns, before.st_ino)
+
+
 def test_issue127_mcp_tools_change_a_method_beside_a_marker(tmp_path, monkeypatch):
     _install_fake_mcp(monkeypatch)
     path = tmp_path / "a.ts"

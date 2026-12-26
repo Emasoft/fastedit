@@ -2744,7 +2744,11 @@ def _cmd_batch_edit_locked(args):
         ConcurrentModificationError,
         _atomic_write,
     )
-    from .write_gates import _all_chunks_rejected, _rejection_refusal
+    from .write_gates import (
+        _all_chunks_rejected,
+        _rejection_refusal,
+        no_change_message,
+    )
 
     # Issue #9: bounded single read via the shared '-' helper.
     edits_json = _read_dash_stdin("--edits") if args.edits == "-" else args.edits
@@ -2857,6 +2861,9 @@ def _cmd_batch_edit_locked(args):
         # The shared refusal already opens with "Error: " — print it as-is.
         print(_rejection_refusal(result, metrics), file=sys.stderr)
         sys.exit(1)
+    if result.merged_code == original_code:
+        print(no_change_message(args.file))
+        return
     try:
         _atomic_write(
             path, result.merged_code, backups=backups, encoding=encoding,
@@ -2942,7 +2949,11 @@ def _cmd_multi_edit_model_window(args, file_edits_list, backend_merge_fn):
         ConcurrentModificationError,
         _atomic_write,
     )
-    from .write_gates import _all_chunks_rejected, _rejection_refusal
+    from .write_gates import (
+        _all_chunks_rejected,
+        _rejection_refusal,
+        no_change_message,
+    )
 
     backups = BackupStore()
 
@@ -3021,6 +3032,7 @@ def _cmd_multi_edit_model_window(args, file_edits_list, backend_merge_fn):
     # telling the user nothing. The same swap was rejected elsewhere in this
     # codebase and is rejected here.
     pending: list[tuple[Path, str, int, object, str, os.stat_result, str]] = []
+    unchanged: set[Path] = set()
     for entry in file_edits_list:
         path = Path(entry["file_path"])
         batch = [
@@ -3052,6 +3064,8 @@ def _cmd_multi_edit_model_window(args, file_edits_list, backend_merge_fn):
             print("Error: no files were modified.", file=sys.stderr)
             sys.exit(1)
         pending.append((path, result.merged_code, len(batch), result, original_hash, read_stat, encoding))
+        if result.merged_code == original_code:
+            unchanged.add(path)
 
     # PHASE 2.5 -- re-verify every target BEFORE writing any of them.
     #
@@ -3134,6 +3148,9 @@ def _cmd_multi_edit_model_window(args, file_edits_list, backend_merge_fn):
             # The shared refusal already opens with "Error: " — print as-is.
             print(_rejection_refusal(result, metrics), file=sys.stderr)
             refused_targets.append(str(path))
+            continue
+        if path in unchanged:
+            print(no_change_message(path))
             continue
         try:
             _atomic_write(
