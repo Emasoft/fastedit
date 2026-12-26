@@ -82,7 +82,7 @@ async def fast_delete(file_path: str, symbol: str, force: bool = False) -> str:
     files the delete is REFUSED with a structured message listing those
     callers (truncated at 10). Pass ``force=True`` to override, or run
     `fast_rename_all` to migrate callers first.
-    If the search times out the delete is refused. If `tldr` is unavailable
+    If the search fails the delete is refused. If `tldr` is unavailable
     (missing binary, etc.) the check
     falls open — a note is appended to the success message and the delete
     proceeds. We don't fail-close on infra issues.
@@ -110,7 +110,7 @@ async def fast_delete(file_path: str, symbol: str, force: bool = False) -> str:
         if _lock_refusal:
             return f"Error: {_lock_refusal}"
         # M2: cross-file caller-safety check. Skipped on force=True. The
-        # tldr subprocess (its own timeout) runs on a worker thread so the
+        # tldr subprocess (it can wait long) runs on a worker thread so the
         # event loop keeps serving other requests while it runs.
         if not force:
             project_root = _find_project_root(path)
@@ -120,7 +120,7 @@ async def fast_delete(file_path: str, symbol: str, force: bool = False) -> str:
                     file_path=path, symbol=symbol, project_root=project_root,
                 )
             except CallerSearchFailed as e:
-                return f"Refused: {e}. Pass force=True (MCP) / --force (CLI) to delete without the check."
+                return f"Refused: {e}. Try again, or pass force=True (MCP) / --force (CLI) to delete without the check."
             if refs:
                 return format_refusal_message(
                     symbol,
