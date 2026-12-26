@@ -18,6 +18,7 @@ from fastedit.inference.chunked_merge import (
     batch_chunked_merge,
     chunked_merge,
 )
+from fastedit.inference.doc_prefix import DocReplacement
 from fastedit.inference.merge import MergeResult
 
 ORIGINAL = "a = f(1)\nb = g(2)\nc = h(3)\n"
@@ -98,7 +99,7 @@ def test_doc_splice_keeps_parse_validity_when_the_file_was_already_broken():
         chunk_regions=[(1, 2)], model_tokens=0, latency_ms=0.0,
     )
 
-    result = _finish_documented_replace(accepted, "python", lambda code: "# doc\n" + code)
+    result = _finish_documented_replace(accepted, "python", DocReplacement("", "", "# doc\n"))
 
     assert result.merged_code == "# doc\n" + merged
     assert result.parse_valid

@@ -99,6 +99,7 @@ LANGUAGE_ALIASES: dict[str, GrammarSpec] = {
     "php": GrammarSpec(
         modules=("tree_sitter_php",), entries=("language_php", "language"),
     ),
+    "php_only": GrammarSpec(modules=("tree_sitter_php",), entries=("language_php_only",)),
     "elixir": GrammarSpec(
         modules=("tree_sitter_elixir",), entries=("language",),
     ),
@@ -708,16 +709,42 @@ def detect_language(file_path: str | Path) -> str | None:
     return EXTENSION_TO_LANGUAGE.get(path.suffix.lower()) or _FILE_NAME_TO_LANGUAGE.get(path.name.lower().split(".")[0])
 
 
+@dataclass(frozen=True)
+class _Opening:
+    """What makes the text of a language code, and the grammar for a piece of code cut out from below it."""
+
+    text: str
+    seen: str
+    grammar: str
+
+
+# PHP above ``<?php`` is plain text to its grammar, and so is a snippet, which does not repeat the tag (issue #108).
+_OPENINGS: dict[str, _Opening] = {"php": _Opening("<?php ", "<?", "php_only")}
+
+
+def with_opening(source: str, language: str | None) -> str:
+    """*source* as a program has to see it that reads a file. No line moves."""
+    opening = _OPENINGS.get(canonical_language_name(language or ""))
+    return source if opening is None or opening.seen in source else opening.text + source
+
+
 def parse_code(source: str, language: str) -> tree_sitter.Tree:
     """Parse source code into a tree-sitter AST.
 
     The parser does not take a bare CR for a line end. It is read as LF here,
     of the same length, so rows and bytes stay those of *source* (issue #124).
+    A piece of code without the opening of its language is read as code, if it is
+    that: a page of HTML in a PHP file is not.
     """
     from ..split_join import normalize_bare_cr_for_ast
 
-    parser = get_parser(language)
-    return parser.parse(normalize_bare_cr_for_ast(source).encode("utf-8"))
+    text = normalize_bare_cr_for_ast(source).encode("utf-8")
+    opening = _OPENINGS.get(canonical_language_name(language))
+    if opening is not None and opening.seen not in source:
+        tree = get_parser(opening.grammar).parse(text)
+        if not tree.root_node.has_error:
+            return tree
+    return get_parser(language).parse(text)
 
 
 def declared_name(node: tree_sitter.Node, source_bytes: bytes) -> str:

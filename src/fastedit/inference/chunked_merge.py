@@ -103,6 +103,7 @@ from .snippet_analysis import (  # noqa: F401
     _strip_marker_lines,
     _top_level_extras,
     _try_tldr_snippet_parse,
+    snippet_definitions,
 )
 from .surroundings import (
     Surroundings,
@@ -188,6 +189,24 @@ def _snippet_has_target_signature(snippet: str, target_name: str) -> bool:
             if m and m.group(1) == target_name:
                 return True
     return False
+
+
+def _snippet_defines_target(snippet: str, target, file_path: str, language: str | None) -> bool:
+    """Whether the parser finds the definition of *target* in the snippet.
+
+    :func:`_snippet_has_target_signature` knows only some forms of a line. ``public int a(int x) throws E {`` and
+    ``a(x: number): number {`` are not among them, so the old signature was put above the new one.
+    A variable with the name of a function is a line of its body: ``const a = compute();`` in ``a``.
+    """
+    text = textwrap.dedent(snippet)
+    lines = split_lines_keepends(text)
+    function = target.kind in ("function", "method")
+    return any(
+        n.name == target.name and (
+            not function or _holds_function(n.kind, "".join(lines[n.line_start - 1:n.line_end]), language)
+        )
+        for n in snippet_definitions(text, file_path, language)
+    )
 
 
 def _tokens_declare_insertion_only(
@@ -583,8 +602,10 @@ def _replaces_whole_function(
         return False
     orig, _orig_raw = _raw_content_lines(original_func)
     spliced, _spliced_raw = _raw_content_lines(edited)
+    # What the snippet has above the signature, a doc comment or a decorator, belongs to the function.
+    first_known = next((token for token in tokens if token[0] != "new"), tokens[0])
     # A changed signature is new content; the splice then drops the old one.
-    has_signature = tokens[0][:2] == ("context", 0) or orig[0] not in spliced
+    has_signature = first_known[:2] == ("context", 0) or orig[0] not in spliced
     if not has_signature or tokens[-1][2] != orig[-1]:
         return False
     if not Counter(spliced) - Counter(token[2] for token in tokens):
@@ -4400,7 +4421,7 @@ def _body_snippet_restates_original_line(
 def _finish_documented_replace(
     result: ChunkedMergeResult,
     language: str,
-    apply_prefix,
+    doc,
 ) -> ChunkedMergeResult:
     """Apply an owned doc prefix only to an accepted definition merge."""
     from dataclasses import replace as replace_result
@@ -4412,7 +4433,7 @@ def _finish_documented_replace(
             "documentation and its definition must be replaced together; "
             "the definition merge was rejected. Use --lines FROM:TO instead"
         )
-    merged = apply_prefix(result.merged_code)
+    merged = doc.apply(result.merged_code)
     if merged == result.merged_code:
         return result
     # Compare with the accepted body, so only the doc splice is judged here.
@@ -4420,7 +4441,9 @@ def _finish_documented_replace(
     ok, reason = merged_is_acceptable(parse_diagnostics(result.merged_code, language), diags)
     if not ok:
         raise ValueError(f"{reason}; use --lines FROM:TO instead")
-    return replace_result(result, merged_code=merged)
+    gone = " ".join(doc.replaced.split())
+    note = f"\nnote: the comment above the definition was replaced too: {gone[:200]!r}{' and more' * (len(gone) > 200)}." if gone else ""
+    return replace_result(result, merged_code=merged, note=result.note + note)
 
 
 def _refuse_model(*_args, **_kwargs):
@@ -4682,7 +4705,7 @@ def chunked_merge(
                         preserve_siblings=preserve_siblings,
                         max_validation_retries=max_validation_retries,
                     )
-                    return _finish_documented_replace(result, language, doc.apply)
+                    return _finish_documented_replace(result, language, doc)
     # Normalize short / Unicode marker forms (v0.2.4) → canonical long
     # form. All downstream code (chunk_locator, text_match, model paths,
     # snippet_analysis) continues to see ``# ... existing code ...`` /
@@ -5032,7 +5055,7 @@ def chunked_merge(
                     f"replace='{named}.{extras[0]}', remove one with "
                     f"`fastedit delete <file> {named}.{extras[0]}`, or "
                     f"send the complete class alone, without a keep-marker, if it "
-                    f"parses on its own (a PHP class does not)."
+                    f"parses on its own."
                     + (
                         f" To name it '{head_name}', first use fast_rename (`fastedit rename`), "
                         f"which changes that name in the whole file."
@@ -5183,6 +5206,7 @@ def chunked_merge(
                 and not whole_class
                 and not _snippet_has_target_signature(snippet, replace)
                 and not _snippet_has_target_signature(snippet, target_node.name)
+                and not _snippet_defines_target(snippet, target_node, file_path, language)
             ):
                 # Multi-line signatures (def foo(\n    a,\n    b,\n):) require
                 # walking the AST to find where the body begins. The old
@@ -5394,7 +5418,7 @@ def chunked_merge(
             ):
                 from pathlib import Path as _Path
                 # A whole class is swapped only when it can be compared, which
-                # takes this parser. A PHP class without `<?php` gives nothing.
+                # takes this parser.
                 snippet_parse = [
                     n.name for n in get_ast_map_from_source(snippet, file_path, language) or []
                 ] if whole_class else _try_tldr_snippet_parse(

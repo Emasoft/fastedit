@@ -261,12 +261,13 @@ def test_a_changed_attribute_is_not_another_kind_of_type(old, new):
     assert f"outside its methods: '{old} {{'; inside them: 0." in result.note
 
 
-@pytest.mark.parametrize("lost", ["", "  private $x = 1;\n"])
-def test_a_php_class_that_cannot_be_compared_is_refused(lost):
-    """Without its `<?php`, taken off as a repeated line, the snippet does not parse."""
+def test_a_php_class_without_its_tag_is_compared():
+    """The `<?php` of the snippet is taken off as a repeated line. The class is still read (issue 108)."""
     original = "<?php\nclass C {\n  private $x = 1;\n  function a() { return 1; }\n}\n"
-    with pytest.raises(ValueError, match=r"defines member\(s\) \['a'\] of 'C'"):
-        _replace(original, original.replace("return 1", "return 9").replace(lost, ""), "php")
+    snippet = original.replace("return 1", "return 9")
+    assert _replace(original, snippet, "php").merged_code == snippet
+    with pytest.raises(ValueError, match="leaves out 1 line of 'C' outside its methods"):
+        _replace(original, snippet.replace("  private $x = 1;\n", ""), "php")
 
 
 def test_a_class_in_a_file_with_bare_cr_line_ends():

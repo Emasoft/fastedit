@@ -4,7 +4,7 @@ title: Issue 196 a complete function under a new name goes to the merge model in
 column: todo
 status: tasked
 created: 2026-12-26T05:08:14+0100
-updated: 2026-12-26T05:08:14+0100
+updated: 2026-12-26T06:34:26+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix
@@ -34,3 +34,8 @@ Acceptance:
 ## Approval log
 
 - 2026-12-26T05:08:14+0100 — MANDATE issued by main-agent@fastedit (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
+
+## Findings
+
+- 2026-12-26 — The cause is traced; this replaces the paragraph Known so far. Two places in chunked_merge compare the name in the snippet with the old one: the signature step takes a snippet without the old name for a body, and the direct swap accepts only one definition with the old name. In trial copies seven languages are written without the model only when both change. The trial helper counts names and not kinds, so it also let a class replace a Python function, which edit refuses: the rule has to ask for the same kind.
+- 2026-12-26 — Solve issue 197 (TRDD-T4KJE56A) before this one or together with it. Otherwise the MCP and batch tools take over its fault.

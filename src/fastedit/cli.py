@@ -646,7 +646,7 @@ def _snippet_is_single_matching_definition(snippet, target_node):
 
 
 def _try_deterministic_replace(path, original_code, original_lines, snippet, replace_sym, language, backups, indent_override=None, *, members_in_place=False):
-    from .data_gen.ast_analyzer import validate_parse
+    from .data_gen.ast_analyzer import validate_parse, with_opening
     from .inference.ast_utils import symbol_not_found
     from .inference.chunked_merge import (
         _MAX_SNIPPET_CHARS,
@@ -753,7 +753,7 @@ def _try_deterministic_replace(path, original_code, original_lines, snippet, rep
             )
             if body_result is None:
                 return None  # The shared path receives the original doc-bearing snippet.
-            return _finish_documented_replace(body_result, language, doc.apply)
+            return _finish_documented_replace(body_result, language, doc)
     func_start = target_node.line_start - 1  # 0-indexed
     func_end = target_node.line_end  # exclusive
     original_func = "".join(original_lines[func_start:func_end])
@@ -1006,7 +1006,7 @@ def _try_deterministic_replace(path, original_code, original_lines, snippet, rep
     # snippet actually answers is "am I a well-formed member?" and the
     # answer is yes — accept it. Languages without a declared container,
     # and snippets that parse neither way, refuse exactly as before.
-    if language and not validate_parse(snippet, language):
+    if language and not validate_parse(with_opening(snippet, language), language):
         from .inference.snippet_analysis import _snippet_parses_as_member
         if not _snippet_parses_as_member(snippet, language):
             raise ValueError(

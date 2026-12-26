@@ -178,7 +178,7 @@ def get_ast_map_from_source(
         canonical_language_name,
         declared_name,
         detect_language,
-        get_parser,
+        parse_code,
     )
     from ..split_join import normalize_bare_cr_for_ast
 
@@ -202,8 +202,7 @@ def get_ast_map_from_source(
             # the normal in-process parse (0.0s measured); the probe costs
             # one bounded subprocess parse, the price of a bounded verdict.
             bounded_parse_diagnostics(source_code, language)
-        parser = get_parser(language)
-        tree = parser.parse(source_code.encode("utf-8"))
+        tree = parse_code(source_code, language)
     except (ValueError, RuntimeError, ImportError):
         return []
 
@@ -819,6 +818,7 @@ _IMPORT_BLOCK_NODE_TYPES: dict[str, set[str]] = {
 _MEMBER_SNIPPET_CONTAINER_NAME = "__FastEditSnippetContainer__"
 _MEMBER_SNIPPET_CONTAINERS: dict[str, tuple[str, str]] = {
     "go": ("package p\ntype (\n", ")\n"),  # one type of a group: `S struct {`
+    "php": (f"<?php class {_MEMBER_SNIPPET_CONTAINER_NAME} {{\n", "}\n"),
     "typescript": (
         f"class {_MEMBER_SNIPPET_CONTAINER_NAME} {{\n", "}\n",
     ),

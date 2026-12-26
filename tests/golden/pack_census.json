@@ -771,6 +771,13 @@
       "served_by": "direct_wheel",
       "status": "ok"
     },
+    "php_only": {
+      "detail": "resolved; probe snippet parsed with zero error traits",
+      "probe_seconds": 0.69,
+      "reason": null,
+      "served_by": "direct_wheel",
+      "status": "ok"
+    },
     "po": {
       "detail": "resolved; probe snippet parsed with zero error traits",
       "probe_seconds": 0.05,
@@ -1234,7 +1241,7 @@
   },
   "probe_version": 2,
   "summary": {
-    "ok": 175,
+    "ok": 176,
     "ok_names": [
       "actionscript",
       "ada",
@@ -1346,6 +1353,7 @@
       "perl",
       "pgn",
       "php",
+      "php_only",
       "po",
       "pony",
       "powershell",
@@ -1414,14 +1422,15 @@
     ],
     "parse_degraded": 0,
     "parse_degraded_names": [],
-    "resolvable": 175,
-    "total_names": 175,
+    "resolvable": 176,
+    "total_names": 176,
     "unresolvable": 0,
     "unresolvable_by_reason": {},
     "unresolvable_names": []
   },
   "wheel_added_names": [
     "c_sharp",
+    "php_only",
     "xml_dtd"
   ]
 }

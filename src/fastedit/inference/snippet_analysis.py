@@ -11,6 +11,7 @@ import os
 import re
 import tempfile
 
+from ..data_gen.ast_analyzer import detect_language, with_opening
 from ..io_utils import write_all
 from ..split_join import split_lines, split_lines_keepends
 from .ast_utils import (
@@ -288,7 +289,7 @@ def _top_level_extras(
         tmp_path = None
         try:
             fd, tmp_path = tempfile.mkstemp(suffix=ext)
-            write_all(fd, snippet.encode())
+            write_all(fd, with_opening(snippet, language).encode())
             os.close(fd)
             files = (_snippet_structure(tmp_path) or {}).get("files", [])
             if files:
@@ -320,8 +321,8 @@ def _top_level_extras(
     return extras
 
 
-def _member_snippet_parse_names(snippet: str, file_name: str) -> list[str]:
-    """The definition names ``snippet`` defines when read as a MEMBER.
+def _member_snippet_nodes(snippet: str, file_name: str) -> list:
+    """The symbols that ``snippet`` defines when read as a MEMBER.
 
     Issue #5: a member snippet (a class constructor, a method shorthand) is
     only grammatical INSIDE its container — the compilation-unit parse the
@@ -345,12 +346,27 @@ def _member_snippet_parse_names(snippet: str, file_name: str) -> list[str]:
             return []
         prefix, suffix = container
         nodes = get_ast_map_from_source(prefix + snippet + suffix, file_name)
+        for n in nodes:
+            n.line_start, n.line_end = (line - prefix.count("\n") for line in (n.line_start, n.line_end))
     except Exception:  # noqa: BLE001 -- arbitrary snippet text degrades to "defines nothing"
         return []
     return [
-        n.name for n in nodes
+        n for n in nodes
         if n.name and n.name != _MEMBER_SNIPPET_CONTAINER_NAME
     ]
+
+
+def snippet_definitions(snippet: str, file_name: str, language: str | None = None) -> list:
+    """The symbols at the top of *snippet*, read as a file or, when it has none, as members of a class."""
+    from .ast_utils import get_ast_map_from_source
+
+    nodes = get_ast_map_from_source(snippet, file_name, language) or []
+    return [n for n in nodes if not n.parent] or _member_snippet_nodes(snippet, file_name)
+
+
+def _member_snippet_parse_names(snippet: str, file_name: str) -> list[str]:
+    """The names of :func:`_member_snippet_nodes`."""
+    return [n.name for n in _member_snippet_nodes(snippet, file_name)]
 
 
 def _snippet_parses_as_member(snippet: str, language: str) -> bool:
@@ -409,7 +425,7 @@ def _try_tldr_snippet_parse(snippet: str, ext: str, language: str | None = None)
     tmp_path = None
     try:
         fd, tmp_path = tempfile.mkstemp(suffix=ext)
-        write_all(fd, snippet.encode())
+        write_all(fd, with_opening(snippet, detect_language(f"snippet{ext}")).encode())
         os.close(fd)
 
         files = (_snippet_structure(tmp_path) or {}).get("files", [])
@@ -447,7 +463,7 @@ def _get_snippet_definitions(snippet: str, language: str | None) -> list[ASTNode
     tmp_path = None
     try:
         fd, tmp_path = tempfile.mkstemp(suffix=ext)
-        write_all(fd, snippet.encode())
+        write_all(fd, with_opening(snippet, language).encode())
         os.close(fd)
         nodes = _get_ast_via_structure(tmp_path)
         if not nodes and not nodes.failure:

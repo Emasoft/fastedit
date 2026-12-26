@@ -1139,7 +1139,23 @@ def _emit_position_top(
       * The docstring or directive that opens the body.
       * Re-indented new lines at body indent.
       * Remaining body lines verbatim.
+
+    A comment or decorator that the snippet has above the signature goes above
+    it (issue #193).
     """
+    above: list[str] = []
+    if signature_anchor is not None:
+        at, there = signature_anchor[1], orig_lines[signature_anchor[2]]
+        new = {token[1] for token in new_before if token[1] < at}
+        if new:
+            from .indent import (
+                _align_snippet_to_symbol_indent,  # it imports this module
+            )
+
+            # Moved with the signature, so that the text of a long string in a decorator keeps every space.
+            placed = split_lines(_align_snippet_to_symbol_indent("\n".join(snip_raw[:at + 1]) + "\n", there, original_func))
+            above = [placed[i] for i in range(min(new), at) if i in new or not snip_raw[i].strip()]
+        new_before = [token for token in new_before if token[1] > at]
     sig_end = (signature_anchor[2] + 1) if signature_anchor else 1
     # B9: the pinned signature span must be emitted WHOLE — stopping at
     # the anchor's line would drop the continuation lines and the
@@ -1148,13 +1164,17 @@ def _emit_position_top(
     sig_end += _opening_texts(orig_lines, sig_end - 1)
     prefix = orig_lines[:sig_end]
     rest = orig_lines[sig_end:]
+    if above and signature_anchor is not None:
+        prefix[signature_anchor[2]:signature_anchor[2]] = above
 
-    anchor_out, anchor_snip, indent_char = _position_mode_reference(
-        orig_lines, snip_raw, new_before, signature_anchor,
-    )
-    re_indented = _reindent_new_lines(
-        new_before, anchor_out, anchor_snip, indent_char,
-    )
+    re_indented: list[str] = []
+    if new_before:
+        anchor_out, anchor_snip, indent_char = _position_mode_reference(
+            orig_lines, snip_raw, new_before, signature_anchor,
+        )
+        re_indented = _reindent_new_lines(
+            new_before, anchor_out, anchor_snip, indent_char,
+        )
 
     result = list(prefix) + re_indented + list(rest)
     merged = "\n".join(result)
