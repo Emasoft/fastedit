@@ -199,8 +199,42 @@ def test_a_failed_signature_check_is_said(tmp_path, monkeypatch):
     assert "not known whether the signature of 'a' changed (tldr: governor unavailable)" in note
 
 
+def test_tldr_that_cannot_start_is_no_unchanged_signature(tmp_path, monkeypatch):
+    from fastedit.inference.caller_safety import signature_changed
+
+    def refuse(_command):
+        raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr(tldr_process, "_finish", refuse)
+    with pytest.raises(Exception, match="could not be started"):
+        signature_changed("def a(x):\n    pass\n", "def a(x, y):\n    pass\n", "a", "python")
+
+
+def test_a_wait_ends_with_its_block_and_later_ones_do_not(monkeypatch):
+    """One stop flag for the whole process made every lookup after a server session fail."""
+    answers = []
+
+    async def session():
+        with tldr_process.waits_end_here():
+            waiting = asyncio.create_task(asyncio.to_thread(tldr_process.run_tldr, "structure", "a.py"))
+            await asyncio.sleep(0.5)
+        with pytest.raises(tldr_process.WaitStopped):
+            await waiting
+        answers.append(await asyncio.to_thread(tldr_process.run_tldr, "short"))
+
+    code = "import sys, time; time.sleep(60 if sys.argv[1] == 'structure' else 0); print('answer')"
+    real = subprocess.Popen
+    monkeypatch.setattr(tldr_process.subprocess, "Popen", lambda command, **options: real([sys.executable, "-c", code, *command[1:]], **options))
+    began = time.monotonic()
+    asyncio.run(session())
+    assert time.monotonic() - began < 30
+    assert [answer.stdout for answer in [*answers, tldr_process.run_tldr("short")]] == ["answer\n"] * 2
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="needs a shell script")
 def test_the_server_ends_with_its_client_while_tldr_does_not_answer(tmp_path):
     """Python waits for its worker threads, so the server lived on until `tldr` answered."""
+    pytest.importorskip("mcp")
     program = tmp_path / "bin" / "tldr"
     program.parent.mkdir()
     program.write_text(f"#!/bin/sh\necho $$ > '{tmp_path / 'started'}'\nexec sleep 120\n")
