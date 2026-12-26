@@ -86,6 +86,19 @@ def _scope_tmp_projects_to_basetemp(tmp_path_factory):
     marker.write_text("[project]\nname = 'fastedit-test-sandbox'\n")
 
 
+@pytest.fixture
+def tmp_path(tmp_path: Path) -> Path:
+    """Each test is a project of its own, so a command never searches the files of the other tests.
+
+    ``delete`` searches the whole project. With one marker for all tests that is every file they left, too much for
+    the quick queue of ``tldr``. The other queue belongs to the whole machine and can be full for minutes (issue #182).
+    """
+    (tmp_path / "pyproject.toml").write_text("[project]\nname = 'fastedit-test'\n")
+    project = tmp_path / "t"
+    project.mkdir()
+    return project
+
+
 @pytest.fixture(autouse=True, scope="session")
 def _isolated_backup_store(tmp_path_factory):
     """Point every BackupStore at a session-scoped tmp dir, not the real one."""

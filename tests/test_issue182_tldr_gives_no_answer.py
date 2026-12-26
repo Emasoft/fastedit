@@ -283,3 +283,11 @@ def test_the_read_tools_of_the_server_do_not_stop_other_requests(monkeypatch):
         return early, await search
 
     assert asyncio.run(both()) == (True, "found")
+
+
+def test_every_test_is_a_project_of_its_own(tmp_path):
+    from fastedit.inference.caller_safety import _find_project_root
+
+    root = _find_project_root(tmp_path / "a.py")
+    assert root == tmp_path.parent.resolve()
+    assert sorted(entry.name for entry in root.iterdir()) == ["pyproject.toml", "t"]
