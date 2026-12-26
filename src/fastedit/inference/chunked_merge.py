@@ -85,7 +85,14 @@ from .markers import (  # noqa: F401  -- re-exported for backward compat
     is_marker_text,
     normalize_markers,
 )
-from .members import Part, fault_of, has_marker, member_fault, put_in_place
+from .members import (
+    _FUNCTION_KINDS,
+    Part,
+    fault_of,
+    has_marker,
+    member_fault,
+    put_in_place,
+)
 from .snippet_analysis import (  # noqa: F401
     _DEFINITION_PATTERNS,
     _MARKER_RE,
@@ -191,6 +198,16 @@ def _snippet_has_target_signature(snippet: str, target_name: str) -> bool:
     return False
 
 
+def _functions_defined_in(snippet: str, file_path: str, language: str | None) -> tuple[list, list[str]]:
+    """The symbols at the top of the snippet, and the names of those that are functions or variables that hold one."""
+    text = textwrap.dedent(snippet)
+    lines = split_lines_keepends(text)
+    defined = snippet_definitions(text, file_path, language)
+    return defined, [
+        n.name for n in defined if _holds_function(n.kind, "".join(lines[n.line_start - 1:n.line_end]), language)
+    ]
+
+
 def _snippet_defines_target(snippet: str, target, file_path: str, language: str | None) -> bool:
     """Whether the parser finds the definition of *target* in the snippet.
 
@@ -198,15 +215,58 @@ def _snippet_defines_target(snippet: str, target, file_path: str, language: str 
     ``a(x: number): number {`` are not among them, so the old signature was put above the new one.
     A variable with the name of a function is a line of its body: ``const a = compute();`` in ``a``.
     """
+    defined, functions = _functions_defined_in(snippet, file_path, language)
+    return target.name in (functions if target.kind in _FUNCTION_KINDS else [n.name for n in defined])
+
+
+def _the_one_definition(snippet: str, file_path: str, language: str | None):
+    """The symbol that the snippet consists of, down to its last line. None for a body, or an ``impl<T>`` around a method."""
+    text = textwrap.dedent(snippet).rstrip()
+    defined = snippet_definitions(text + "\n", file_path, language)
+    return defined[0] if len(defined) == 1 and defined[0].line_end == len(split_lines(text)) else None
+
+
+def is_indented_body(target, head: str, snippet: str, file_path: str, language: str | None) -> bool:
+    """Whether the snippet stands deeper than the function *target*, whose first line is *head*, and defines no function.
+
+    Its first line can still look like the definition: ``const a = compute();`` or ``class a:`` in ``a`` (issue #197).
+    A method with its brace on the next line, which reads as a call and a block, is known by the name of *target*.
+    """
+    first = next((line for line in split_lines(snippet) if line.strip()), "")
+    if target.kind not in _FUNCTION_KINDS or _indent_width(first) <= _indent_width(head):
+        return False
+    if _functions_defined_in(snippet, file_path, language)[1]:
+        return False
+    members = snippet_definitions(textwrap.dedent(snippet), file_path, language, for_a_method=True) if target.parent else []
+    return all(n.name != target.name or n.kind not in _FUNCTION_KINDS for n in members)
+
+
+def is_a_body(target, head: str, snippet: str, file_path: str, language: str | None) -> bool:
+    """Whether the snippet is the new body of the function *target* and not the function.
+
+    Also at the level of the function, when it is code that defines nothing: ``fresh();`` or ``if (x) { ... }``.
+    """
+    from ..data_gen.ast_analyzer import validate_parse, with_opening
+
+    if is_indented_body(target, head, snippet, file_path, language):
+        return True
     text = textwrap.dedent(snippet)
-    lines = split_lines_keepends(text)
-    function = target.kind in ("function", "method")
-    return any(
-        n.name == target.name and (
-            not function or _holds_function(n.kind, "".join(lines[n.line_start - 1:n.line_end]), language)
-        )
-        for n in snippet_definitions(text, file_path, language)
+    return bool(
+        language and target.kind in _FUNCTION_KINDS and validate_parse(with_opening(text, language), language)
+        and not snippet_definitions(text, file_path, language, for_a_method=bool(target.parent))
     )
+
+
+def _new_name_of_the_function(target, snippet: str, file_path: str, language: str | None) -> str | None:
+    """The name of the one function that the snippet consists of, when it replaces the function *target* under a new name.
+
+    None for a snippet with a keep-marker, a second definition or another kind of definition (issue #196).
+    None too for a call and a block, ``init(x)`` with ``{ ... }`` below it: a new body of a method can begin like that.
+    """
+    if target.kind not in _FUNCTION_KINDS or any(_is_marker_line(line) for line in split_lines(snippet)):
+        return None
+    only = _the_one_definition(snippet, file_path, language)
+    return only.name if only is not None and only.kind in _FUNCTION_KINDS and only.name != target.name else None
 
 
 def _tokens_declare_insertion_only(
@@ -4313,6 +4373,102 @@ def _leaves_lines_out(original: str, snippet: str) -> bool:
     return any(kind != "equal" and i2 - i1 > j2 - j1 for kind, i1, i2, j1, j2 in changes)
 
 
+# Languages where functions of one name with other parameters stand side by side, as overloads or clauses, and how a
+# parameter is written there: the type first, the name first, or a pattern or label that counts itself.
+_OVERLOADS = {
+    "java": "type", "c_sharp": "type", "cpp": "type", "kotlin": "name", "scala": "name", "swift": "whole", "elixir": "whole",
+}
+# Languages where a function of the type may have the name of one of its objects.
+_STATIC_IS_ANOTHER = frozenset({"javascript", "typescript", "tsx", "swift"})
+_TYPE_WORDS = frozenset({"int", "char", "long", "short", "double", "float", "bool", "auto", "void", "unsigned", "signed"})
+_ABOVE_A_DEFINITION = ("//", "/*", "*", "#", "@")
+_ATTRIBUTES = ("@", "#[")
+# An attribute or decorator that lets another function have the same name.
+_MAY_SHARE_ITS_NAME = re.compile(r"#\[cfg\b|@[\w.]*\.(?:setter|getter|deleter|register)\b|@(?:[\w.]+\.)?overload\b")
+
+
+def _in_brackets(text: str) -> tuple[str, str]:
+    """What stands in the brackets that *text* starts with, and what follows them."""
+    depth = 0
+    for at, ch in enumerate(text):
+        depth += (ch in "([{<") - (ch in ")]}>" and text[at - 1:at + 1] != "->" and text[at - 1:at + 1] != "=>")
+        if not depth:
+            return text[1:at], text[at + 1:]
+    return text[1:], ""
+
+
+def _parameter_types(parameters: str, written: str) -> list[str]:
+    """The parameters without their names and defaults, where these do not count."""
+    parts, depth, start = [], 0, 0
+    for at, ch in enumerate(parameters + ","):
+        depth += (ch in "([{<") - (ch in ")]}>")
+        if ch == "," and depth <= 0:
+            parts.append(parameters[start:at].strip())
+            start = at + 1
+    parts = [part for part in parts if part]
+    if written == "whole":
+        return parts
+    if written == "name":
+        return [part.partition(":")[2].partition("=")[0].strip() for part in parts]
+    types = []
+    for part in parts:
+        part = part.partition("=")[0].strip()
+        named = re.match(r"(.*[\s&*>\]])(\w+)$", part)
+        types.append(" ".join((named[1] if named and named[2] not in _TYPE_WORDS else part).split()))
+    return types
+
+
+def _line_of_the_name(node, lines: list[str]) -> int:
+    """The index of the line with the name of *node*. In Python the decorators are lines of the definition too."""
+    name = re.compile(rf"(?<!\w){re.escape(node.name)}(?!\w)")
+    return next((i for i in range(node.line_start - 1, node.line_end) if name.search(_without_decorators(lines[i]))), node.line_start - 1)
+
+
+def _what_parts_it(node, lines: list[str], language: str | None) -> tuple | None:
+    """What lets a function of the same name stand beside *node*. Two functions with equal answers are one, twice.
+
+    That is the type of a Go receiver, a getter or setter, and `self.` or `String.` before the name. Where functions can
+    be overloaded, also the parameters. None when an attribute allows it, or when it only declares an overload.
+    Visibility, `async` and `export` part nothing.
+    """
+    first = _line_of_the_name(node, lines)
+    above = node.line_start - 1
+    while above > 0 and lines[above - 1].lstrip().startswith(_ATTRIBUTES):
+        above -= 1
+    signature = _extract_signature_via_ast("".join(lines), language, first + 1, node.line_end, lines[first])
+    if any(_MAY_SHARE_ITS_NAME.search(line) for line in [*lines[above:first], *split_lines(signature)]):
+        return None
+    head = " ".join(signature.split())
+    while head.startswith(_ATTRIBUTES):  # also on the line of the signature: `@Test fun b() {`
+        head = _in_brackets(head[1:])[1].lstrip() if head[0] == "#" else _without_decorators(head)
+    name = rf"(?<!\w){re.escape(node.name)}(?!\w)"
+    # `func (f F) f()`: the name is the one with parameters. Ruby and Elixir can leave them out.
+    found = re.search(rf"{name}(?=\s*(?:<[^>]*>|\[[^\]]*\])?\s*\()", head) or re.search(name, head)
+    if found is None or (language in ("typescript", "tsx") and head.endswith(";")):
+        return None
+    before, behind = head[:found.start()], head[found.end():]
+    receiver = re.match(r"func\s*\(([^)]*)\)", before)
+    if receiver:
+        owner = [word.lstrip("*") for word in re.sub(r"\[.*", "", receiver[1]).split()[-1:]]
+    else:
+        owner = [word for word in before.split()[-1:] if word.endswith((".", "::"))]
+    kind = {"get", "set", *(["static"] if language in _STATIC_IS_ANOTHER else [])} & set(before.split())
+    if language not in _OVERLOADS:
+        return owner, kind
+    generic, _, rest = behind.partition("(")
+    parameters, rest = _in_brackets("(" + rest)
+    qualifiers = [word for word in rest.partition("{")[0].split() if word in ("const", "volatile", "&", "&&")] if language == "cpp" else []
+    return owner, kind, generic.count(","), _parameter_types(parameters, _OVERLOADS[language]), qualifiers
+
+
+def _is_the_same_function(node, lines: list[str], other, other_lines: list[str], language: str | None) -> bool:
+    """Whether *node* would define the function *other* a second time (issue #197)."""
+    if node.name != other.name or not {node.kind, other.kind} <= set(_FUNCTION_KINDS):
+        return False
+    one, two = _what_parts_it(node, lines, language), _what_parts_it(other, other_lines, language)
+    return one is not None and one == two
+
+
 def _refuse_symbol_the_file_has(
     target, nodes, snippet: str, original_lines: list[str], file_path: str, language: str | None,
 ) -> None:
@@ -4356,7 +4512,11 @@ def _refuse_symbol_the_file_has(
     if _indent_width(first) > level and all(n.name != target.name for n in held):
         # It starts with lines of the body, which must keep their depth.
         lines, held = placed(snippet)
-    top = next((i for i, line in enumerate(lines[len(before):], len(before) + 1) if line.strip()), 0)
+    # A doc comment or an attribute above the definition is no part of its symbol.
+    top = next((
+        i for i, line in enumerate(lines[len(before):], len(before) + 1)
+        if line.strip() and (spec is not None or not line.lstrip().startswith(_ABOVE_A_DEFINITION))
+    ), 0)
     own = next((n for n in held if n.name == target.name), None) or next(
         (n for n in held if n.line_start == top), None,
     )
@@ -4381,6 +4541,14 @@ def _refuse_symbol_the_file_has(
             texts.append(line.split())
         return texts[0] == texts[1]
 
+    if spec is None and own is not None and own.name != target.name:
+        twin = next((o for o in others if _is_the_same_function(own, lines, o, original_lines, language)), None)
+        if twin is not None:
+            raise ValueError(
+                f"the snippet replaces '{target.name}' with a {own.kind} '{own.name}', which the file has at line "
+                f"{twin.line_start} already: it would be there twice. To change '{own.name}', name it as the target. To "
+                f"put the snippet in the place of both, delete one of them first."
+            )
     for node in (n for n in held if n is not own):
         if spec and own is not None and same(node, own, lines):
             raise ValueError(f"the snippet for '{target.name}' holds the {own.kind} '{own.name}' twice. Give it once.")
@@ -4391,6 +4559,64 @@ def _refuse_symbol_the_file_has(
                 f"line {twin.line_start}: it would be written twice. Keep only '{target.name}' in this edit, and "
                 f"change '{twin.name}' with an edit of its own."
             )
+
+
+def _place_of_inner(target, name: str, original_code: str, language: str | None) -> tuple[int, int] | None:
+    """The lines of the function or class *name* that stands inside *target*."""
+    from ..data_gen.ast_analyzer import (
+        _CLASS_NODE_TYPES,
+        _FUNCTION_NODE_TYPES,
+        _get_node_name,
+        parse_code,
+    )
+
+    kinds = _FUNCTION_NODE_TYPES.get(language or "", set()) | _CLASS_NODE_TYPES.get(language or "", set())
+    source = normalize_bare_cr_for_ast(original_code)
+    raw = source.encode("utf-8")
+    waiting = [(parse_code(source, language).root_node, 0)] if kinds and language else []
+    while waiting:
+        node, depth = waiting.pop()
+        first, last = node.start_point[0] + 1, node.end_point[0] + 1
+        if last < target.line_start or first > target.line_end:
+            continue
+        if node.type in kinds and target.line_start <= first and last <= target.line_end:
+            own = _get_node_name(node, raw, language)
+            if own == "<anonymous>":  # Swift, and ``const f = () => ...``, where the variable has the name
+                named = node.child_by_field_name("name") or (node.parent and node.parent.child_by_field_name("name"))
+                own = raw[named.start_byte:named.end_byte].decode("utf-8") if named else own
+            if depth and own == name:
+                return first, last
+            depth += 1
+        waiting.extend((child, depth) for child in node.named_children)
+    return None
+
+
+def refuse_inner_name(
+    target, original_code: str, snippet: str, file_path: str, language: str | None, edited: str | None = None,
+) -> None:
+    """Refuse a snippet that is only a function which stands inside *target* (issue #197).
+
+    A swap would lose the rest of *target*. *edited* is what a text match made of *target* instead. That is right when
+    just the inner function changed to what the snippet says, and wrong when it kept old lines beside the new ones.
+    """
+    if any(_is_marker_line(line) for line in split_lines(snippet)):
+        return
+    only = _the_one_definition(snippet, file_path, language)
+    if only is None or only.name == target.name:
+        return
+    place = _place_of_inner(target, only.name, original_code, language)
+    if place is None:
+        return
+    first, last = place
+    if edited is not None:
+        lines = split_lines(original_code)
+        whole = [*lines[target.line_start - 1:first - 1], *split_lines(snippet), *lines[last:target.line_end]]
+        if [line.strip() for line in whole if line.strip()] == [line.strip() for line in split_lines(edited) if line.strip()]:
+            return
+    raise ValueError(
+        f"'{only.name}' stands inside '{target.name}' at lines {first}:{last}, and the snippet has nothing else of "
+        f"'{target.name}'. To change '{only.name}', use `fastedit edit <file> --lines {first}:{last} --snippet '...'`."
+    )
 
 
 def _body_snippet_restates_original_line(
@@ -5022,6 +5248,10 @@ def chunked_merge(
                 targets_class and n.name == n.parent and any(_is_marker_line(ln) for ln in split_lines(snippet))
             )
         ]
+        if target_node is not None and extras == [
+            _new_name_of_the_function(target_node, snippet, file_path, language)
+        ]:
+            extras = []  # One method under a new name, which only parses inside of a class: `private function b()`.
         if extras:
             # TRDD-DNPINT3Q (C): when the target is renamed, the snippet's
             # first top-level definition IS the target's replacement —
@@ -5188,6 +5418,8 @@ def chunked_merge(
                 "object", "protocol",
             }
             node_size = target_node.line_end - target_node.line_start + 1
+            head = original_lines[func_start] if func_start < len(original_lines) else ""
+            new_name = _new_name_of_the_function(target_node, snippet, file_path, language)
             if (
                 target_node.kind in _SIGNATURE_KINDS
                 and func_start < len(original_lines)
@@ -5204,9 +5436,12 @@ def chunked_merge(
                 and not _narrow_will_engage(snippet, node_size)
                 # Its definition line has the bare name, *replace* can be qualified.
                 and not whole_class
-                and not _snippet_has_target_signature(snippet, replace)
-                and not _snippet_has_target_signature(snippet, target_node.name)
-                and not _snippet_defines_target(snippet, target_node, file_path, language)
+                and new_name is None
+                and (is_indented_body(target_node, head, snippet, file_path, language) or not (
+                    _snippet_has_target_signature(snippet, replace)
+                    or _snippet_has_target_signature(snippet, target_node.name)
+                    or _snippet_defines_target(snippet, target_node, file_path, language)
+                ))
             ):
                 # Multi-line signatures (def foo(\n    a,\n    b,\n):) require
                 # walking the AST to find where the body begins. The old
@@ -5274,6 +5509,8 @@ def chunked_merge(
                     f"snippet for '{replace}' contains a keep-marker but the "
                     f"edit cannot be placed deterministically: {refusals[0]}"
                 )
+            if edited is not None:
+                refuse_inner_name(target_node, original_code, snippet, file_path, language, edited)
             if edited is not None and _deterministic_result_is_faithful(
                 original_func, edited, snippet, prepend_signature_lines,
             ):
@@ -5471,10 +5708,12 @@ def chunked_merge(
                             and snippet_parse[0] in (replace, target_node.name)
                         )
                         or _call_snippet_swap
+                        or new_name is not None
                         # Its methods are members, not further definitions.
                         or whole_class
                     )
                 ):
+                    refuse_inner_name(target_node, original_code, snippet, file_path, language)
                     # Align snippet indent to match the target function's
                     # indent in the original.
                     anchor_first_line = (

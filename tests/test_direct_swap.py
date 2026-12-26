@@ -14,8 +14,6 @@ from __future__ import annotations
 
 import logging
 
-import pytest
-
 from fastedit.inference.chunked_merge import chunked_merge
 
 # ---------------------------------------------------------------------------
@@ -215,24 +213,24 @@ def totally_different_function(x):
 """
 
 
-def test_direct_swap_rejects_wrong_symbol_name(tmp_path):
-    """replace='render_template' but snippet defines 'totally_different_function':
-    the direct swap must not run (the 0-token swap needs the target's own name)."""
+def test_direct_swap_takes_a_new_symbol_name(tmp_path):
+    """replace='render_template' and the snippet defines 'totally_different_function' alone: it is the new
+    render_template under another name (TRDD-DNPINT3Q), written without the model since issue #196."""
     file_path = tmp_path / "templates.py"
     file_path.write_text(PY_ORIGINAL)
 
-    # Decision #51 (TRDD-DNPINT3Q): the snippet's first definition is the
-    # target's renamed replacement, not an extra, so no ValueError; it is
-    # never 0-token swapped and reaches the validated model path instead.
-    with pytest.raises(AssertionError, match="merge_fn should NOT be called"):
-        chunked_merge(
-            original_code=PY_ORIGINAL,
-            snippet=PY_WRONG_NAME_SNIPPET,
-            file_path=str(file_path),
-            merge_fn=_no_model,
-            language="python",
-            replace="render_template",
-        )
+    result = chunked_merge(
+        original_code=PY_ORIGINAL,
+        snippet=PY_WRONG_NAME_SNIPPET,
+        file_path=str(file_path),
+        merge_fn=_no_model,
+        language="python",
+        replace="render_template",
+    )
+    assert "def render_template" not in result.merged_code
+    assert PY_WRONG_NAME_SNIPPET in result.merged_code
+    assert "def greet" in result.merged_code
+    assert "def farewell" in result.merged_code
 
 
 # ---------------------------------------------------------------------------
