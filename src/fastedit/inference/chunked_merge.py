@@ -97,6 +97,7 @@ from .snippet_analysis import (  # noqa: F401
     _get_import_line_set,
     _get_snippet_definitions,
     _has_import_changes,
+    _member_snippet_parse_names,
     _merge_overlapping_regions,
     _regex_extract_names,
     _split_snippet,
@@ -188,6 +189,18 @@ def _snippet_has_target_signature(snippet: str, target_name: str) -> bool:
             if m and m.group(1) == target_name:
                 return True
     return False
+
+
+def _snippet_defines_target(snippet: str, target_name: str, file_path: str, language: str | None) -> bool:
+    """Whether the parser finds the definition of *target_name* in the snippet.
+
+    :func:`_snippet_has_target_signature` knows only some forms of a line. ``public int a(int x) throws E {`` and
+    ``a(x: number): number {`` are not among them, so the old signature was put above the new one.
+    """
+    nodes = get_ast_map_from_source(textwrap.dedent(snippet), file_path, language) or []
+    return any(n.name == target_name and not n.parent for n in nodes) or (
+        target_name in _member_snippet_parse_names(snippet, file_path)
+    )
 
 
 def _tokens_declare_insertion_only(
@@ -583,8 +596,10 @@ def _replaces_whole_function(
         return False
     orig, _orig_raw = _raw_content_lines(original_func)
     spliced, _spliced_raw = _raw_content_lines(edited)
+    # What the snippet has above the signature, a doc comment or a decorator, belongs to the function.
+    first_known = next((token for token in tokens if token[0] != "new"), tokens[0])
     # A changed signature is new content; the splice then drops the old one.
-    has_signature = tokens[0][:2] == ("context", 0) or orig[0] not in spliced
+    has_signature = first_known[:2] == ("context", 0) or orig[0] not in spliced
     if not has_signature or tokens[-1][2] != orig[-1]:
         return False
     if not Counter(spliced) - Counter(token[2] for token in tokens):
@@ -5183,6 +5198,7 @@ def chunked_merge(
                 and not whole_class
                 and not _snippet_has_target_signature(snippet, replace)
                 and not _snippet_has_target_signature(snippet, target_node.name)
+                and not _snippet_defines_target(snippet, target_node.name, file_path, language)
             ):
                 # Multi-line signatures (def foo(\n    a,\n    b,\n):) require
                 # walking the AST to find where the body begins. The old

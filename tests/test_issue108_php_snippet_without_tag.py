@@ -25,6 +25,10 @@ CASES = {
         FUNCTION.replace("\n", "\r\n"), "go", NEW_FUNCTION, ("<?php\n" + NEW_FUNCTION).replace("\n", "\r\n"),
     ),
     "method": (CLASS, "K.go", NEW_METHOD, f"<?php\nclass K {{\n{NEW_METHOD}\n{STAY}}}\n"),
+    "method with a return type": (
+        CLASS.replace("($h) {", "($h): ?int {"), "go", NEW_METHOD.replace("($h) {", "($h): ?int {"),
+        f"<?php\nclass K {{\n{NEW_METHOD}\n{STAY}}}\n".replace("($h) {", "($h): ?int {"),
+    ),
     "static method": (
         CLASS.replace("public function go", "public static function go"), "go", NEW_METHOD.replace("public function", "public static function"),
         f"<?php\nclass K {{\n{NEW_METHOD}\n{STAY}}}\n".replace("public function go", "public static function go"),

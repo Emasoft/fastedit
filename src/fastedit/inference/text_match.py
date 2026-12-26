@@ -1139,7 +1139,21 @@ def _emit_position_top(
       * The docstring or directive that opens the body.
       * Re-indented new lines at body indent.
       * Remaining body lines verbatim.
+
+    A comment or decorator that the snippet has above the signature goes above
+    it (issue #193).
     """
+    above: list[str] = []
+    if signature_anchor is not None:
+        at, signature = signature_anchor[1], snip_raw[signature_anchor[1]]
+        there = orig_lines[signature_anchor[2]]
+        margin = there[:len(there) - len(there.lstrip())]  # as the file writes it, with tabs or spaces
+        own = _indent_width(signature)
+        above = [
+            margin + " " * max(0, _indent_width(snip_raw[token[1]]) - own) + snip_raw[token[1]].strip()
+            for token in new_before if token[1] < at
+        ]
+        new_before = [token for token in new_before if token[1] > at]
     sig_end = (signature_anchor[2] + 1) if signature_anchor else 1
     # B9: the pinned signature span must be emitted WHOLE — stopping at
     # the anchor's line would drop the continuation lines and the
@@ -1148,13 +1162,17 @@ def _emit_position_top(
     sig_end += _opening_texts(orig_lines, sig_end - 1)
     prefix = orig_lines[:sig_end]
     rest = orig_lines[sig_end:]
+    if above and signature_anchor is not None:
+        prefix[signature_anchor[2]:signature_anchor[2]] = above
 
-    anchor_out, anchor_snip, indent_char = _position_mode_reference(
-        orig_lines, snip_raw, new_before, signature_anchor,
-    )
-    re_indented = _reindent_new_lines(
-        new_before, anchor_out, anchor_snip, indent_char,
-    )
+    re_indented: list[str] = []
+    if new_before:
+        anchor_out, anchor_snip, indent_char = _position_mode_reference(
+            orig_lines, snip_raw, new_before, signature_anchor,
+        )
+        re_indented = _reindent_new_lines(
+            new_before, anchor_out, anchor_snip, indent_char,
+        )
 
     result = list(prefix) + re_indented + list(rest)
     merged = "\n".join(result)
