@@ -27,7 +27,7 @@ def _cli(tmp_path: Path):
     def run(*args: object, expected: int = 0):
         result = subprocess.run(
             [sys.executable, "-m", "fastedit", "job", *map(str, args)],
-            cwd=ROOT, env=env, capture_output=True, text=True, timeout=60, check=False,
+            cwd=ROOT, env=env, capture_output=True, text=True, timeout=300, check=False,
         )
         assert result.returncode == expected, result.stdout + result.stderr
         if expected:

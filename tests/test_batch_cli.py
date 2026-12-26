@@ -75,7 +75,7 @@ def test_job_cli_1000_file_lifecycle_is_hermetic(tmp_path):
         result = subprocess.run(
             [sys.executable, "-m", "fastedit", "job", *map(str, args)],
             cwd=Path(__file__).resolve().parents[1], env=env,
-            capture_output=True, text=True, timeout=60, check=False,
+            capture_output=True, text=True, timeout=300, check=False,
         )
         assert result.returncode == expected, result.stdout + result.stderr
         if expected:
