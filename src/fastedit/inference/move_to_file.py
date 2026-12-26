@@ -1781,6 +1781,32 @@ def _find_symbol(symbol: str, file_path: str, text: str) -> tuple[ASTNode | None
     return found, nodes
 
 
+def _refuse_a_broken_file(symbol: str, source: str, path: Path, before: str, after: str) -> None:
+    """A part of a declaration, such as one type of a Go ``type ( ... )`` group, is no code in another file."""
+    from ..data_gen.ast_analyzer import detect_language, parse_diagnostics
+    from .chunked_merge import merged_is_acceptable
+
+    language = detect_language(path)
+    if language is None:
+        return
+    try:
+        acceptable, _reason = merged_is_acceptable(parse_diagnostics(before, language), parse_diagnostics(after, language))
+    except (ValueError, RuntimeError, ImportError):  # no parser for this language
+        return
+
+    def has_it(text: str) -> bool:
+        nodes = get_ast_map_from_source(normalize_bare_cr_for_ast(text), str(path), language) or []
+        return any(node.name == symbol.rsplit(".", 1)[-1] for node in nodes)
+
+    # The Go parser takes a lone `N = int` for an assignment, which is no error to it.
+    if not acceptable or (has_it(source) and not has_it(after)):
+        raise ValueError(
+            f"{path} would not have '{symbol}' as valid code, because that is a part of a larger declaration or needs what "
+            f"is around it. No file was changed. Give it a declaration of its own first, for example with "
+            f"`fastedit edit <file> --lines FROM:TO --snippet '...'`"
+        )
+
+
 def _extract_span(
     file_path: str, original: str, symbol: str,
 ) -> tuple[list[str], tuple[int, int], list[str]]:
@@ -2305,6 +2331,7 @@ def move_to_file(
     unchanged: list[str] = []
     # Every write is staged, so a dry-run is a no-op: content, encoding and stat of the read.
     # The target comes first and the source last: whatever stops the writes, the symbol is never lost.
+    _refuse_a_broken_file(symbol, src_text, to_path, dst_text, new_to_content)
     staged_writes: list[tuple[Path, str, str, os.stat_result]] = [(to_path, new_to_content, dst_encoding, dst_stat)]
 
     for file_str, file_refs in refs_by_file.items():

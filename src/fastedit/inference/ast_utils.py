@@ -1931,8 +1931,10 @@ def _matching(name: str, ast_nodes: list[ASTNode]) -> list[ASTNode]:
     for node in ast_nodes:
         if node.name == name:
             found.setdefault((node.parent, node.line_start, node.line_end), node)
-    if not found:
-        path = symbol_name(name)
+    # The name as it stands comes first: a key can be called `key@top`. Then the `@top` form.
+    for path in dict.fromkeys((name, symbol_name(name))):
+        if found:
+            break
         parts = path.split(".")
         # Collapse map entries describing the SAME symbol twice (same name,
         # parent, and span) so duplicated maps cannot manufacture a false

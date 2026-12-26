@@ -14,6 +14,7 @@ import pytest
 from fastedit.batch_refactor import BatchRenameError, plan_symbol_rename
 from fastedit.inference import caller_safety
 from fastedit.inference.ast_utils import _resolve_symbol, get_ast_map_from_source
+from fastedit.inference.chunked_merge import chunked_merge
 
 METHOD = "class K:\n    def last(self):\n        return 1\n"
 FUNCTION = "def last():\n    return 3\n"
@@ -148,6 +149,15 @@ def test_a_literal_name_comes_first_and_a_leading_dot_is_not_the_form():
     assert _resolve_symbol(".last", nodes).name == ".last"
     assert _resolve_symbol(".header", nodes) is None
     assert _resolve_symbol("header@top", nodes).name == "header"
+
+
+def test_a_key_that_ends_in_the_form_comes_first():
+    """`config.key@top` changed `config.key` (review of pull request 195)."""
+    nodes = get_ast_map_from_source('{\n  "config": {\n    "key@top": 1,\n    "key": 2\n  }\n}\n', "a.json")
+    assert [_resolve_symbol(name, nodes).line_start for name in ("config.key@top", "key@top", "config.key")] == [3, 3, 4]
+    source = '{\n  "config": {\n    "key@top": 1,\n    "key": 2\n  }\n}\n'
+    merged = chunked_merge(source, "9", "a.json", None, language="json", replace="config.key@top").merged_code
+    assert merged == source.replace(": 1", ": 9")
 
 
 def test_batch_symbol_rename_refuses_a_name_that_a_method_has_too(tmp_path):

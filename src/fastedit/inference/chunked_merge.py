@@ -1706,7 +1706,7 @@ def _try_json_key_replace(
     # the key, resolved by _resolve_symbol's B3 literal pass) must match
     # its full name too: the leaf split alone never matches it, and the
     # edit would silently decline to the generic gates.
-    leaf = symbol_name(replace).split(".")[-1] if replace else ""
+    leaf = target_node.name.split(".")[-1] if target_node is not None else symbol_name(replace).split(".")[-1] if replace else ""
 
     def _pair_end_line(node) -> int:
         end_row, end_col = node.end_point

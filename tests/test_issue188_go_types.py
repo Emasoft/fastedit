@@ -7,6 +7,7 @@ import pytest
 from fastedit.cli import _try_deterministic_replace
 from fastedit.inference.ast_utils import get_ast_map_from_source
 from fastedit.inference.chunked_merge import chunked_merge
+from fastedit.inference.move_to_file import move_to_file
 from fastedit.inference.snippet_analysis import _regex_extract_names
 from fastedit.inference.symbols import delete_symbol, move_symbol
 from fastedit.split_join import split_lines_keepends
@@ -71,6 +72,20 @@ def test_move_inside_a_group(tmp_path):
     path = tmp_path / "a.go"
     path.write_text(CODE)
     assert move_symbol(str(path), "I", "N", "go").merged_code == CODE.replace(GROUP, f"type (\n\tN = int\n\n{INTERFACE})\n")
+
+
+@pytest.mark.parametrize("name", ["N", "I"])
+def test_one_type_of_a_group_does_not_move_to_another_file(tmp_path, monkeypatch, name):
+    """Without the `type ( ... )` around it the text is no Go (review of pull request 195)."""
+    monkeypatch.setenv("FASTEDIT_BACKUP_DIR", str(tmp_path / "backups"))
+    source, target = tmp_path / "a.go", tmp_path / "b.go"
+    source.write_text(CODE)
+    target.write_text("package p\n")
+    with pytest.raises(ValueError, match="a part of a larger declaration"):
+        move_to_file(name, str(source), str(target), None, tmp_path)
+    assert (source.read_text(), target.read_text()) == (CODE, "package p\n")
+    move_to_file("S", str(source), str(target), None, tmp_path)
+    assert STRUCT in target.read_text()
 
 
 @pytest.mark.parametrize("text", ["type of value", "type is int", "the type S struct"])
