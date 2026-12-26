@@ -12,6 +12,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from fastedit import tldr_process
 from fastedit.inference import rename
 from fastedit.inference.caller_safety import (
     CallerSearchFailed,
@@ -277,9 +278,9 @@ def test_a_file_in_utf_16_or_binary_is_left_alone(tmp_path):
 def test_a_failed_search_is_not_taken_for_no_callers(project, monkeypatch, fault):
     (project / "u.py").write_bytes(USER.encode("latin-1"))
     if fault == "tldr fails":
-        real = subprocess.run
-        monkeypatch.setattr(subprocess, "run", lambda command, **options: (
-            subprocess.CompletedProcess(command, 3, "", "broken") if "fastedit-references-" in str(command) else real(command, **options)
+        real = tldr_process._finish
+        monkeypatch.setattr(tldr_process, "_finish", lambda command: (
+            subprocess.CompletedProcess(command, 3, "", "broken") if "fastedit-references-" in str(command) else real(command)
         ))
     else:
         real = Path.read_bytes

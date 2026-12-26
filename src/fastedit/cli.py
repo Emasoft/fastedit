@@ -479,7 +479,8 @@ def _format_structure(path: str, data: dict, total_lines: int) -> str:
 def cmd_read(args):
     """Show a file's structure (functions, classes, line ranges)."""
     import json as json_mod
-    import subprocess
+
+    from .tldr_process import run_tldr
 
     path = Path(args.file)
     if not path.exists():
@@ -537,18 +538,12 @@ def cmd_read(args):
         return
 
     try:
-        result = subprocess.run(
-            ["tldr", "structure", args.file, "--format", "compact"],
-            capture_output=True, text=True, timeout=10, check=False,
-        )
+        result = run_tldr("structure", args.file, "--format", "compact")
         if result.returncode != 0:
             print(f"Error: tldr structure failed for {args.file}: {result.stderr.strip()}", file=sys.stderr)
             sys.exit(1)
 
         data = json_mod.loads(result.stdout)
-    except subprocess.TimeoutExpired:
-        print(f"Error: tldr structure timed out for {args.file}", file=sys.stderr)
-        sys.exit(1)
     except FileNotFoundError:
         # tldr not found -- fall back to simple line count
         print(f"{args.file} ({total_lines} lines)")
@@ -652,6 +647,7 @@ def _snippet_is_single_matching_definition(snippet, target_node):
 
 def _try_deterministic_replace(path, original_code, original_lines, snippet, replace_sym, language, backups, indent_override=None, *, members_in_place=False):
     from .data_gen.ast_analyzer import validate_parse
+    from .inference.ast_utils import symbol_not_found
     from .inference.chunked_merge import (
         _MAX_SNIPPET_CHARS,
         _SNIPPET_HEAD_KINDS,
@@ -661,7 +657,6 @@ def _try_deterministic_replace(path, original_code, original_lines, snippet, rep
         _misplaced_member,
         _normalize_merged_eol,
         _part_of_the_target,
-        _qualified_symbol_names,
         _refuse_lost_methods,
         _removed_lines_note,
         _replaces_whole_function,
@@ -724,12 +719,9 @@ def _try_deterministic_replace(path, original_code, original_lines, snippet, rep
         ast_nodes = get_ast_map(str(path), total_lines)
     target_node = _resolve_symbol(replace_sym, ast_nodes or [])
     if target_node is None:
-        available = _qualified_symbol_names(ast_nodes or [])
-        print(
-            f"Error: Symbol '{replace_sym}' not found in {path}. "
-            f"Available: {available}",
-            file=sys.stderr,
-        )
+        print(f"Error: {symbol_not_found(replace_sym, path, ast_nodes)}", file=sys.stderr)
+        if getattr(ast_nodes, "failure", ""):
+            sys.exit(1)
         # Issue #18: nested definitions (functions/methods declared INSIDE
         # a function body) are not top-level addressable symbols, so a name
         # that exists only nested is reported missing by design. Say so and
@@ -3212,7 +3204,7 @@ def _cmd_delete_locked(args):
                 file_path=path, symbol=args.symbol, project_root=project_root,
             )
         except CallerSearchFailed as e:
-            print(f"Refused: {e}. Pass --force to delete without the check.", file=sys.stderr)
+            print(f"Refused: {e}. Try again, or pass --force to delete without the check.", file=sys.stderr)
             sys.exit(2)
         if refs:
             print(
@@ -3564,9 +3556,9 @@ def _report_symbols_after_write(
     tldr-structure summary, and an unparseable language just gets a note.
     """
     import json as json_mod
-    import subprocess
 
     from .data_gen.ast_analyzer import detect_language
+    from .tldr_process import run_tldr
 
     language = detect_language(Path(file_str))
     if language is None:
@@ -3578,17 +3570,11 @@ def _report_symbols_after_write(
         return
 
     try:
-        result = subprocess.run(
-            ["tldr", "structure", file_str, "--format", "compact"],
-            capture_output=True, text=True, timeout=10, check=False,
-        )
+        result = run_tldr("structure", file_str, "--format", "compact")
         if result.returncode != 0:
             print(f"Warning: tldr structure failed for {file_str}: {result.stderr.strip()}", file=sys.stderr)
             return
         data = json_mod.loads(result.stdout)
-    except subprocess.TimeoutExpired:
-        print(f"Warning: tldr structure timed out for {file_str}", file=sys.stderr)
-        return
     except FileNotFoundError:
         return
     except json_mod.JSONDecodeError as e:
@@ -3914,14 +3900,14 @@ def _format_search_results(stdout: str, mode: str) -> str:
 
 def cmd_search(args):
     """Search codebase for functions, symbols, and references."""
-    import subprocess
+    from .tldr_process import run_tldr
 
     if args.mode == "references":
-        cmd = ["tldr", "references", args.query, args.path,
+        cmd = ["references", args.query, args.path,
                "--format", "text", "--limit", str(args.top_k)]
         error_label = "references"
     else:
-        cmd = ["tldr", "search", args.query, args.path,
+        cmd = ["search", args.query, args.path,
                "--format", "text", "--top-k", str(args.top_k)]
         if args.mode == "regex":
             cmd.append("--regex")
@@ -3930,16 +3916,11 @@ def cmd_search(args):
         error_label = "search"
 
     try:
-        result = subprocess.run(
-            cmd, capture_output=True, text=True, timeout=15, check=False,
-        )
+        result = run_tldr(*cmd)
         if result.returncode != 0:
             print(f"Error: tldr {error_label} failed: {result.stderr.strip()}", file=sys.stderr)
             sys.exit(1)
         print(_format_search_results(result.stdout, args.mode))
-    except subprocess.TimeoutExpired:
-        print(f"Error: {error_label} search timed out", file=sys.stderr)
-        sys.exit(1)
     except FileNotFoundError:
         print("Error: tldr not found on PATH", file=sys.stderr)
         sys.exit(1)

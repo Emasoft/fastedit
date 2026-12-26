@@ -12,6 +12,7 @@ import re
 from pathlib import Path
 
 from ..split_join import split_lines_keepends
+from ..tldr_process import run_tldr
 
 # Tree-sitter node types that represent literal text (not code).
 # Matches in these ranges are skipped during rename to avoid
@@ -147,10 +148,6 @@ _MIN_REFERENCE_CONFIDENCE = 0.9
 TLDR_REFERENCE_LIMIT = 1_000_000
 
 
-# A rename or a move has no option to go on without the search, so it gets more time than that of `delete`.
-LONG_SEARCH_TIMEOUT_S = 300
-
-
 class RenamePlan(dict):
     """``{path: (new text, count, skipped, stat)}`` with what the writer of the plan needs beside it."""
 
@@ -262,7 +259,7 @@ def _extract_json_object(text: str) -> str:
 
 
 def _run_tldr_references(
-    old_name: str, root: Path, scope: str = "workspace", strict: bool = False, timeout: float = 60,
+    old_name: str, root: Path, scope: str = "workspace", strict: bool = False,
 ) -> dict:
     """Invoke `tldr references` and return the parsed JSON payload.
 
@@ -274,14 +271,13 @@ def _run_tldr_references(
             'file' for single-file rename.
 
     Returns an empty payload ({"references": []}) on any failure -- tldr
-    missing, timeout, non-zero exit, or unparseable output. The rename then
+    missing, non-zero exit, or unparseable output. The rename then
     becomes a no-op rather than crashing the caller.
     """
     import contextlib
     import json
     import os
     import re
-    import subprocess
     import tempfile
     from pathlib import Path as _Path
 
@@ -309,7 +305,7 @@ def _run_tldr_references(
             pass
 
     cmd = [
-        "tldr", "references", old_name, str(query_root),
+        "references", old_name, str(query_root),
         "--format", "json",
         "--scope", scope,
         "--min-confidence", "0.9",
@@ -317,14 +313,11 @@ def _run_tldr_references(
     ]
     try:
         try:
-            result = subprocess.run(
-                cmd, capture_output=True, text=True, timeout=timeout, check=False,
-            )
-        except (FileNotFoundError, subprocess.TimeoutExpired, OSError) as exc:
+            result = run_tldr(*cmd)
+        except OSError as exc:
             if strict:
                 hint = "; install tldr and retry" if isinstance(exc, FileNotFoundError) else ""
-                reason = f"it did not finish in {timeout:g} s" if isinstance(exc, subprocess.TimeoutExpired) else exc
-                raise RenameAnalysisError(f"tldr references failed ({reason}){hint}") from exc
+                raise RenameAnalysisError(f"tldr references failed ({exc}){hint}") from exc
             return {"references": []}
 
         if result.returncode != 0:
@@ -435,7 +428,7 @@ def _files_tldr_searches(root: Path):
 
 
 def with_files_tldr_misreads(
-    answer: dict, name: str, root: Path, strict: bool = False, timeout: float = 60, unreadable: list[Path] | None = None,
+    answer: dict, name: str, root: Path, strict: bool = False, unreadable: list[Path] | None = None,
 ) -> dict:
     """*answer*, what `tldr references` gave for *root*, completed for the files that it does not read right.
 
@@ -484,7 +477,7 @@ def with_files_tldr_misreads(
     def is_known(found: dict | None) -> bool:
         return bool(found) and not (found.get("file") and Path(found["file"]).resolve() in apart)
 
-    copies = _search_copies(name, files, strict, timeout)
+    copies = _search_copies(name, files, strict)
     definition = answer.get("definition")
     return {
         "definition": definition if is_known(definition) else copies["definition"],
@@ -492,7 +485,7 @@ def with_files_tldr_misreads(
     }
 
 
-def _search_copies(name: str, files: list[tuple[Path, str]], strict: bool, timeout: float) -> dict:
+def _search_copies(name: str, files: list[tuple[Path, str]], strict: bool) -> dict:
     """What `tldr references` gives for *name* in the texts of *files*, searched in one temporary folder."""
     import tempfile
 
@@ -503,7 +496,7 @@ def _search_copies(name: str, files: list[tuple[Path, str]], strict: bool, timeo
             copy.parent.mkdir()
             # A bare CR is no line end for tldr; an LF in its place keeps every position.
             copy.write_bytes(re.sub(r"\r(?!\n)", "\n", text).encode("utf-8"))
-        answer = _run_tldr_references(name, copies, strict=strict, timeout=timeout)
+        answer = _run_tldr_references(name, copies, strict=strict)
 
         def in_the_real_file(found: dict) -> dict:
             number = int(Path(found["file"]).resolve().relative_to(copies).parts[0].removeprefix("file"))
@@ -683,9 +676,8 @@ def do_cross_file_rename(
     except OSError:
         pass
 
-    search = {"strict": strict_references, "timeout": LONG_SEARCH_TIMEOUT_S}
-    data = _run_tldr_references(old_name, root, **search)
-    data = with_files_tldr_misreads(data, old_name, root, **search, unreadable=plan.unreadable)
+    data = _run_tldr_references(old_name, root, strict=strict_references)
+    data = with_files_tldr_misreads(data, old_name, root, strict=strict_references, unreadable=plan.unreadable)
 
     # kind_filter applies to the definition's kind. When the filter does not
     # match the resolved definition, we return {} rather than silently
@@ -807,7 +799,7 @@ def do_rename_ast(
     if encoding.startswith("utf-8"):
         data = _run_tldr_references(old_name, path, scope="file", strict=strict)
     else:
-        data = _search_copies(old_name, [(path, original)], strict, 60)
+        data = _search_copies(old_name, [(path, original)], strict)
         _check_that_it_fits(new_name, encoding, path)
 
     # With --scope file, every reference in the payload belongs to `path`.

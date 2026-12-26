@@ -440,7 +440,7 @@ class _FakeCompleted:
 
 def _patch_extract(monkeypatch, payload):
     monkeypatch.setattr(
-        "fastedit.inference.ast_utils.subprocess.run",
+        "fastedit.tldr_process._finish",
         lambda *_a, **_kw: _FakeCompleted(payload),
     )
 

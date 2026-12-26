@@ -65,16 +65,6 @@ def test_a_failed_search_stops_the_move(project, tmp_path, monkeypatch, way, ans
     assert {path.name: path.read_bytes() for path in project.glob("*.py")} == before
 
 
-def test_a_search_that_takes_too_long_stops_the_move(project, tmp_path, monkeypatch):
-    from fastedit.inference import move_to_file as module
-
-    _break_the_search(tmp_path, monkeypatch, "sleep 30")
-    monkeypatch.setattr(module, "_SEARCH_TIMEOUT_S", 1)
-    with pytest.raises(ValueError, match="it did not finish in 1 s"):
-        module.move_to_file("a", str(project / "s.py"), str(project / "t.py"), None, project)
-    assert (project / "s.py").read_text() == SOURCE
-
-
 @pytest.mark.parametrize("left", ["", "\ndef b\n  2\nend\n"], ids=["nothing left", "something left"])
 def test_imports_that_name_the_file_need_the_search_only_when_something_is_left(project, tmp_path, monkeypatch, left):
     """fastedit finds these imports itself, but only tldr knows which files use the moved function (issue 159)."""

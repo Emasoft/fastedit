@@ -128,7 +128,7 @@ def test_troubleshooting_quotes_real_error_strings():
         ("src/fastedit/file_lock.py", "another fastedit instance"),
         ("src/fastedit/mcp/backup.py", "file changed on disk since it was read"),
         ("src/fastedit/cli.py", "parse errors; refusing to write"),
-        ("src/fastedit/cli.py", "Symbol '"),
+        ("src/fastedit/inference/ast_utils.py", "Symbol '"),
         ("src/fastedit/cli.py", "contains a keep-marker but the edit"),
         ("src/fastedit/cli.py", "has no definition"),
         ("src/fastedit/model_download.py", "Model not found locally"),

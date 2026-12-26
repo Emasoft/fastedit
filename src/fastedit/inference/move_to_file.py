@@ -58,9 +58,9 @@ from ..split_join import (
     split_lines_keepends,
 )
 from .ast_utils import (
-    _qualified_symbol_names,
     _resolve_symbol,
     get_ast_map,
+    symbol_not_found,
 )
 from .file_named_imports import (
     end_of_guard,
@@ -72,7 +72,6 @@ from .file_named_imports import (
     path_for,
 )
 from .rename import (
-    LONG_SEARCH_TIMEOUT_S,
     _run_tldr_references,
     with_files_tldr_misreads,
 )
@@ -208,8 +207,6 @@ class MoveToFilePlan:
 # tldr helpers — local to this module to keep coupling minimal.
 # ---------------------------------------------------------------------------
 
-
-_SEARCH_TIMEOUT_S = LONG_SEARCH_TIMEOUT_S
 
 # Per-language import-line recognizers. Used to filter tldr refs when the
 # ``--kinds import`` upstream filter doesn't fire — i.e., on non-AST-
@@ -1772,11 +1769,7 @@ def _extract_span(
     ast_nodes = get_ast_map(file_path, total)
     target = _resolve_symbol(symbol, ast_nodes)
     if target is None:
-        available = _qualified_symbol_names(ast_nodes)
-        raise ValueError(
-            f"Symbol '{symbol}' not found in {file_path}. "
-            f"Available: {available}"
-        )
+        raise ValueError(symbol_not_found(symbol, file_path, ast_nodes))
 
     header = header_length(file_path, lines)
     # Comments and attributes right above the symbol belong to it (issue #142).
@@ -2048,11 +2041,7 @@ def _insert_into_destination(
         ast_nodes = get_ast_map(str(to_path), total)
         anchor = _resolve_symbol(after, ast_nodes)
         if anchor is None:
-            available = _qualified_symbol_names(ast_nodes)
-            raise ValueError(
-                f"Anchor '{after}' not found in {to_path}. "
-                f"Available: {available}"
-            )
+            raise ValueError(symbol_not_found(after, to_path, ast_nodes, "Anchor"))
         insert_at = anchor.line_end  # 0-indexed exclusive == 1-indexed end
     # Issue 39: lines an override dropped ("") leave here; split_lines_keepends
     # never yields an empty line, so "" can only be a dropped one.
@@ -2170,9 +2159,9 @@ def move_to_file(
     if family == "go" and not same_folder:  # the calls name the package, whose other files can still be in use
         something_left = True
     unreadable: list[Path] = []
-    search = {"strict": something_left or not file_named, "timeout": _SEARCH_TIMEOUT_S}
-    answer = _run_tldr_references(symbol, root, **search)
-    raw_refs = with_files_tldr_misreads(answer, symbol, root, **search, unreadable=unreadable)["references"]
+    strict = something_left or not file_named
+    answer = _run_tldr_references(symbol, root, strict=strict)
+    raw_refs = with_files_tldr_misreads(answer, symbol, root, strict=strict, unreadable=unreadable)["references"]
     raw_refs = [  # The first line of a file comes with its BOM, which would hide an import there.
         {**ref, "context": str(ref.get("context") or "").lstrip("\ufeff")}
         for ref in raw_refs if _is_same_language(ref.get("file"), family)

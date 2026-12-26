@@ -7,19 +7,19 @@ detect import changes, and locate insertion regions.
 from __future__ import annotations
 
 import contextlib
-import json
 import os
 import re
-import subprocess
 import tempfile
 
 from ..io_utils import write_all
 from ..split_join import split_lines, split_lines_keepends
 from .ast_utils import (
+    TLDR_IS_MISSING,
     ASTNode,
     ChunkRegion,
     _get_ast_via_extract,
     _get_ast_via_structure,
+    ask_tldr,
 )
 
 # Marker constants live in ONE module (B15 unification). Marker detection
@@ -244,6 +244,19 @@ def _drop_nested_defs(defs: list[dict]) -> list[dict]:
     return kept
 
 
+def _refuse_without_an_answer(failure: str) -> None:
+    """Without the names in a snippet an edit could drop a member. A missing ``tldr`` has always been worked around."""
+    if failure and failure != TLDR_IS_MISSING:
+        raise ValueError(f"the names in the snippet come from `tldr`, and {failure}")
+
+
+def _snippet_structure(path: str) -> dict | None:
+    """What ``tldr structure`` says about a snippet in the file *path*; None when that has no answer for it."""
+    data, failure = ask_tldr("structure", path, "--format", "compact")
+    _refuse_without_an_answer(failure)
+    return data
+
+
 def _top_level_extras(
     snippet: str, language: str | None, target: str
 ) -> list[str]:
@@ -260,8 +273,10 @@ def _top_level_extras(
     prerequisite (used by fast_read, fast_search, etc.), so this introduces
     no new dep. Latency is ~10ms per call — negligible for a one-shot guard.
 
-    Falls back to fastedit's in-process `analyze_file` if tldr is missing
-    or misbehaves.
+    A slow or busy tldr is waited for (issue #182): the other parser calls
+    every Swift and Rust function "<anonymous>", so a complete class was
+    refused for "additional symbols". Without an answer the edit is refused.
+    `analyze_file` is used only if tldr is not installed.
     """
     if not language:
         return [n for n in _extract_snippet_names(snippet, language) if n != target]
@@ -273,21 +288,15 @@ def _top_level_extras(
             fd, tmp_path = tempfile.mkstemp(suffix=ext)
             write_all(fd, snippet.encode())
             os.close(fd)
-            result = subprocess.run(
-                ["tldr", "structure", tmp_path, "--format", "compact"],
-                capture_output=True, text=True, timeout=5, check=False,
-            )
-            if result.returncode == 0:
-                data = json.loads(result.stdout)
-                files = data.get("files", [])
-                if files:
-                    defs = files[0].get("definitions", [])
-                    return [
-                        d["name"] for d in _drop_nested_defs(defs)
-                        if d.get("name") and d.get("name") != target
-                        and d.get("kind") in ("method", "function")
-                    ]
-        except (subprocess.TimeoutExpired, json.JSONDecodeError, OSError, FileNotFoundError):
+            files = (_snippet_structure(tmp_path) or {}).get("files", [])
+            if files:
+                defs = files[0].get("definitions", [])
+                return [
+                    d["name"] for d in _drop_nested_defs(defs)
+                    if d.get("name") and d.get("name") != target
+                    and d.get("kind") in ("method", "function")
+                ]
+        except OSError:
             pass
         finally:
             if tmp_path:
@@ -401,20 +410,12 @@ def _try_tldr_snippet_parse(snippet: str, ext: str, language: str | None = None)
         write_all(fd, snippet.encode())
         os.close(fd)
 
-        result = subprocess.run(
-            ["tldr", "structure", tmp_path, "--format", "compact"],
-            capture_output=True, text=True, timeout=5, check=False,
-        )
-        if result.returncode != 0:
-            return []
-
-        data = json.loads(result.stdout)
-        files = data.get("files", [])
+        files = (_snippet_structure(tmp_path) or {}).get("files", [])
         if not files:
             return []
 
         return [d["name"] for d in files[0].get("definitions", []) if d.get("name")]
-    except (subprocess.TimeoutExpired, json.JSONDecodeError, OSError):
+    except OSError:
         return []
     finally:
         if tmp_path:
@@ -447,8 +448,9 @@ def _get_snippet_definitions(snippet: str, language: str | None) -> list[ASTNode
         write_all(fd, snippet.encode())
         os.close(fd)
         nodes = _get_ast_via_structure(tmp_path)
-        if not nodes:
+        if not nodes and not nodes.failure:
             nodes = _get_ast_via_extract(tmp_path, len(split_lines(snippet)))
+        _refuse_without_an_answer(nodes.failure)
         return nodes
     except OSError:
         return []

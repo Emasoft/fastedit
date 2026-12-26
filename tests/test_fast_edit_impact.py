@@ -218,15 +218,16 @@ class TestFastEditImpactHotPath:
         short-circuits when signatures match, never calling
         ``subprocess.run``."""
         import fastedit.inference.caller_safety as cs_mod
+        from fastedit import tldr_process
 
         calls: list = []
-        real_run = cs_mod.subprocess.run
+        real_run = tldr_process._finish
 
         def spy(*a, **kw):
             calls.append((a, kw))
             return real_run(*a, **kw)
 
-        monkeypatch.setattr(cs_mod.subprocess, "run", spy)
+        monkeypatch.setattr(tldr_process, "_finish", spy)
 
         root = _make_project(tmp_path)
         a = root / "a.py"

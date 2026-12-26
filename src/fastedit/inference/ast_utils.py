@@ -8,11 +8,11 @@ from __future__ import annotations
 
 import json
 import re
-import subprocess
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from ..split_join import split_lines, split_lines_keepends
+from ..tldr_process import run_tldr, why_no_answer
 from .surroundings import Surroundings
 
 
@@ -1407,7 +1407,41 @@ def _const_name(node, language: str, source_bytes: bytes) -> str:
     return ""
 
 
-def get_ast_map(file_path: str, total_lines: int = 0) -> list[ASTNode]:
+class SymbolMap(list[ASTNode]):
+    """The symbols that ``tldr`` finds. *failure* says why they, or their classes, are missing (issue #182)."""
+
+    failure: str = ""
+
+
+TLDR_IS_MISSING = "the program `tldr` is not installed. `fastedit doctor` says how to install it"
+
+
+def ask_tldr(*arguments: str) -> tuple[dict | None, str]:
+    """The answer of ``tldr`` as JSON, or None and what went wrong. A file that it does not know is no failure."""
+    try:
+        result = run_tldr(*arguments)
+        if reason := why_no_answer(result):
+            return None, f"it gave no answer ({reason})"
+        return (json.loads(result.stdout) if result.returncode == 0 else None), ""
+    except FileNotFoundError:
+        return None, TLDR_IS_MISSING
+    except OSError as exc:
+        return None, f"it could not be started ({exc})"
+    except json.JSONDecodeError:
+        return None, "the answer of `tldr` could not be read"
+
+
+def symbol_not_found(symbol: str, file_path, nodes: list[ASTNode], what: str = "Symbol") -> str:
+    """The message for a name that is not among *nodes*; without an answer of ``tldr`` that is not known."""
+    if failure := getattr(nodes, "failure", ""):
+        return (
+            f"Cannot look up '{symbol}' in {file_path}: for this type of file the symbols come from `tldr`, and "
+            f"{failure}. To edit without the name, use `fastedit edit <file> --lines FROM:TO`."
+        )
+    return f"{what} '{symbol}' not found in {file_path}. Available: {_qualified_symbol_names(nodes)}"
+
+
+def get_ast_map(file_path: str, total_lines: int = 0) -> SymbolMap:
     """Get AST definitions with line ranges and parent class info.
 
     Primary: tldr structure (has line_start + line_end for most languages),
@@ -1455,6 +1489,8 @@ def get_ast_map(file_path: str, total_lines: int = 0) -> list[ASTNode]:
 
     try:
         nodes = _get_ast_via_structure(query_path)
+        if nodes.failure:
+            return nodes  # it would not answer the second question either
         if nodes:
             _enrich_parents_from_extract(nodes, query_path)
             _log.info("get_ast_map: %d nodes via structure for %s", len(nodes), file_path)
@@ -1469,22 +1505,15 @@ def get_ast_map(file_path: str, total_lines: int = 0) -> list[ASTNode]:
                 os.unlink(tmp_path)
 
 
-def _enrich_parents_from_extract(nodes: list[ASTNode], file_path: str) -> None:
+def _enrich_parents_from_extract(nodes: SymbolMap, file_path: str) -> None:
     """Set parent class names on method nodes using tldr extract hierarchy.
 
     tldr structure returns a flat list (no parent info). tldr extract nests
     methods under their class. We call extract, build a line→parent map,
     and apply it to the structure nodes.
     """
-    try:
-        result = subprocess.run(
-            ["tldr", "extract", file_path, "--format", "json"],
-            capture_output=True, text=True, timeout=10, check=False,
-        )
-        if result.returncode != 0:
-            return
-        data = json.loads(result.stdout)
-    except (subprocess.TimeoutExpired, json.JSONDecodeError, FileNotFoundError):
+    data, nodes.failure = ask_tldr("extract", file_path, "--format", "json")
+    if data is None:
         return
 
     # Build line_number → parent_class_name map from extract hierarchy
@@ -1526,59 +1555,43 @@ def _leading_width(line: str) -> int:
     return len(line) - len(line.lstrip())
 
 
-def _get_ast_via_structure(file_path: str) -> list[ASTNode]:
+def _get_ast_via_structure(file_path: str) -> SymbolMap:
     """Primary: tldr structure --format compact → definitions with line ranges.
 
     For a file that tldr reads as text (GraphQL, a Makefile, INI) the range is
     the line of the name, also when the definition goes on below it.
     """
-    try:
-        result = subprocess.run(
-            ["tldr", "structure", file_path, "--format", "compact"],
-            capture_output=True, text=True, timeout=10, check=False,
-        )
-        if result.returncode != 0:
-            return []
-
-        data = json.loads(result.stdout)
-        files = data.get("files", [])
-        if not files:
-            return []
-        definitions = files[0].get("definitions", [])
-        text_lines = None
-        if data.get("language") == "text":
+    nodes = SymbolMap()
+    data, nodes.failure = ask_tldr("structure", file_path, "--format", "compact")
+    files = (data or {}).get("files", [])
+    if not files:
+        return nodes
+    text_lines = None
+    if data.get("language") == "text":
+        try:
             with open(file_path, encoding="utf-8", errors="replace") as handle:
                 text_lines = split_lines(handle.read())
-
-        nodes = []
-        for defn in definitions:
-            if defn.get("line_start") and defn.get("line_end"):
-                nodes.append(ASTNode(
-                    name=defn["name"],
-                    kind=defn.get("kind", "unknown"),
-                    line_start=defn["line_start"],
-                    line_end=defn["line_end"],
-                    signature=defn.get("signature", ""),
-                    end_known=text_lines is None or _is_one_line_key(defn, text_lines),
-                ))
-        return nodes
-    except (subprocess.TimeoutExpired, json.JSONDecodeError, FileNotFoundError):
-        return []
+        except FileNotFoundError:
+            return nodes
+    for defn in files[0].get("definitions", []):
+        if defn.get("line_start") and defn.get("line_end"):
+            nodes.append(ASTNode(
+                name=defn["name"],
+                kind=defn.get("kind", "unknown"),
+                line_start=defn["line_start"],
+                line_end=defn["line_end"],
+                signature=defn.get("signature", ""),
+                end_known=text_lines is None or _is_one_line_key(defn, text_lines),
+            ))
+    return nodes
 
 
-def _get_ast_via_extract(file_path: str, total_lines: int = 0) -> list[ASTNode]:
+def _get_ast_via_extract(file_path: str, total_lines: int = 0) -> SymbolMap:
     """Fallback: tldr extract → line_number only, compute end lines."""
-    try:
-        result = subprocess.run(
-            ["tldr", "extract", file_path, "--format", "json"],
-            capture_output=True, text=True, timeout=10, check=False,
-        )
-        if result.returncode != 0:
-            return []
-
-        data = json.loads(result.stdout)
-    except (subprocess.TimeoutExpired, json.JSONDecodeError, FileNotFoundError):
-        return []
+    nodes = SymbolMap()
+    data, nodes.failure = ask_tldr("extract", file_path, "--format", "json")
+    if data is None:
+        return nodes
 
     # Collect all entries with line numbers
     # (name, kind, line, signature, parent_class_name_or_None)
@@ -1598,7 +1611,7 @@ def _get_ast_via_extract(file_path: str, total_lines: int = 0) -> list[ASTNode]:
                 raw.append((method["name"], "method", method["line_number"], "", cls_name))
 
     if not raw:
-        return []
+        return nodes
 
     raw.sort(key=lambda x: x[2])
 
@@ -1621,7 +1634,6 @@ def _get_ast_via_extract(file_path: str, total_lines: int = 0) -> list[ASTNode]:
     # cross a sibling's header.
     true_ends = _extract_true_end_lines(file_path, raw)
 
-    nodes = []
     for i, (name, kind, line_start, sig, parent) in enumerate(raw):
         line_end = true_ends.get((name, parent, line_start))
         if line_end is None:
