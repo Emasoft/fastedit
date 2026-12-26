@@ -56,6 +56,8 @@ _DEFINITION_PATTERNS = [
         r"^\s*(?:export\s+)?(?:pub(?:\([^)]*\))?\s+)?(?:abstract\s+)?"
         r"(?:class|struct|enum|trait|interface|protocol|module|object|impl)\s+(\w+)"
     ),
+    # Go: `type S struct {`, not a text such as "type of value".
+    re.compile(r"^\s*type\s+(\w+)(?:\[[^\]=]*\])?\s+(?:struct|interface)\b"),
 ]
 
 # --- tree-sitter import node types per language ---

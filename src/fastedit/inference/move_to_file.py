@@ -53,13 +53,17 @@ from ..data_gen.ast_analyzer import detect_language
 from ..io_utils import UnsupportedEncodingError, read_source
 from ..split_join import (
     detect_line_ending,
+    normalize_bare_cr_for_ast,
     normalize_line_endings,
     split_lines,
     split_lines_keepends,
 )
 from .ast_utils import (
+    ASTNode,
     _resolve_symbol,
     get_ast_map,
+    get_ast_map_from_source,
+    symbol_name,
     symbol_not_found,
 )
 from .file_named_imports import (
@@ -1750,6 +1754,33 @@ def _is_encoding(name: str) -> bool:
     return True
 
 
+def _find_symbol(symbol: str, file_path: str, text: str) -> tuple[ASTNode | None, list[ASTNode]]:
+    """The node that *symbol* names in the file, and the map it was looked for in.
+
+    The map in memory knows what a symbol belongs to, the one of tldr has more kinds of symbols. One that only tldr
+    lists inside a class, such as a field, is a part of it and means nothing in another file (issue #143).
+    """
+    in_memory = get_ast_map_from_source(normalize_bare_cr_for_ast(text), file_path) or []
+    last = symbol_name(symbol).rsplit(".", 1)[-1]
+    known = any(node.name in (last, symbol_name(symbol)) for node in in_memory)
+    nodes = in_memory if known else get_ast_map(file_path, len(split_lines(text)))
+    try:
+        found = _resolve_symbol(symbol, nodes)
+    except ValueError as exc:
+        raise ValueError(f"{Path(file_path).name}: {exc}") from None
+    if found is not None and not known:
+        holder = next((
+            n for n in in_memory
+            if n.kind in ("class", "function", "method") and n.line_start <= found.line_start <= found.line_end <= n.line_end
+        ), None)
+        if holder is not None:
+            raise ValueError(
+                f"'{symbol}' at line {found.line_start} of {file_path} is a part of the {holder.kind} '{holder.name}', "
+                f"so it cannot move to another file alone"
+            )
+    return found, nodes
+
+
 def _extract_span(
     file_path: str, original: str, symbol: str,
 ) -> tuple[list[str], tuple[int, int], list[str]]:
@@ -1766,8 +1797,7 @@ def _extract_span(
     lines = split_lines_keepends(original)
     total = len(lines)
 
-    ast_nodes = get_ast_map(file_path, total)
-    target = _resolve_symbol(symbol, ast_nodes)
+    target, ast_nodes = _find_symbol(symbol, file_path, original)
     if target is None:
         raise ValueError(symbol_not_found(symbol, file_path, ast_nodes))
 
@@ -2004,7 +2034,6 @@ def _insert_into_destination(
     destination, planned by _plan_destination_imports.
     """
     dst_lines = split_lines_keepends(dst_text)
-    total = len(dst_lines)
     # Issue 39: overrides replace lines in place, so the list keeps its length
     # while the anchor is resolved below from the file on disk.
     for idx, text in (overrides or {}).items():
@@ -2038,8 +2067,7 @@ def _insert_into_destination(
         return "".join(merged), len(prefix)
 
     if after is not None:  # resolve via the destination's AST
-        ast_nodes = get_ast_map(str(to_path), total)
-        anchor = _resolve_symbol(after, ast_nodes)
+        anchor, ast_nodes = _find_symbol(after, str(to_path), dst_text)
         if anchor is None:
             raise ValueError(symbol_not_found(after, to_path, ast_nodes, "Anchor"))
         insert_at = anchor.line_end  # 0-indexed exclusive == 1-indexed end
@@ -2127,8 +2155,7 @@ def move_to_file(
     # Each file is written back in the encoding it was read with (issue #149).
     src_text, src_encoding, src_stat = read_source(from_path, return_stat=True)
     dst_text, dst_encoding, dst_stat = read_source(to_path, return_stat=True)
-    dst_ast = get_ast_map(str(to_path), len(split_lines(dst_text)))
-    if _resolve_symbol(symbol, dst_ast) is not None:
+    if _find_symbol(symbol, str(to_path), dst_text)[0] is not None:
         raise ValueError(
             f"Symbol '{symbol}' already exists in {to_file} — "
             f"conflict, refusing to move."
@@ -2136,6 +2163,7 @@ def move_to_file(
 
     # --- Extract span from source (in-memory) ----------------------------
     remaining_src_lines, span, extracted = _extract_span(str(from_path), src_text, symbol)
+    symbol = symbol_name(symbol)  # from here on it is searched for and written into imports
     # Latin-1 is only the guess for a file that is not UTF-8, so its characters are not converted.
     same_encoding = src_encoding.removesuffix("-sig") == dst_encoding.removesuffix("-sig")
     if not same_encoding and not "".join(extracted).isascii():

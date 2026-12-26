@@ -20,6 +20,7 @@ from .ast_utils import (
     ChunkRegion,
     _resolve_symbol,
     get_ast_map_from_source,
+    symbol_name,
 )
 from .markers import is_marker_line
 from .snippet_analysis import (
@@ -363,7 +364,7 @@ def locate_chunks(
     )
 
     if replace and language:
-        tail_region = locate_valid_tail(original_code, snippet, replace, file_path, language)
+        tail_region = locate_valid_tail(original_code, snippet, symbol_name(replace), file_path, language)
         if tail_region is not None:
             return [ChunkRegion(tail_region[0], tail_region[1], [replace])]
 

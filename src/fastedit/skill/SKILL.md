@@ -87,7 +87,7 @@ fastedit edit src/app.py --replace handle_request --snippet '
   existing file is auto-read. Use `--snippet-is-literal` for literal text,
   including a snippet starting with Elixir `@doc`. `create --content` uses
   the same `@file`/`-` convention with `--content-is-literal`.
-- Target one definition with `--replace` (overloads of one name count as one).
+- Target one definition with `--replace` (overloads of one name count as one). `name@top` is the `name` that is no member (any command or tool that takes a symbol; not `rename`).
   The Python CLI refuses extra top-level statements. Use `--after` for other
   definitions and `--after-imports` for extra imports.
 - An attached JSDoc or Elixir `@doc` can be replaced with its definition.

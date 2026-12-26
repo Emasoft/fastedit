@@ -18,6 +18,7 @@ from .ast_utils import (
     DeleteResult,
     MoveResult,
     _resolve_symbol,
+    code_behind,
     get_ast_map,
     get_ast_map_from_source,
     symbol_not_found,
@@ -128,7 +129,10 @@ def delete_symbol(
         deleted_kind=target.kind,
         deleted_lines=(first_line, target.line_end),
         lines_removed=lines_removed,
-        note=note_on_attached(first_line, target.line_start),
+        note=note_on_attached(first_line, target.line_start) + (
+            f"\nnote: {behind!r} stood behind '{target.name}' on line {target.line_end} and is gone too."
+            if (behind := code_behind(target, original_lines)) else ""
+        ),
     )
 
 

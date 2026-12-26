@@ -243,6 +243,7 @@ COMMANDS: tuple[Command, ...] = (
                 (
                     'Removes a function, method ("MyClass.method") or class by AST. Refuses',
                     "while other files still reference the symbol.",
+                    '"name@top" is the "name" that is no member of anything.',
                 ),
             ),
             Example(

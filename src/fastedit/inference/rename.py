@@ -161,6 +161,16 @@ class RenameAnalysisError(ValueError):
     """Raised when a strict search cannot establish complete references."""
 
 
+def _refuse_path(name: str) -> None:
+    """A rename changes every use of a bare name, so it cannot be told which definition is meant (issue #143)."""
+    from .ast_utils import symbol_name
+
+    if symbol_name(name) != name:
+        raise RenameAnalysisError(
+            f"rename takes a bare name, such as '{symbol_name(name)}', not '{name}'. It changes every use of that name"
+        )
+
+
 def _ref_passes_filter(ref: dict) -> bool:
     """Return True iff a tldr reference should participate in a rename.
 
@@ -646,6 +656,7 @@ def do_cross_file_rename(
 
     from ..io_utils import UnsupportedEncodingError
 
+    _refuse_path(old_name)
     plan = RenamePlan()
     if old_name == new_name:
         return plan
@@ -788,6 +799,7 @@ def do_rename_ast(
 
     from ..io_utils import UnsupportedEncodingError
 
+    _refuse_path(old_name)
     path = Path(file_path)
     try:
         original, encoding, _stat = _read_with_bom(path)

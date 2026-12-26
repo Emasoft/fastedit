@@ -72,7 +72,7 @@ full diff.
         "Runs a cross-file caller-safety check via tldr references first and "
         "REFUSES to delete if the symbol is still called/imported from other "
         "files; pass force=True to override. "
-        "Use this instead of fast_edit when removing entire symbols."
+        "Use this instead of fast_edit when removing entire symbols. NAME@top is the NAME that is no member of anything."
     ),
 )
 async def fast_delete(file_path: str, symbol: str, force: bool = False) -> str:
@@ -183,7 +183,7 @@ async def fast_delete(file_path: str, symbol: str, force: bool = False) -> str:
     description=(
         "Move a function, method, or class to after another symbol in the "
         "same file. Pure AST operation — no model inference, instant and "
-        "deterministic. Use this for code reorganization and refactoring."
+        "deterministic. Use this for code reorganization and refactoring. NAME@top is the NAME that is no member of anything."
     ),
 )
 async def fast_move(file_path: str, symbol: str, after: str) -> str:
@@ -533,7 +533,7 @@ async def fast_undo(file_path: str) -> str:
         "`import { symbol } from \"./X\"` statements in every dependent "
         "file. Uses tldr for importer discovery — instant, 0 model tokens. "
         "Use this for cross-file refactors. For same-file reorganisation "
-        "use fast_move instead. Pass dry_run=True to preview the plan."
+        "use fast_move instead. Pass dry_run=True to preview the plan. NAME@top is the NAME that is no member of anything."
     ),
 )
 async def fast_move_to_file(

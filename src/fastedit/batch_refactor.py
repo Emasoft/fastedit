@@ -75,7 +75,8 @@ def plan_symbol_rename(root, definition_file, qualified_symbol, new_name):
             names = _python_ast_definitions(path.read_text(encoding="utf-8"))
         except (OSError, UnicodeError) as exc:
             raise BatchRenameError(f"cannot establish repository definition uniqueness ({path}): {exc}") from exc
-        if path != target and old_name in names:
+        # In its own file too: the engine renames by name, so a method of this name would go along.
+        if old_name in names and (path != target or names.count(old_name) > 1):
             raise BatchRenameError(f"ambiguous bare name {old_name!r}: another definition in {path}")
 
     # Name-based matching cannot prove locals/aliases resolve to this symbol;

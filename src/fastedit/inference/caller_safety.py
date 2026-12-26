@@ -20,6 +20,7 @@ from pathlib import Path
 
 from ..split_join import split_lines, split_lines_keepends
 from ..tldr_process import run_tldr, why_no_answer
+from .ast_utils import symbol_name
 from .rename import (
     TLDR_REFERENCE_LIMIT,
     RenameAnalysisError,
@@ -146,6 +147,7 @@ def check_cross_file_callers(
     'line', 'kind' keys at minimum.
     """
     file_path = Path(file_path).resolve()
+    symbol = symbol_name(symbol)  # tldr knows no `@top`: with it, no caller would be found
     data = _run_tldr_references_workspace(symbol, project_root)
     references = list(data.get("references") or [])
     if shutil.which("tldr"):
@@ -587,6 +589,7 @@ def compute_signature_impact_note(
     """
     if not symbol:
         return None
+    symbol = symbol_name(symbol)
     try:
         if not signature_changed(old_code, new_code, symbol, language):
             return None
