@@ -1794,12 +1794,13 @@ def _refuse_a_broken_file(symbol: str, source: str, path: Path, before: str, aft
     except (ValueError, RuntimeError, ImportError):  # no parser for this language
         return
 
-    def has_it(text: str) -> bool:
+    def with_its_name(text: str) -> int:
         nodes = get_ast_map_from_source(normalize_bare_cr_for_ast(text), str(path), language) or []
-        return any(node.name == symbol.rsplit(".", 1)[-1] for node in nodes)
+        return sum(node.name == symbol.rsplit(".", 1)[-1] for node in nodes)
 
-    # The Go parser takes a lone `N = int` for an assignment, which is no error to it.
-    if not acceptable or (has_it(source) and not has_it(after)):
+    # The Go parser takes a lone `N = int` for an assignment, which is no error to it. Counted, because a method there
+    # can have the same name.
+    if not acceptable or (with_its_name(source) and with_its_name(after) <= with_its_name(before)):
         raise ValueError(
             f"{path} would not have '{symbol}' as valid code, because that is a part of a larger declaration or needs what "
             f"is around it. No file was changed. Give it a declaration of its own first, for example with "

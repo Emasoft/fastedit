@@ -14,7 +14,7 @@ import pytest
 from fastedit.batch_refactor import BatchRenameError, plan_symbol_rename
 from fastedit.inference import caller_safety
 from fastedit.inference.ast_utils import _resolve_symbol, get_ast_map_from_source
-from fastedit.inference.chunked_merge import chunked_merge
+from fastedit.inference.chunked_merge import chunked_merge, delete_symbol
 
 METHOD = "class K:\n    def last(self):\n        return 1\n"
 FUNCTION = "def last():\n    return 3\n"
@@ -158,6 +158,20 @@ def test_a_key_that_ends_in_the_form_comes_first():
     source = '{\n  "config": {\n    "key@top": 1,\n    "key": 2\n  }\n}\n'
     merged = chunked_merge(source, "9", "a.json", None, language="json", replace="config.key@top").merged_code
     assert merged == source.replace(": 1", ": 9")
+
+
+@pytest.mark.parametrize(("name", "source", "symbol", "snippet"), [
+    ("a.yaml", "c:\n  k@top: 1\n  k: 2\n", "c.k@top", "  k@top: 9\n"), ("a.toml", '["t@top"]\nx = 1\n\n[t]\nx = 2\n', "t@top", '["t@top"]\nx = 9\n'),
+])
+def test_such_a_key_in_other_formats(tmp_path, name, source, symbol, snippet):
+    language = "yaml" if name.endswith("yaml") else "toml"
+    merged = chunked_merge(source, snippet, name, None, language=language, replace=symbol).merged_code
+    assert merged == source.replace("1", "9")
+    path = tmp_path / name
+    path.write_text(source)
+    left = delete_symbol(str(path), symbol, language).merged_code
+    assert "@top" not in left
+    assert "2" in left
 
 
 def test_batch_symbol_rename_refuses_a_name_that_a_method_has_too(tmp_path):

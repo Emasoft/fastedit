@@ -74,16 +74,16 @@ def test_move_inside_a_group(tmp_path):
     assert move_symbol(str(path), "I", "N", "go").merged_code == CODE.replace(GROUP, f"type (\n\tN = int\n\n{INTERFACE})\n")
 
 
-@pytest.mark.parametrize("name", ["N", "I"])
-def test_one_type_of_a_group_does_not_move_to_another_file(tmp_path, monkeypatch, name):
+@pytest.mark.parametrize(("name", "there"), [("N", "package p\n"), ("I", "package p\n"), ("N@top", "package p\n\nfunc (t T) N() {}\n")])
+def test_one_type_of_a_group_does_not_move_to_another_file(tmp_path, monkeypatch, name, there):
     """Without the `type ( ... )` around it the text is no Go (review of pull request 195)."""
     monkeypatch.setenv("FASTEDIT_BACKUP_DIR", str(tmp_path / "backups"))
     source, target = tmp_path / "a.go", tmp_path / "b.go"
     source.write_text(CODE)
-    target.write_text("package p\n")
+    target.write_text(there)
     with pytest.raises(ValueError, match="a part of a larger declaration"):
         move_to_file(name, str(source), str(target), None, tmp_path)
-    assert (source.read_text(), target.read_text()) == (CODE, "package p\n")
+    assert (source.read_text(), target.read_text()) == (CODE, there)
     move_to_file("S", str(source), str(target), None, tmp_path)
     assert STRUCT in target.read_text()
 
