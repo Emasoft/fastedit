@@ -15,11 +15,12 @@ from __future__ import annotations
 import json
 import re
 import shutil
-import subprocess
 import tempfile
 from pathlib import Path
 
 from ..split_join import split_lines, split_lines_keepends
+from ..tldr_process import run_tldr, why_no_answer
+from .ast_utils import symbol_name
 from .rename import (
     TLDR_REFERENCE_LIMIT,
     RenameAnalysisError,
@@ -75,35 +76,24 @@ class CallerSearchFailed(Exception):
     """The caller search did not produce an answer, so "no callers" is not known."""
 
 
-class CallerSearchTimeout(CallerSearchFailed):
-    """The caller search ran out of time."""
-
-
 def _run_tldr_references_workspace(symbol: str, root: Path) -> dict:
     """Invoke `tldr references <symbol> <root>` at workspace scope.
 
     Returns the parsed JSON payload. `tldr` answers "no references" with exit
     code 0 and a valid JSON object, so any other outcome is a failed search:
-    a timeout raises CallerSearchTimeout; a non-zero exit, empty output or
-    unreadable output raises CallerSearchFailed (issue 65). Only a missing
+    a non-zero exit, empty output or unreadable output raises
+    CallerSearchFailed (issue 65). A slow tldr is waited for. Only a missing
     binary keeps the fall-open semantics of ``rename._run_tldr_references``:
     without `tldr` there is nothing to ask.
     """
-    cmd = [
-        "tldr", "references", symbol, str(root),
-        "--format", "json",
-        "--scope", "workspace",
-        "--min-confidence", "0.9",
-        "--limit", str(TLDR_REFERENCE_LIMIT),
-    ]
     try:
-        result = subprocess.run(
-            cmd, capture_output=True, text=True, timeout=60, check=False,
+        result = run_tldr(
+            "references", symbol, str(root),
+            "--format", "json",
+            "--scope", "workspace",
+            "--min-confidence", "0.9",
+            "--limit", str(TLDR_REFERENCE_LIMIT),
         )
-    except subprocess.TimeoutExpired as exc:
-        raise CallerSearchTimeout(
-            f"the search for callers of '{symbol}' did not finish in {exc.timeout:g} s"
-        ) from exc
     except FileNotFoundError as exc:
         # An executable that resolves on PATH but cannot start (its interpreter
         # is missing) raises the same error as no executable at all.
@@ -119,9 +109,8 @@ def _run_tldr_references_workspace(symbol: str, root: Path) -> dict:
         ) from exc
 
     if result.returncode != 0:
-        raise CallerSearchFailed(
-            f"the search for callers of '{symbol}' failed (tldr exit {result.returncode})"
-        )
+        reason = why_no_answer(result) or f"exit code {result.returncode}"
+        raise CallerSearchFailed(f"the search for callers of '{symbol}' failed ({reason})")
 
     stdout = result.stdout or ""
     # tldr sometimes emits diagnostic lines before the JSON object. Strip
@@ -158,6 +147,7 @@ def check_cross_file_callers(
     'line', 'kind' keys at minimum.
     """
     file_path = Path(file_path).resolve()
+    symbol = symbol_name(symbol)  # tldr knows no `@top`: with it, no caller would be found
     data = _run_tldr_references_workspace(symbol, project_root)
     references = list(data.get("references") or [])
     if shutil.which("tldr"):
@@ -367,10 +357,9 @@ def _run_tldr_structure(source: str, suffix: str) -> dict | None:
 
     Writes ``source`` to a NamedTemporaryFile with ``suffix`` (so tldr
     picks the right grammar), invokes tldr, and returns the JSON.
-    Returns ``None`` on any failure (binary missing, timeout, bad JSON).
-    Callers treat ``None`` as "no signature available" and skip the
-    signature-change gate — matching the previous fall-closed behaviour
-    of the AST walker.
+    Returns ``None`` when tldr is missing or does not know the language:
+    callers skip the signature-change gate then. Any other failure raises
+    CallerSearchFailed, so that it does not read as "not changed" (issue #182).
     """
     try:
         # delete=False + manual unlink: we need the file to exist across
@@ -386,23 +375,24 @@ def _run_tldr_structure(source: str, suffix: str) -> dict | None:
 
     try:
         try:
-            result = subprocess.run(
-                ["tldr", "structure", str(tmp_path), "--format", "json"],
-                capture_output=True, text=True, timeout=15, check=False,
-            )
-        except (FileNotFoundError, subprocess.TimeoutExpired, OSError):
-            return None
+            result = run_tldr("structure", str(tmp_path), "--format", "json")
+        except OSError as exc:
+            if isinstance(exc, FileNotFoundError) and not shutil.which("tldr"):
+                return None
+            raise CallerSearchFailed(f"tldr could not be started: {exc}") from exc
 
+        if reason := why_no_answer(result):
+            raise CallerSearchFailed(reason)
+        if result.returncode != 0:
+            return None
         stdout = result.stdout or ""
         start = stdout.find("{")
-        if start == -1:
-            return None
         try:
-            data = json.loads(stdout[start:])
-        except (json.JSONDecodeError, ValueError):
-            return None
+            data = json.loads(stdout[start:]) if start != -1 else None
+        except ValueError:
+            data = None
         if not isinstance(data, dict):
-            return None
+            raise CallerSearchFailed("the answer of tldr could not be read")
         return data
     finally:
         try:
@@ -599,8 +589,12 @@ def compute_signature_impact_note(
     """
     if not symbol:
         return None
-    if not signature_changed(old_code, new_code, symbol, language):
-        return None
+    symbol = symbol_name(symbol)
+    try:
+        if not signature_changed(old_code, new_code, symbol, language):
+            return None
+    except CallerSearchFailed as exc:
+        return f"note: it is not known whether the signature of '{symbol}' changed ({exc}), so callers were not checked."
     try:
         refs = check_cross_file_callers(
             file_path=Path(file_path),
@@ -608,7 +602,7 @@ def compute_signature_impact_note(
             project_root=Path(project_root),
         )
     except CallerSearchFailed as exc:
-        # Advisory only: a slow search must not fail an edit, but silence would read as "no callers".
+        # Advisory only: a failed search must not fail an edit, but silence would read as "no callers".
         return f"note: signature of '{symbol}' changed — {exc}, so callers were not checked."
     if not refs:
         return None

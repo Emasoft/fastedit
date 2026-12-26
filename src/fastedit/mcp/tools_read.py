@@ -2,14 +2,15 @@
 
 from __future__ import annotations
 
+import asyncio
 import difflib
 import json
-import subprocess
 from pathlib import Path
 
 from ..backup_limits import MAX_BACKUP_AGE_SECS, MAX_BACKUPS_PER_FILE
 from ..io_utils import UnsupportedEncodingError, read_source
 from ..split_join import split_lines_keepends
+from ..tldr_process import run_tldr
 from .backup import diff_history_notice, diff_without_history_message
 from .server import mcp
 
@@ -23,8 +24,12 @@ from .server import mcp
         "vs reading the whole file. For small files (<100 lines), just read the file directly."
     ),
 )
-def fast_read(file_path: str) -> str:
+async def fast_read(file_path: str) -> str:
     """Read a file's structure without reading the full content."""
+    return await asyncio.to_thread(_read, file_path)  # tldr can take long, and other requests go on
+
+
+def _read(file_path: str) -> str:
     path = Path(file_path)
     if not path.exists():
         return f"Error: file not found: {file_path}"
@@ -39,16 +44,11 @@ def fast_read(file_path: str) -> str:
         return f"{file_path} ({total_lines} lines — small file, showing full content)\n\n{content}"
 
     try:
-        result = subprocess.run(
-            ["tldr", "structure", file_path, "--format", "compact"],
-            capture_output=True, text=True, timeout=10, check=False,
-        )
+        result = run_tldr("structure", file_path, "--format", "compact")
         if result.returncode != 0:
             return f"Error: tldr structure failed for {file_path}: {result.stderr.strip()}"
 
         data = json.loads(result.stdout)
-    except subprocess.TimeoutExpired:
-        return f"Error: tldr structure timed out for {file_path}"
     except (json.JSONDecodeError, FileNotFoundError) as e:
         return f"Error: {e}"
 
@@ -116,7 +116,7 @@ def fast_read(file_path: str) -> str:
         "Returns compact results: name, file, line range, and signature. Instant, no model."
     ),
 )
-def fast_search(
+async def fast_search(
     query: str,
     path: str = ".",
     mode: str = "search",
@@ -124,34 +124,29 @@ def fast_search(
     regex_filter: str = "",
 ) -> str:
     """Search codebase for functions, symbols, and references."""
+    return await asyncio.to_thread(_search, query, path, mode, top_k, regex_filter)
+
+
+def _search(query: str, path: str, mode: str, top_k: int, regex_filter: str) -> str:
     if mode == "references":
         try:
-            result = subprocess.run(
-                ["tldr", "references", query, path, "--format", "text", "--limit", str(top_k)],
-                capture_output=True, text=True, timeout=15, check=False,
-            )
+            result = run_tldr("references", query, path, "--format", "text", "--limit", str(top_k))
             if result.returncode != 0:
                 return f"Error: tldr references failed: {result.stderr.strip()}"
             return result.stdout.strip() or "No references found."
-        except subprocess.TimeoutExpired:
-            return "Error: references search timed out"
         except FileNotFoundError:
             return "Error: tldr not found on PATH"
     # search, regex, or hybrid mode — use --no-callgraph for speed
-    cmd = ["tldr", "search", query, path, "--format", "text", "--top-k", str(top_k), "--no-callgraph"]
+    cmd = ["search", query, path, "--format", "text", "--top-k", str(top_k), "--no-callgraph"]
     if mode == "regex":
         cmd.append("--regex")
     elif mode == "hybrid" and regex_filter:
         cmd.extend(["--hybrid", regex_filter])
     try:
-        result = subprocess.run(
-            cmd, capture_output=True, text=True, timeout=15, check=False,
-        )
+        result = run_tldr(*cmd)
         if result.returncode != 0:
             return f"Error: tldr search failed: {result.stderr.strip()}"
         return _compact_search(result.stdout.strip()) or "No results found."
-    except subprocess.TimeoutExpired:
-        return "Error: search timed out"
     except FileNotFoundError:
         return "Error: tldr not found on PATH"
 

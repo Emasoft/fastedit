@@ -479,7 +479,8 @@ def _format_structure(path: str, data: dict, total_lines: int) -> str:
 def cmd_read(args):
     """Show a file's structure (functions, classes, line ranges)."""
     import json as json_mod
-    import subprocess
+
+    from .tldr_process import run_tldr
 
     path = Path(args.file)
     if not path.exists():
@@ -537,18 +538,12 @@ def cmd_read(args):
         return
 
     try:
-        result = subprocess.run(
-            ["tldr", "structure", args.file, "--format", "compact"],
-            capture_output=True, text=True, timeout=10, check=False,
-        )
+        result = run_tldr("structure", args.file, "--format", "compact")
         if result.returncode != 0:
             print(f"Error: tldr structure failed for {args.file}: {result.stderr.strip()}", file=sys.stderr)
             sys.exit(1)
 
         data = json_mod.loads(result.stdout)
-    except subprocess.TimeoutExpired:
-        print(f"Error: tldr structure timed out for {args.file}", file=sys.stderr)
-        sys.exit(1)
     except FileNotFoundError:
         # tldr not found -- fall back to simple line count
         print(f"{args.file} ({total_lines} lines)")
@@ -652,6 +647,7 @@ def _snippet_is_single_matching_definition(snippet, target_node):
 
 def _try_deterministic_replace(path, original_code, original_lines, snippet, replace_sym, language, backups, indent_override=None, *, members_in_place=False):
     from .data_gen.ast_analyzer import validate_parse
+    from .inference.ast_utils import symbol_not_found
     from .inference.chunked_merge import (
         _MAX_SNIPPET_CHARS,
         _SNIPPET_HEAD_KINDS,
@@ -661,7 +657,6 @@ def _try_deterministic_replace(path, original_code, original_lines, snippet, rep
         _misplaced_member,
         _normalize_merged_eol,
         _part_of_the_target,
-        _qualified_symbol_names,
         _refuse_lost_methods,
         _removed_lines_note,
         _replaces_whole_function,
@@ -669,6 +664,8 @@ def _try_deterministic_replace(path, original_code, original_lines, snippet, rep
         _snippet_splice_covers_deleted_lines,
         get_ast_map,
         get_ast_map_from_source,
+        refuse_extension,
+        refuse_namesake,
     )
     from .inference.text_match import (
         _marker_snippet_placement_refusal,
@@ -724,12 +721,9 @@ def _try_deterministic_replace(path, original_code, original_lines, snippet, rep
         ast_nodes = get_ast_map(str(path), total_lines)
     target_node = _resolve_symbol(replace_sym, ast_nodes or [])
     if target_node is None:
-        available = _qualified_symbol_names(ast_nodes or [])
-        print(
-            f"Error: Symbol '{replace_sym}' not found in {path}. "
-            f"Available: {available}",
-            file=sys.stderr,
-        )
+        print(f"Error: {symbol_not_found(replace_sym, path, ast_nodes)}", file=sys.stderr)
+        if getattr(ast_nodes, "failure", ""):
+            sys.exit(1)
         # Issue #18: nested definitions (functions/methods declared INSIDE
         # a function body) are not top-level addressable symbols, so a name
         # that exists only nested is reported missing by design. Say so and
@@ -763,6 +757,8 @@ def _try_deterministic_replace(path, original_code, original_lines, snippet, rep
     func_start = target_node.line_start - 1  # 0-indexed
     func_end = target_node.line_end  # exclusive
     original_func = "".join(original_lines[func_start:func_end])
+    refuse_extension(target_node, original_func, snippet, language)
+    refuse_namesake(target_node, ast_nodes, snippet, str(path), language)
 
     # Issue #4: JSON key-level edits — a bare JSON VALUE snippet ("new",
     # new, true, {"debug": true}) or a restated `"key": value` pair
@@ -1118,7 +1114,9 @@ def _try_deterministic_replace(path, original_code, original_lines, snippet, rep
             f"or use --after to insert."
         )
 
-    _refuse_lost_methods(target_node, ast_nodes, snippet, str(path), language)
+    renamed_note = _refuse_lost_methods(
+        target_node, ast_nodes, snippet, str(path), language, text=original_code,
+    )
 
     # Direct replacement: snippet IS the new symbol. Swap line ranges.
     snippet_text = normalize_line_endings(snippet, line_ending).rstrip("\r\n") + line_ending
@@ -1215,7 +1213,7 @@ def _try_deterministic_replace(path, original_code, original_lines, snippet, rep
             chunks_used=0, chunk_regions=[], model_tokens=0, latency_ms=0.0,
             note=_removed_lines_note(
                 replace_sym, target_node.kind, original_func, snippet_text,
-            ),
+            ) + renamed_note,
         )
     if indent_override is not None:
         # The whole symbol WAS passed; the chosen level is the likely cause,
@@ -2752,7 +2750,11 @@ def _cmd_batch_edit_locked(args):
         ConcurrentModificationError,
         _atomic_write,
     )
-    from .write_gates import _all_chunks_rejected, _rejection_refusal
+    from .write_gates import (
+        _all_chunks_rejected,
+        _rejection_refusal,
+        no_change_message,
+    )
 
     # Issue #9: bounded single read via the shared '-' helper.
     edits_json = _read_dash_stdin("--edits") if args.edits == "-" else args.edits
@@ -2865,6 +2867,9 @@ def _cmd_batch_edit_locked(args):
         # The shared refusal already opens with "Error: " — print it as-is.
         print(_rejection_refusal(result, metrics), file=sys.stderr)
         sys.exit(1)
+    if result.merged_code == original_code:
+        print(no_change_message(args.file))
+        return
     try:
         _atomic_write(
             path, result.merged_code, backups=backups, encoding=encoding,
@@ -2950,7 +2955,11 @@ def _cmd_multi_edit_model_window(args, file_edits_list, backend_merge_fn):
         ConcurrentModificationError,
         _atomic_write,
     )
-    from .write_gates import _all_chunks_rejected, _rejection_refusal
+    from .write_gates import (
+        _all_chunks_rejected,
+        _rejection_refusal,
+        no_change_message,
+    )
 
     backups = BackupStore()
 
@@ -3029,6 +3038,7 @@ def _cmd_multi_edit_model_window(args, file_edits_list, backend_merge_fn):
     # telling the user nothing. The same swap was rejected elsewhere in this
     # codebase and is rejected here.
     pending: list[tuple[Path, str, int, object, str, os.stat_result, str]] = []
+    unchanged: set[Path] = set()
     for entry in file_edits_list:
         path = Path(entry["file_path"])
         batch = [
@@ -3060,6 +3070,8 @@ def _cmd_multi_edit_model_window(args, file_edits_list, backend_merge_fn):
             print("Error: no files were modified.", file=sys.stderr)
             sys.exit(1)
         pending.append((path, result.merged_code, len(batch), result, original_hash, read_stat, encoding))
+        if result.merged_code == original_code:
+            unchanged.add(path)
 
     # PHASE 2.5 -- re-verify every target BEFORE writing any of them.
     #
@@ -3143,6 +3155,9 @@ def _cmd_multi_edit_model_window(args, file_edits_list, backend_merge_fn):
             print(_rejection_refusal(result, metrics), file=sys.stderr)
             refused_targets.append(str(path))
             continue
+        if path in unchanged:
+            print(no_change_message(path))
+            continue
         try:
             _atomic_write(
                 path, merged_code, backups=backups, encoding=encoding,
@@ -3212,7 +3227,7 @@ def _cmd_delete_locked(args):
                 file_path=path, symbol=args.symbol, project_root=project_root,
             )
         except CallerSearchFailed as e:
-            print(f"Refused: {e}. Pass --force to delete without the check.", file=sys.stderr)
+            print(f"Refused: {e}. Try again, or pass --force to delete without the check.", file=sys.stderr)
             sys.exit(2)
         if refs:
             print(
@@ -3564,9 +3579,9 @@ def _report_symbols_after_write(
     tldr-structure summary, and an unparseable language just gets a note.
     """
     import json as json_mod
-    import subprocess
 
     from .data_gen.ast_analyzer import detect_language
+    from .tldr_process import run_tldr
 
     language = detect_language(Path(file_str))
     if language is None:
@@ -3578,17 +3593,11 @@ def _report_symbols_after_write(
         return
 
     try:
-        result = subprocess.run(
-            ["tldr", "structure", file_str, "--format", "compact"],
-            capture_output=True, text=True, timeout=10, check=False,
-        )
+        result = run_tldr("structure", file_str, "--format", "compact")
         if result.returncode != 0:
             print(f"Warning: tldr structure failed for {file_str}: {result.stderr.strip()}", file=sys.stderr)
             return
         data = json_mod.loads(result.stdout)
-    except subprocess.TimeoutExpired:
-        print(f"Warning: tldr structure timed out for {file_str}", file=sys.stderr)
-        return
     except FileNotFoundError:
         return
     except json_mod.JSONDecodeError as e:
@@ -3914,14 +3923,14 @@ def _format_search_results(stdout: str, mode: str) -> str:
 
 def cmd_search(args):
     """Search codebase for functions, symbols, and references."""
-    import subprocess
+    from .tldr_process import run_tldr
 
     if args.mode == "references":
-        cmd = ["tldr", "references", args.query, args.path,
+        cmd = ["references", args.query, args.path,
                "--format", "text", "--limit", str(args.top_k)]
         error_label = "references"
     else:
-        cmd = ["tldr", "search", args.query, args.path,
+        cmd = ["search", args.query, args.path,
                "--format", "text", "--top-k", str(args.top_k)]
         if args.mode == "regex":
             cmd.append("--regex")
@@ -3930,16 +3939,11 @@ def cmd_search(args):
         error_label = "search"
 
     try:
-        result = subprocess.run(
-            cmd, capture_output=True, text=True, timeout=15, check=False,
-        )
+        result = run_tldr(*cmd)
         if result.returncode != 0:
             print(f"Error: tldr {error_label} failed: {result.stderr.strip()}", file=sys.stderr)
             sys.exit(1)
         print(_format_search_results(result.stdout, args.mode))
-    except subprocess.TimeoutExpired:
-        print(f"Error: {error_label} search timed out", file=sys.stderr)
-        sys.exit(1)
     except FileNotFoundError:
         print("Error: tldr not found on PATH", file=sys.stderr)
         sys.exit(1)
@@ -4489,7 +4493,7 @@ def main():
     # alone (argparse exits 2 before anything is read).
     after_group = edit_p.add_mutually_exclusive_group()
     after_group.add_argument(
-        "--after", default=None, type=_symbol_name, help="Insert new code after this symbol",
+        "--after", default=None, type=_symbol_name, help="Insert new code after this symbol (NAME@top: the NAME that is no member)",
     )
     after_group.add_argument(
         "--after-imports", dest="after_imports", action="store_true",
@@ -4497,7 +4501,7 @@ def main():
              "(equivalent to --after imports)",
     )
     edit_p.add_argument(
-        "--replace", default=None, type=_symbol_name, help="Replace this symbol with the snippet",
+        "--replace", default=None, type=_symbol_name, help="Replace this symbol with the snippet (NAME@top: the NAME that is no member)",
     )
     edit_p.add_argument(
         "--indent", type=_indent_columns, default=None, dest="indent",
@@ -4580,7 +4584,7 @@ def main():
              "(refuses if cross-file callers exist; use --force to override)",
     )
     del_p.add_argument("file", help="Path to source file")
-    del_p.add_argument("symbol", help="Symbol name to delete (e.g. 'my_func' or 'MyClass.method')")
+    del_p.add_argument("symbol", help="Symbol name to delete (e.g. 'my_func' or 'MyClass.method'; NAME@top: the NAME that is no member)")
     del_p.add_argument(
         "--force", action="store_true",
         help="Delete even if other files still reference the symbol "
@@ -4590,8 +4594,8 @@ def main():
     # --- move (no model) ---
     mv_p = sub.add_parser("move", help="Move a symbol to after another symbol")
     mv_p.add_argument("file", help="Path to source file")
-    mv_p.add_argument("symbol", help="Symbol to move")
-    mv_p.add_argument("--after", required=True, help="Move after this symbol")
+    mv_p.add_argument("symbol", help="Symbol to move (NAME@top: the NAME that is no member)")
+    mv_p.add_argument("--after", required=True, help="Move after this symbol (NAME@top: the NAME that is no member)")
 
     # --- rename (no model) ---
     rn_p = sub.add_parser(
@@ -4630,7 +4634,7 @@ def main():
         "move-to-file",
         help="Move a symbol from one file to another and rewrite imports",
     )
-    mtf_p.add_argument("symbol", help="Symbol to move")
+    mtf_p.add_argument("symbol", help="Symbol to move (NAME@top: the NAME that is no member)")
     mtf_p.add_argument("from_file", help="Source file (must contain the symbol)")
     mtf_p.add_argument("to_file", help="Destination file (must exist, same language)")
     mtf_p.add_argument(

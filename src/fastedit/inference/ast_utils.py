@@ -8,11 +8,11 @@ from __future__ import annotations
 
 import json
 import re
-import subprocess
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from ..split_join import split_lines, split_lines_keepends
+from ..tldr_process import run_tldr, why_no_answer
 from .surroundings import Surroundings
 
 
@@ -32,6 +32,9 @@ class ASTNode:
     word: str = ""  # the word before the name of a class: `class`, `struct`, `impl`
     name_line: int | None = None  # the line of that name, below any decorators
     end_known: bool = True  # False: *line_end* is only the line of the name (issue #178)
+    # What a definition without a *parent* belongs to: the type of a Go method, ``N.K`` of ``void N::K::go()``, a Rust
+    # module, a namespace. "?" when that has no name. None for one at the top of the file (issues #143, #188).
+    owner: str | None = None
 
 
 @dataclass
@@ -272,6 +275,7 @@ def get_ast_map_from_source(
             end_col=(node.end_point[1] or None) if node is not None else None,
             word=definition[0],
             name_line=definition[1],
+            owner=_owner_of(node) if parent is None and node is not None else None,
         ))
 
     def _line_end(node) -> int:
@@ -392,14 +396,25 @@ def get_ast_map_from_source(
             and nt in _CLASS_NODE_TYPES_WITH_BODY.get(language, set())
             and node.child_by_field_name("body") is None
         ):
+            if part_types := _CLASS_PART_NODE_TYPES.get(language, {}).get(nt):
+                parts = [child for child in node.children if child.type in part_types]
+                grouped = any(child.type == "(" for child in node.children)
+                for part in parts:
+                    whole = part if grouped else node
+                    _add(
+                        _identifier_text(part), "class", whole.start_point[0] + 1, _line_end(whole), parent_class,
+                        whole, _definition(part),
+                    )
+                return
             name = _identifier_text(node)
             start = node.start_point[0] + 1
             end = _line_end(node)
             _add(name, "class", start, end, parent_class, node, _definition(node))
             # Recurse into this class's body so methods/nested classes
-            # get populated with parent=<class name>.
+            # get populated with parent=<class name>. What an anonymous
+            # `struct { ... } x;` holds belongs to the class around it (issue #120).
             for child in node.children:
-                _walk(child, name)
+                _walk(child, name or parent_class or "")
             return
 
         if nt in func_types:
@@ -418,6 +433,11 @@ def get_ast_map_from_source(
                 start = node.start_point[0] + 1
                 end = _line_end(node)
                 _add(name, "constant", start, end, parent_class)
+            for child in node.children:  # `class C { ... } first;` defines the class too (issue #120)
+                if child.type in _CLASS_NODE_TYPES_WITH_BODY.get(language, set()) and all(
+                    child.child_by_field_name(part) for part in ("name", "body")
+                ):
+                    _walk(child, parent_class)
             return
 
         # Issue #5: call-expression symbols — jest/vitest it()/test()/
@@ -543,9 +563,9 @@ _CLASS_LIKE_NODE_TYPES: dict[str, set[str]] = {
     },
     "rust": {"struct_item", "enum_item", "trait_item", "impl_item", "union_item"},
     "go": {"type_declaration"},
-    "java": {"class_declaration", "interface_declaration", "enum_declaration"},
-    "c": {"struct_specifier", "enum_specifier"},
-    "cpp": {"class_specifier", "struct_specifier"},
+    "java": {"class_declaration", "interface_declaration", "enum_declaration", "record_declaration"},
+    "c": {"struct_specifier", "enum_specifier", "union_specifier"},
+    "cpp": {"class_specifier", "struct_specifier", "enum_specifier", "union_specifier"},
     "ruby": {"class", "module"},
     "swift": {"class_declaration", "struct_declaration", "protocol_declaration"},
     "kotlin": {
@@ -553,6 +573,7 @@ _CLASS_LIKE_NODE_TYPES: dict[str, set[str]] = {
     },
     "c_sharp": {
         "class_declaration", "interface_declaration", "struct_declaration",
+        "enum_declaration", "record_declaration",
     },
     "php": {
         "class_declaration", "interface_declaration", "trait_declaration",
@@ -562,12 +583,50 @@ _CLASS_LIKE_NODE_TYPES: dict[str, set[str]] = {
     "scala": {"object_definition", "class_definition", "trait_definition"},
 }
 
+# A class or object without a name, whose methods are no functions of the file: ``export default class { }``.
+_NAMELESS_OWNER_NODE_TYPES = frozenset({"object", "class", "class_declaration", "object_creation_expression"})
+
+# A declaration whose names stand on its parts, and may be several: ``type S struct { }`` and ``type ( ... )`` in Go
+# (issue #188). With one part and no brackets around it the whole declaration is the symbol, else each part.
+_CLASS_PART_NODE_TYPES: dict[str, dict[str, set[str]]] = {
+    "go": {"type_declaration": {"type_spec", "type_alias"}},
+}
+
 # Class-like node types that also stand for a mere mention of the type. Inside
 # a class, only one with a body is a nested type.
 _CLASS_NODE_TYPES_WITH_BODY: dict[str, set[str]] = {
-    "c": {"struct_specifier", "enum_specifier"},
-    "cpp": {"class_specifier", "struct_specifier"},
+    "c": {"struct_specifier", "enum_specifier", "union_specifier"},
+    "cpp": {"class_specifier", "struct_specifier", "enum_specifier", "union_specifier"},
 }
+
+# Words of a definition that adds to a type that something else defines (issue #120).
+_WORDS_THAT_EXTEND_A_TYPE: dict[str, frozenset[str]] = {
+    "rust": frozenset({"impl"}),
+    "swift": frozenset({"extension"}),
+}
+
+
+# What can follow a definition on its last line without being lost with it: separators and a comment.
+_AFTER_A_DEFINITION = re.compile(r"(?:[\s;,]|/\*(?:(?!\*/).)*\*/)*(?:(?://|#).*)?")
+
+
+def code_behind(node: ASTNode, lines: list[str]) -> str:
+    """The code after *node* on its last line, such as the variables of `struct C { ... } first, second;`."""
+    after = lines[node.line_end - 1].encode()[node.end_col:].decode(errors="replace") if node.end_col else ""
+    return "" if _AFTER_A_DEFINITION.fullmatch(after) else after.strip()
+
+
+def extending_word(code: str, language: str | None) -> str:
+    """The word with which the first definition in *code* adds to a type: `impl`. Empty when it defines the type."""
+    words = _WORDS_THAT_EXTEND_A_TYPE.get(language or "")
+    if not language or not words:
+        return ""
+    from ..data_gen.ast_analyzer import parse_code
+
+    root = parse_code(code, language).root_node
+    first = next((n for n in root.named_children if "comment" not in n.type and "attribute" not in n.type), None)
+    return next((n.type for n in first.children if n.type in words), "") if first is not None else ""
+
 
 # Constant/variable declaration node types — anything a caller might name
 # as `replace=X` or `after=X` at the top level (e.g. Rust `const`, TS
@@ -759,6 +818,7 @@ _IMPORT_BLOCK_NODE_TYPES: dict[str, set[str]] = {
 
 _MEMBER_SNIPPET_CONTAINER_NAME = "__FastEditSnippetContainer__"
 _MEMBER_SNIPPET_CONTAINERS: dict[str, tuple[str, str]] = {
+    "go": ("package p\ntype (\n", ")\n"),  # one type of a group: `S struct {`
     "typescript": (
         f"class {_MEMBER_SNIPPET_CONTAINER_NAME} {{\n", "}\n",
     ),
@@ -1407,7 +1467,41 @@ def _const_name(node, language: str, source_bytes: bytes) -> str:
     return ""
 
 
-def get_ast_map(file_path: str, total_lines: int = 0) -> list[ASTNode]:
+class SymbolMap(list[ASTNode]):
+    """The symbols that ``tldr`` finds. *failure* says why they, or their classes, are missing (issue #182)."""
+
+    failure: str = ""
+
+
+TLDR_IS_MISSING = "the program `tldr` is not installed. `fastedit doctor` says how to install it"
+
+
+def ask_tldr(*arguments: str) -> tuple[dict | None, str]:
+    """The answer of ``tldr`` as JSON, or None and what went wrong. A file that it does not know is no failure."""
+    try:
+        result = run_tldr(*arguments)
+        if reason := why_no_answer(result):
+            return None, f"it gave no answer ({reason})"
+        return (json.loads(result.stdout) if result.returncode == 0 else None), ""
+    except FileNotFoundError:
+        return None, TLDR_IS_MISSING
+    except OSError as exc:
+        return None, f"it could not be started ({exc})"
+    except json.JSONDecodeError:
+        return None, "the answer of `tldr` could not be read"
+
+
+def symbol_not_found(symbol: str, file_path, nodes: list[ASTNode], what: str = "Symbol") -> str:
+    """The message for a name that is not among *nodes*; without an answer of ``tldr`` that is not known."""
+    if failure := getattr(nodes, "failure", ""):
+        return (
+            f"Cannot look up '{symbol}' in {file_path}: for this type of file the symbols come from `tldr`, and "
+            f"{failure}. To edit without the name, use `fastedit edit <file> --lines FROM:TO`."
+        )
+    return f"{what} '{symbol}' not found in {file_path}. Available: {_qualified_symbol_names(nodes)}"
+
+
+def get_ast_map(file_path: str, total_lines: int = 0) -> SymbolMap:
     """Get AST definitions with line ranges and parent class info.
 
     Primary: tldr structure (has line_start + line_end for most languages),
@@ -1455,6 +1549,8 @@ def get_ast_map(file_path: str, total_lines: int = 0) -> list[ASTNode]:
 
     try:
         nodes = _get_ast_via_structure(query_path)
+        if nodes.failure:
+            return nodes  # it would not answer the second question either
         if nodes:
             _enrich_parents_from_extract(nodes, query_path)
             _log.info("get_ast_map: %d nodes via structure for %s", len(nodes), file_path)
@@ -1469,22 +1565,15 @@ def get_ast_map(file_path: str, total_lines: int = 0) -> list[ASTNode]:
                 os.unlink(tmp_path)
 
 
-def _enrich_parents_from_extract(nodes: list[ASTNode], file_path: str) -> None:
+def _enrich_parents_from_extract(nodes: SymbolMap, file_path: str) -> None:
     """Set parent class names on method nodes using tldr extract hierarchy.
 
     tldr structure returns a flat list (no parent info). tldr extract nests
     methods under their class. We call extract, build a line→parent map,
     and apply it to the structure nodes.
     """
-    try:
-        result = subprocess.run(
-            ["tldr", "extract", file_path, "--format", "json"],
-            capture_output=True, text=True, timeout=10, check=False,
-        )
-        if result.returncode != 0:
-            return
-        data = json.loads(result.stdout)
-    except (subprocess.TimeoutExpired, json.JSONDecodeError, FileNotFoundError):
+    data, nodes.failure = ask_tldr("extract", file_path, "--format", "json")
+    if data is None:
         return
 
     # Build line_number → parent_class_name map from extract hierarchy
@@ -1526,59 +1615,43 @@ def _leading_width(line: str) -> int:
     return len(line) - len(line.lstrip())
 
 
-def _get_ast_via_structure(file_path: str) -> list[ASTNode]:
+def _get_ast_via_structure(file_path: str) -> SymbolMap:
     """Primary: tldr structure --format compact → definitions with line ranges.
 
     For a file that tldr reads as text (GraphQL, a Makefile, INI) the range is
     the line of the name, also when the definition goes on below it.
     """
-    try:
-        result = subprocess.run(
-            ["tldr", "structure", file_path, "--format", "compact"],
-            capture_output=True, text=True, timeout=10, check=False,
-        )
-        if result.returncode != 0:
-            return []
-
-        data = json.loads(result.stdout)
-        files = data.get("files", [])
-        if not files:
-            return []
-        definitions = files[0].get("definitions", [])
-        text_lines = None
-        if data.get("language") == "text":
+    nodes = SymbolMap()
+    data, nodes.failure = ask_tldr("structure", file_path, "--format", "compact")
+    files = (data or {}).get("files", [])
+    if not files:
+        return nodes
+    text_lines = None
+    if data.get("language") == "text":
+        try:
             with open(file_path, encoding="utf-8", errors="replace") as handle:
                 text_lines = split_lines(handle.read())
-
-        nodes = []
-        for defn in definitions:
-            if defn.get("line_start") and defn.get("line_end"):
-                nodes.append(ASTNode(
-                    name=defn["name"],
-                    kind=defn.get("kind", "unknown"),
-                    line_start=defn["line_start"],
-                    line_end=defn["line_end"],
-                    signature=defn.get("signature", ""),
-                    end_known=text_lines is None or _is_one_line_key(defn, text_lines),
-                ))
-        return nodes
-    except (subprocess.TimeoutExpired, json.JSONDecodeError, FileNotFoundError):
-        return []
+        except FileNotFoundError:
+            return nodes
+    for defn in files[0].get("definitions", []):
+        if defn.get("line_start") and defn.get("line_end"):
+            nodes.append(ASTNode(
+                name=defn["name"],
+                kind=defn.get("kind", "unknown"),
+                line_start=defn["line_start"],
+                line_end=defn["line_end"],
+                signature=defn.get("signature", ""),
+                end_known=text_lines is None or _is_one_line_key(defn, text_lines),
+            ))
+    return nodes
 
 
-def _get_ast_via_extract(file_path: str, total_lines: int = 0) -> list[ASTNode]:
+def _get_ast_via_extract(file_path: str, total_lines: int = 0) -> SymbolMap:
     """Fallback: tldr extract → line_number only, compute end lines."""
-    try:
-        result = subprocess.run(
-            ["tldr", "extract", file_path, "--format", "json"],
-            capture_output=True, text=True, timeout=10, check=False,
-        )
-        if result.returncode != 0:
-            return []
-
-        data = json.loads(result.stdout)
-    except (subprocess.TimeoutExpired, json.JSONDecodeError, FileNotFoundError):
-        return []
+    nodes = SymbolMap()
+    data, nodes.failure = ask_tldr("extract", file_path, "--format", "json")
+    if data is None:
+        return nodes
 
     # Collect all entries with line numbers
     # (name, kind, line, signature, parent_class_name_or_None)
@@ -1598,7 +1671,7 @@ def _get_ast_via_extract(file_path: str, total_lines: int = 0) -> list[ASTNode]:
                 raw.append((method["name"], "method", method["line_number"], "", cls_name))
 
     if not raw:
-        return []
+        return nodes
 
     raw.sort(key=lambda x: x[2])
 
@@ -1621,7 +1694,6 @@ def _get_ast_via_extract(file_path: str, total_lines: int = 0) -> list[ASTNode]:
     # cross a sibling's header.
     true_ends = _extract_true_end_lines(file_path, raw)
 
-    nodes = []
     for i, (name, kind, line_start, sig, parent) in enumerate(raw):
         line_end = true_ends.get((name, parent, line_start))
         if line_end is None:
@@ -1733,6 +1805,56 @@ def _contains_span(outer: ASTNode, inner: ASTNode) -> bool:
     return outer.line_start <= inner.line_start and outer.line_end >= inner.line_end
 
 
+def _owner_of(node) -> str | None:
+    """The names around the definition *node*, outermost first, or None at the top of the file; see ``ASTNode.owner``.
+
+    An ``if`` block, an ``export`` or a template around it is no owner.
+    """
+    def text(part) -> str:
+        return part.text.decode(errors="replace").replace("::", ".")
+
+    names: list[str] = []
+    receiver = node.child_by_field_name("receiver")  # Go: ``func (k *K[T]) go()``
+    if receiver is not None:
+        kind = _first_descendant_of_type(receiver, ("type_identifier",))
+        names.append(text(kind) if kind is not None else "?")
+    singleton = node.child_by_field_name("object")  # Ruby: ``def K.go``
+    if singleton is not None:
+        names.append(text(singleton))
+    scopes, declarator = [], node.child_by_field_name("declarator")  # C++: ``void N::K::go()``
+    while declarator is not None:
+        if (scope := declarator.child_by_field_name("scope")) is not None:
+            scopes.append(text(scope).split("<")[0])
+        declarator = declarator.child_by_field_name("declarator") or (
+            declarator.child_by_field_name("name") if scope is not None else None
+        )
+    names[:0] = scopes
+    child, around = node, node.parent
+    while around is not None:
+        name, body = around.child_by_field_name("name"), around.child_by_field_name("body")
+        if name is not None and body is not None and body.start_byte <= child.start_byte:
+            names.insert(0, text(name))
+        elif around.type in _NAMELESS_OWNER_NODE_TYPES and name is None:
+            names.insert(0, "?")
+        child, around = around, around.parent
+    return ".".join(names) or None
+
+
+def _path_of(node: ASTNode, ast_nodes: list[ASTNode]) -> str:
+    """:func:`_qualified_name` with the owner of the outermost symbol in front of it."""
+    outermost = node
+    while outermost.parent:
+        around = next((
+            n for n in ast_nodes
+            if n is not outermost and n.name == outermost.parent and _contains_span(n, outermost)
+        ), None)
+        if around is None:
+            break
+        outermost = around
+    owner = "?" if outermost.parent == "" else outermost.owner
+    return f"{owner}." * bool(owner) + _qualified_name(node, ast_nodes)
+
+
 def _qualified_name(node: ASTNode, ast_nodes: list[ASTNode]) -> str:
     """Full dotted path to ``node`` (e.g. ``Outer.Inner.save``).
 
@@ -1792,6 +1914,77 @@ def _has_ancestor_chain(
     return any(_has_ancestor_chain(c, parts[:-1], ast_nodes) for c in containers)
 
 
+# A form that starts the path at the top of the file, so that a name that members also have can
+# still be named (issue #143). Not a leading dot: `.header` is a CSS class and `header` an element.
+_TOP_SUFFIX = "@top"
+
+
+def symbol_name(symbol: str) -> str:
+    """*symbol* without the `@top` form: what the definition is called in the file."""
+    return symbol.removesuffix(_TOP_SUFFIX)
+
+
+def _matching(name: str, ast_nodes: list[ASTNode]) -> list[ASTNode]:
+    """The definitions that *name* stands for. More than one makes it ambiguous."""
+    # B3 literal pass: a symbol named exactly `name` wins over every other reading.
+    found: dict[tuple[str | None, int, int], ASTNode] = {}
+    for node in ast_nodes:
+        if node.name == name:
+            found.setdefault((node.parent, node.line_start, node.line_end), node)
+    # The name as it stands comes first: a key can be called `key@top`. Then the `@top` form.
+    for path in dict.fromkeys((name, symbol_name(name))):
+        if found:
+            break
+        parts = path.split(".")
+        # Collapse map entries describing the SAME symbol twice (same name,
+        # parent, and span) so duplicated maps cannot manufacture a false
+        # ambiguity. Distinct spans mean distinct symbols — e.g. two overloaded
+        # method signatures stay distinct and ambiguous.
+        for node in ast_nodes:
+            if node.name != parts[-1] and not path.endswith(f".{node.name}") and path != node.name:
+                continue
+            if path != name:
+                matches = _path_of(node, ast_nodes) == path
+            else:
+                matches = node.name == parts[-1] and (
+                    len(parts) == 1 or _has_ancestor_chain(node, parts[:-1], ast_nodes)
+                    or f".{_path_of(node, ast_nodes)}".endswith(f".{path}")
+                )
+            if matches:
+                found.setdefault((node.parent, node.line_start, node.line_end), node)
+    # A match fully contained inside another match is a MEMBER of it — a
+    # Java/Kotlin constructor sharing its class's name, a nested class with
+    # the same name. For the bare name the outermost match is the target the
+    # caller means (legacy first-match behaviour agreed: the class header
+    # sorts first); the member stays reachable via its qualified path
+    # (``Store.Store``). Only genuinely competing matches — siblings or
+    # unrelated definitions — are ambiguous (B25).
+    return [
+        n for n in found.values()
+        if not any(other is not n and _contains_span(other, n) for other in found.values())
+    ]
+
+
+def _ambiguity(name: str, matches: list[ASTNode], ast_nodes: list[ASTNode]) -> ValueError:
+    """The refusal of *name*. It offers only forms that stand for exactly one definition."""
+    forms, unnamed = set(), []
+    for node in matches:
+        qualified, whole = _qualified_name(node, ast_nodes), _path_of(node, ast_nodes)
+        for form in (qualified, whole, whole + _TOP_SUFFIX):
+            if "?" not in form and _matching(form, ast_nodes) == [node]:
+                forms.add(form)
+                break
+        else:
+            unnamed.append(node)
+    message = f"Symbol '{name}' is ambiguous: {len(matches)} definitions match."
+    if forms:
+        message += f" Qualify it as one of: {', '.join(sorted(forms))}"
+    if unnamed:
+        spans = ", ".join(f"L{n.line_start}-{n.line_end}" for n in sorted(unnamed, key=lambda n: n.line_start))
+        message += f"{'.' if forms else ''} No name tells apart the ones at {spans}: use `fastedit edit <file> --lines FROM:TO` with --snippet or --delete."
+    return ValueError(message)
+
+
 def _resolve_symbol(name: str, ast_nodes: list[ASTNode]) -> ASTNode | None:
     """The node that :func:`_find_symbol` finds. ValueError when its end is not known (issue #178)."""
     node = _find_symbol(name, ast_nodes)
@@ -1810,6 +2003,8 @@ def _find_symbol(name: str, ast_nodes: list[ASTNode]) -> ASTNode | None:
     Grammar:
       - bare identifier: ``save``
       - dotted path, any depth: ``Class.method``, ``Class.Inner.method``
+      - either one with ``@top``: the path starts at the top of the file,
+        so ``save@top`` is the ``save`` that belongs to nothing
 
     A dotted path matches the node whose name is the last segment and whose
     ancestry matches the remaining segments (see
@@ -1834,67 +2029,10 @@ def _find_symbol(name: str, ast_nodes: list[ASTNode]) -> ASTNode | None:
     Returns None when nothing matches — callers keep their existing
     not-found refusal behaviour.
     """
-    # B3 literal pass: one distinct symbol named exactly `name` is it.
-    literal: dict[tuple[str | None, int, int], ASTNode] = {}
-    for node in ast_nodes:
-        if node.name == name:
-            literal.setdefault((node.parent, node.line_start, node.line_end), node)
-    if literal:
-        literal_matches = [
-            n for n in literal.values()
-            if not any(
-                other is not n and _contains_span(other, n)
-                for other in literal.values()
-            )
-        ]
-        if len(literal_matches) == 1:
-            return literal_matches[0]
-        qualified = sorted({_qualified_name(n, ast_nodes) for n in literal_matches})
-        raise ValueError(
-            f"Symbol '{name}' is ambiguous: {len(literal_matches)} definitions "
-            f"match. Qualify it as one of: {', '.join(qualified)}"
-        )
-
-    parts = name.split(".")
-    leaf = parts[-1]
-
-    # Collapse map entries describing the SAME symbol twice (same name,
-    # parent, and span) so duplicated maps cannot manufacture a false
-    # ambiguity. Distinct spans mean distinct symbols — e.g. two overloaded
-    # method signatures stay distinct and ambiguous.
-    unique: dict[tuple[str | None, int, int], ASTNode] = {}
-    for node in ast_nodes:
-        if node.name == leaf:
-            unique.setdefault((node.parent, node.line_start, node.line_end), node)
-    matches = list(unique.values())
-
-    if len(parts) > 1:
-        matches = [
-            n for n in matches
-            if _has_ancestor_chain(n, parts[:-1], ast_nodes)
-        ]
-
-    # A match fully contained inside another match is a MEMBER of it — a
-    # Java/Kotlin constructor sharing its class's name, a nested class with
-    # the same name. For the bare name the outermost match is the target the
-    # caller means (legacy first-match behaviour agreed: the class header
-    # sorts first); the member stays reachable via its qualified path
-    # (``Store.Store``). Only genuinely competing matches — siblings or
-    # unrelated definitions — are ambiguous (B25).
-    matches = [
-        n for n in matches
-        if not any(other is not n and _contains_span(other, n) for other in matches)
-    ]
-
-    if not matches:
-        return None
+    matches = _matching(name, ast_nodes)
     if len(matches) > 1:
-        qualified = sorted({_qualified_name(n, ast_nodes) for n in matches})
-        raise ValueError(
-            f"Symbol '{name}' is ambiguous: {len(matches)} definitions "
-            f"match. Qualify it as one of: {', '.join(qualified)}"
-        )
-    return matches[0]
+        raise _ambiguity(name, matches, ast_nodes)
+    return matches[0] if matches else None
 
 
 def _qualified_symbol_names(ast_nodes: list[ASTNode]) -> list[str]:

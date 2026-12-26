@@ -30,6 +30,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 from mcp.server.fastmcp import FastMCP
 
+from ..tldr_process import waits_end_here
 from .backup import (  # noqa: F401 — re-export for existing importers
     BackupStore,
     ConcurrentModificationError,
@@ -98,17 +99,18 @@ async def lifespan(server: FastMCP):
         pool_size = int(os.environ.get("FASTEDIT_POOL_SIZE", "1"))
         backend = ModelPool(model_path=model_path, size=pool_size)
 
-    yield {
-        "backend_kind": backend_kind,
-        "backend": backend,
-        "snapshots": {},
-        # N-deep undo buffer (B38): _MAX_BACKUPS_PER_FILE timestamped backups
-        # per file; persists to ~/.fastedit/backups/
-        "backups": BackupStore(),
-        # File locks: per-path locks preventing read-modify-write races
-        # when multiple sessions edit the same file simultaneously
-        "file_locks": defaultdict(asyncio.Lock),
-    }
+    with waits_end_here():  # else the server lives on until tldr answers (issue #182)
+        yield {
+            "backend_kind": backend_kind,
+            "backend": backend,
+            "snapshots": {},
+            # N-deep undo buffer (B38): _MAX_BACKUPS_PER_FILE timestamped backups
+            # per file; persists to ~/.fastedit/backups/
+            "backups": BackupStore(),
+            # File locks: per-path locks preventing read-modify-write races
+            # when multiple sessions edit the same file simultaneously
+            "file_locks": defaultdict(asyncio.Lock),
+        }
 
 
 mcp = FastMCP(

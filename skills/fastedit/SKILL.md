@@ -87,7 +87,7 @@ fastedit edit src/app.py --replace handle_request --snippet '
   existing file is auto-read. Use `--snippet-is-literal` for literal text,
   including a snippet starting with Elixir `@doc`. `create --content` uses
   the same `@file`/`-` convention with `--content-is-literal`.
-- Target one definition with `--replace` (overloads of one name count as one).
+- Target one definition with `--replace` (overloads of one name count as one). `name@top` is the `name` that is no member (any command or tool that takes a symbol; not `rename`).
   The Python CLI refuses extra top-level statements. Use `--after` for other
   definitions and `--after-imports` for extra imports.
 - An attached JSDoc or Elixir `@doc` can be replaced with its definition.
@@ -114,7 +114,7 @@ fastedit edit src/app.py --replace handle_request --snippet '
 | `multi-edit` | Edits across files, all-or-nothing: `--file-edits` JSON list; refuses two entries that name one file (same path, symlink, hard link, case variant) before writing anything |
 | `append <file>` / `prepend <file>` | Add content at the end / at the start; hermetic boundary edit, no model, 0 tokens (plain text streams; structured files capped at 8 MiB) |
 | `job plan <json>` | Create a deterministic batch job; inspect before apply/resume |
-| `delete <file> <sym>` | Remove a symbol by AST; refuses while cross-file callers exist, or when the caller search times out or fails (`--force` skips the check) |
+| `delete <file> <sym>` | Remove a symbol by AST; refuses while cross-file callers exist, or when the caller search fails (`--force` skips the check) |
 | `move <file> <sym>` | Reorder within a file: `--after TARGET` |
 | `rename <file> <old> <new>` | AST-verified rename in one file; strings/comments untouched (`--dry-run`) |
 | `rename-all <dir> <old> <new>` | Rename across a tree; vendor/build dirs skipped (`--dry-run`, `--only kind`) |

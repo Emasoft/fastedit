@@ -4,7 +4,7 @@ title: Issue 182 a slow or missing tldr is reported as Symbol not found
 column: dev
 status: tasked
 created: 2026-12-25T08:59:08+0100
-updated: 2026-12-25T14:38:00+0100
+updated: 2026-12-26T00:32:36+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix
@@ -32,3 +32,7 @@ The symbol search for files without rules turns a timeout, a missing tldr and an
 
 - 2026-12-25T08:59:08+0100 — MANDATE issued by main-agent@fastedit (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
 - 2026-12-25T14:38:00+0100 — column → dev by main-agent@fastedit. Code and tests written in a scratch copy
+
+## Decisions
+
+- 2026-12-26 — USER (verbatim): "no fallback. if tldr is slow, it should simply wait and retry until it works." Reading: fastedit sets no time limit of its own on tldr, asks again when tldr says it is busy (exit code 75), and never uses another parser because tldr was slow.

@@ -123,3 +123,8 @@ def _rejection_refusal(result, metrics: str) -> str:
         f"Error: edit rejected — {cause}. File unchanged. {advice} {metrics}"
         f" — `fastedit diff` will show no changes."
     )
+
+
+def no_change_message(path) -> str:
+    """For a batch of edits that leaves *path* as it is: "Applied" would claim work that did not happen (issue #189)."""
+    return f"No change resulted from the edits to {path} (the snippets match the current content). File untouched."

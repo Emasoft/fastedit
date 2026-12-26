@@ -6,8 +6,6 @@ refused when a method, a nested type or another line of the class is missing.
 
 from __future__ import annotations
 
-import subprocess
-
 import pytest
 
 from fastedit.inference.chunked_merge import _says_something, chunked_merge
@@ -296,21 +294,18 @@ def test_an_incomplete_snippet_is_refused_before_the_model():
         _replace(JAVA, JAVA.replace("return 1", "return 9")[:-2], "java")
 
 
-@pytest.mark.parametrize("failure", [
-    subprocess.TimeoutExpired("tldr", 5), FileNotFoundError("tldr"),
-], ids=["timeout", "missing"])
 @pytest.mark.parametrize(("suffix", "language", "method", "close"), [
     ("scala", "scala", "  def {}(): Int = {{\n    1\n  }}\n", "}\n"),
     ("kt", "kotlin", "  fun {}(): Int {{\n    return 1\n  }}\n", "}\n"),
     ("cs", "c_sharp", "  int {}() {{\n    return 1;\n  }}\n", "}\n"),
     ("ts", "typescript", "  {}() {{\n    return 1\n  }}\n", "}\n"),
 ])
-def test_the_guard_does_not_need_tldr(monkeypatch, failure, suffix, language, method, close):
-    """On a busy machine `tldr` timed out, and the class went to the model."""
+def test_the_guard_does_not_need_tldr(monkeypatch, suffix, language, method, close):
+    """Without `tldr` the class went to the model."""
     def fail(*_args, **_kwargs):
-        raise failure
+        raise FileNotFoundError("tldr")
 
-    monkeypatch.setattr("fastedit.inference.snippet_analysis.subprocess.run", fail)
+    monkeypatch.setattr("fastedit.tldr_process._finish", fail)
     original = "class C {\n" + method.format("a") + method.format("b") + close
     lost = "class C {\n" + method.format("a") + close
     with pytest.raises(ValueError, match="leaves out C.b, so"):

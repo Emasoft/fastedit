@@ -20,6 +20,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from fastedit import tldr_process
 from fastedit.inference.caller_safety import (
     _find_project_root,
     check_cross_file_callers,
@@ -150,21 +151,6 @@ class TestCheckCrossFileCallers:
 
         assert refs == []
 
-    def test_timeout_is_not_reported_as_no_callers(self, tmp_path: Path, monkeypatch):
-        """Issue #65: a search that ran out of time must not let delete proceed."""
-        root = _make_project(tmp_path)
-        (root / "a.py").write_text("def foo(): return 1\n")
-
-        import fastedit.inference.caller_safety as cs_mod
-
-        def slow(*a, **kw):
-            raise subprocess.TimeoutExpired(cmd="tldr", timeout=60)
-
-        monkeypatch.setattr(cs_mod.subprocess, "run", slow)
-
-        with pytest.raises(cs_mod.CallerSearchTimeout, match="did not finish"):
-            check_cross_file_callers(file_path=root / "a.py", symbol="foo", project_root=root)
-
     @pytest.mark.parametrize(
         ("returncode", "stdout"),
         [(1, ""), (2, "{\"references\": []}"), (0, ""), (0, "not json at all"), (0, "[1, 2]")],
@@ -181,7 +167,7 @@ class TestCheckCrossFileCallers:
         def fake_run(*a, **kw):
             return subprocess.CompletedProcess(a, returncode, stdout=stdout, stderr="")
 
-        monkeypatch.setattr(cs_mod.subprocess, "run", fake_run)
+        monkeypatch.setattr(tldr_process, "_finish", fake_run)
 
         with pytest.raises(cs_mod.CallerSearchFailed):
             check_cross_file_callers(file_path=root / "a.py", symbol="foo", project_root=root)
@@ -196,7 +182,7 @@ class TestCheckCrossFileCallers:
         def cannot_start(*a, **kw):
             raise PermissionError("tldr: Permission denied")
 
-        monkeypatch.setattr(cs_mod.subprocess, "run", cannot_start)
+        monkeypatch.setattr(tldr_process, "_finish", cannot_start)
 
         with pytest.raises(cs_mod.CallerSearchFailed, match="could not start tldr"):
             check_cross_file_callers(file_path=root / "a.py", symbol="foo", project_root=root)
@@ -210,7 +196,7 @@ class TestCheckCrossFileCallers:
         def cannot_run(*a, **kw):
             raise FileNotFoundError("[Errno 2] No such file or directory: tldr")
 
-        monkeypatch.setattr(cs_mod.subprocess, "run", cannot_run)
+        monkeypatch.setattr(tldr_process, "_finish", cannot_run)
         monkeypatch.setattr(cs_mod.shutil, "which", lambda name: "/usr/local/bin/tldr")
 
         with pytest.raises(cs_mod.CallerSearchFailed, match="could not start tldr"):
@@ -219,12 +205,11 @@ class TestCheckCrossFileCallers:
         root = _make_project(tmp_path)
         (root / "a.py").write_text("def foo(): return 1\n")
 
-        import fastedit.inference.caller_safety as cs_mod
 
         def fake_run(*a, **kw):
             return subprocess.CompletedProcess(a, 0, stdout="{\"references\": []}", stderr="")
 
-        monkeypatch.setattr(cs_mod.subprocess, "run", fake_run)
+        monkeypatch.setattr(tldr_process, "_finish", fake_run)
 
         assert check_cross_file_callers(file_path=root / "a.py", symbol="foo", project_root=root) == []
     def test_tldr_unavailable_falls_open(self, tmp_path: Path, monkeypatch):
@@ -239,7 +224,7 @@ class TestCheckCrossFileCallers:
         def boom(*a, **kw):
             raise FileNotFoundError("tldr missing")
 
-        monkeypatch.setattr(cs_mod.subprocess, "run", boom)
+        monkeypatch.setattr(tldr_process, "_finish", boom)
         monkeypatch.setattr(cs_mod.shutil, "which", lambda name: None)
 
         refs = check_cross_file_callers(
@@ -255,16 +240,15 @@ class TestCheckCrossFileCallers:
 # ---------------------------------------------------------------------------
 
 
-def _make_search_time_out(monkeypatch) -> None:
-    import fastedit.inference.caller_safety as cs_mod
+def _make_search_fail(monkeypatch) -> None:
 
-    def slow(*a, **kw):
-        raise subprocess.TimeoutExpired(cmd="tldr", timeout=60)
+    def fails(*a, **kw):
+        return subprocess.CompletedProcess(a, 3, stdout="", stderr="index broken")
 
-    monkeypatch.setattr(cs_mod.subprocess, "run", slow)
+    monkeypatch.setattr(tldr_process, "_finish", fails)
 
 
-def test_cli_delete_refuses_on_search_timeout(tmp_path: Path, monkeypatch, capsys):
+def test_cli_delete_refuses_when_the_search_fails(tmp_path: Path, monkeypatch, capsys):
     """Issue #65: exit 2, a message naming --force, and the file untouched."""
     from fastedit import cli
 
@@ -273,7 +257,7 @@ def test_cli_delete_refuses_on_search_timeout(tmp_path: Path, monkeypatch, capsy
     monkeypatch.setenv("FASTEDIT_NO_UPDATE_CHECK", "1")
     monkeypatch.setenv("FASTEDIT_BACKUP_DIR", str(tmp_path / "backups"))
     monkeypatch.setattr(sys, "argv", ["fastedit", "delete", str(target), "foo"])
-    _make_search_time_out(monkeypatch)
+    _make_search_fail(monkeypatch)
 
     with pytest.raises(SystemExit) as exit_info:
         cli.main()
@@ -283,7 +267,7 @@ def test_cli_delete_refuses_on_search_timeout(tmp_path: Path, monkeypatch, capsy
     assert target.read_text() == "def foo(): return 1\n"
 
 
-def test_mcp_delete_refuses_on_search_timeout(tmp_path: Path, monkeypatch):
+def test_mcp_delete_refuses_when_the_search_fails(tmp_path: Path, monkeypatch):
     """Issue #65, MCP side."""
     from fastedit.mcp import tools_ast
 
@@ -292,7 +276,7 @@ def test_mcp_delete_refuses_on_search_timeout(tmp_path: Path, monkeypatch):
     lifespan = {"backups": {}, "file_locks": defaultdict(asyncio.Lock)}
     context = SimpleNamespace(request_context=SimpleNamespace(lifespan_context=lifespan))
     monkeypatch.setattr(tools_ast, "mcp", SimpleNamespace(get_context=lambda: context))
-    _make_search_time_out(monkeypatch)
+    _make_search_fail(monkeypatch)
 
     answer = asyncio.run(tools_ast.fast_delete(str(target), "foo"))
 

@@ -1,10 +1,10 @@
 ---
 trdd-id: FA8OWX42
 title: Issue 120 what the check for lost class members does not cover
-column: todo
+column: dev
 status: tasked
 created: 2026-12-23T09:46:55+0100
-updated: 2026-12-23T11:06:20+0100
+updated: 2026-12-25T17:42:15+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix
@@ -24,6 +24,7 @@ GitHub issue 120, the leftovers of issue 115. The largest: a class snippet that 
 ## Approval log
 
 - 2026-12-23T09:46:55+0100 — MANDATE issued by main-agent@fastedit (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
+- 2026-12-25T17:42:15+0100 — column → dev by main-agent@fastedit. Work started
 
 ## STATE — 2026-12-23
 

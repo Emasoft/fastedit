@@ -17,10 +17,11 @@ from .ast_utils import (
     ChunkedMergeResult,
     DeleteResult,
     MoveResult,
-    _qualified_symbol_names,
     _resolve_symbol,
+    code_behind,
     get_ast_map,
     get_ast_map_from_source,
+    symbol_not_found,
 )
 from .surroundings import (
     Surroundings,
@@ -96,11 +97,7 @@ def delete_symbol(
     target = _resolve_symbol(symbol, ast_nodes)
 
     if target is None:
-        available = _qualified_symbol_names(ast_nodes)
-        raise ValueError(
-            f"Symbol '{symbol}' not found in {file_path}. "
-            f"Available: {available}"
-        )
+        raise ValueError(symbol_not_found(symbol, file_path, ast_nodes))
 
     # For methods, delete just the method. For top-level items, find
     # enclosing boundaries to clean up properly.
@@ -132,7 +129,10 @@ def delete_symbol(
         deleted_kind=target.kind,
         deleted_lines=(first_line, target.line_end),
         lines_removed=lines_removed,
-        note=note_on_attached(first_line, target.line_start),
+        note=note_on_attached(first_line, target.line_start) + (
+            f"\nnote: {behind!r} stood behind '{target.name}' on line {target.line_end} and is gone too."
+            if (behind := code_behind(target, original_lines)) else ""
+        ),
     )
 
 
@@ -224,17 +224,9 @@ def move_symbol(
     target_node = _resolve_symbol(after, ast_nodes)
 
     if source_node is None:
-        available = _qualified_symbol_names(ast_nodes)
-        raise ValueError(
-            f"Symbol '{symbol}' not found in {file_path}. "
-            f"Available: {available}"
-        )
+        raise ValueError(symbol_not_found(symbol, file_path, ast_nodes))
     if target_node is None:
-        available = _qualified_symbol_names(ast_nodes)
-        raise ValueError(
-            f"Target '{after}' not found in {file_path}. "
-            f"Available: {available}"
-        )
+        raise ValueError(symbol_not_found(after, file_path, ast_nodes, "Target"))
 
     # The symbol moves without blank lines; the gaps are decided apart (issue #136).
     src_start, src_end = source_node.line_start - 1, source_node.line_end  # 0-indexed, exclusive end

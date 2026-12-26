@@ -36,7 +36,10 @@ from .text_match import (
 _ENTRY_NODE_TYPES: dict[str, str] = {"toml": "pair", "css": "declaration"}
 _DOCSTRING = "docstring"
 _FUNCTION_KINDS = ("function", "method")
-_FIELD_NODE_TYPE = re.compile(r"assignment|field|property|constant|const_|variable|^declaration$")
+# With the methods that have no body: `fn f(&self);` in a Rust trait, `F()` in a Go interface.
+_FIELD_NODE_TYPE = re.compile(
+    r"assignment|field|property|constant|const_|variable|^declaration$|function_signature|method_elem"
+)
 _BODY_NODE_TYPE = re.compile(r"body|block|list|table")
 
 
