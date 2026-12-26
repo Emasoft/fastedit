@@ -753,7 +753,7 @@ def _try_deterministic_replace(path, original_code, original_lines, snippet, rep
             )
             if body_result is None:
                 return None  # The shared path receives the original doc-bearing snippet.
-            return _finish_documented_replace(body_result, language, doc.apply)
+            return _finish_documented_replace(body_result, language, doc)
     func_start = target_node.line_start - 1  # 0-indexed
     func_end = target_node.line_end  # exclusive
     original_func = "".join(original_lines[func_start:func_end])

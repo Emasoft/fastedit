@@ -4415,7 +4415,7 @@ def _body_snippet_restates_original_line(
 def _finish_documented_replace(
     result: ChunkedMergeResult,
     language: str,
-    apply_prefix,
+    doc,
 ) -> ChunkedMergeResult:
     """Apply an owned doc prefix only to an accepted definition merge."""
     from dataclasses import replace as replace_result
@@ -4427,7 +4427,7 @@ def _finish_documented_replace(
             "documentation and its definition must be replaced together; "
             "the definition merge was rejected. Use --lines FROM:TO instead"
         )
-    merged = apply_prefix(result.merged_code)
+    merged = doc.apply(result.merged_code)
     if merged == result.merged_code:
         return result
     # Compare with the accepted body, so only the doc splice is judged here.
@@ -4435,7 +4435,9 @@ def _finish_documented_replace(
     ok, reason = merged_is_acceptable(parse_diagnostics(result.merged_code, language), diags)
     if not ok:
         raise ValueError(f"{reason}; use --lines FROM:TO instead")
-    return replace_result(result, merged_code=merged)
+    gone = " ".join(doc.replaced.split())
+    note = f"\nnote: the comment above the definition was replaced too: {gone[:200]!r}{' and more' * (len(gone) > 200)}." if gone else ""
+    return replace_result(result, merged_code=merged, note=result.note + note)
 
 
 def _refuse_model(*_args, **_kwargs):
@@ -4697,7 +4699,7 @@ def chunked_merge(
                         preserve_siblings=preserve_siblings,
                         max_validation_retries=max_validation_retries,
                     )
-                    return _finish_documented_replace(result, language, doc.apply)
+                    return _finish_documented_replace(result, language, doc)
     # Normalize short / Unicode marker forms (v0.2.4) → canonical long
     # form. All downstream code (chunk_locator, text_match, model paths,
     # snippet_analysis) continues to see ``# ... existing code ...`` /

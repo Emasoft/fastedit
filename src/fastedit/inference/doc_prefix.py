@@ -7,7 +7,7 @@ from dataclasses import dataclass
 
 import tree_sitter
 
-from ..data_gen.ast_analyzer import parse_code
+from ..data_gen.ast_analyzer import canonical_language_name, parse_code
 from ..split_join import (
     detect_line_ending,
     normalize_bare_cr_for_ast,
@@ -15,6 +15,7 @@ from ..split_join import (
     split_lines_keepends,
 )
 from .indent import _align_snippet_to_symbol_indent
+from .markers import is_marker_line
 
 
 @dataclass(frozen=True)
@@ -35,6 +36,22 @@ _DOC_SPECS = {
     ),
 }
 
+# Languages where the documentation is a run of comments directly above the definition (issue #193). An ordinary comment
+# there can be the heading of a group of functions, so only a documentation comment replaces another one.
+_BLOCK_OR_SLASHES = re.compile(r"/\*\*(?!/)|/\*!|///(?!/)")
+# ``//tool:word`` and the older forms, as the Go parser tells them from documentation. ``//nolint`` stands alone too.
+_GO_DIRECTIVE = r"//(?:[a-z0-9]+:[a-z0-9]|(?:line|extern|export) |nolint\b)"
+_DOC_COMMENTS: dict[str, re.Pattern[str]] = {
+    **dict.fromkeys(("java", "kotlin", "scala", "c", "cpp", "swift", "rust", "c_sharp", "php"), _BLOCK_OR_SLASHES),
+    "go": re.compile(rf"(?!{_GO_DIRECTIVE})//"),
+}
+
+# Go has one form for all comments. One that documents a name starts with that name; any other can be a heading.
+_DOCS_START_WITH_THE_NAME = frozenset({"go"})
+
+# A comment for a tool, like ``//go:noinline`` or ``//nolint:errcheck``: it stands between the documentation and the name.
+_DIRECTIVES: dict[str, re.Pattern[str]] = {"go": re.compile(_GO_DIRECTIVE)}
+
 _LINE_BREAK = re.compile(rb"[ \t]*(?:\r\n|\r|\n)[ \t]*")
 
 
@@ -45,6 +62,7 @@ class DocReplacement:
     snippet: str
     old_prefix: str
     new_prefix: str
+    replaced: str = ""  # the text of a comment that is gone, for the success message
 
     def apply(self, merged: str) -> str:
         """Swap the checked original prefix without touching the merged body."""
@@ -153,8 +171,80 @@ def _refuse_ambiguous() -> ValueError:
 
 
 def has_doc_prefix(snippet: str, language: str | None) -> bool:
-    spec = _DOC_SPECS.get(language or "")
-    return spec is not None and spec.prefix.match(snippet.lstrip(" \t\r\n")) is not None
+    language = canonical_language_name(language or "")
+    prefix = _DOC_SPECS[language].prefix if language in _DOC_SPECS else _DOC_COMMENTS.get(language)
+    return prefix is not None and prefix.match(snippet.lstrip(" \t\r\n")) is not None
+
+
+def _doc_at_the_head(lines: list[str], doc: re.Pattern[str]) -> tuple[int, int] | None:
+    """The lines of the documentation that *lines* start with, or None when code or nothing follows on its lines."""
+    start = end = next((i for i, line in enumerate(lines) if line.strip()), len(lines))
+    while end < len(lines) and doc.match(lines[end].strip()) and not is_marker_line(lines[end]):
+        if not lines[end].lstrip().startswith("/*"):
+            end += 1
+            continue
+        end = next((i for i in range(end, len(lines)) if "*/" in lines[i]), len(lines)) + 1
+        if end > len(lines) or not lines[end - 1].rstrip().endswith("*/"):
+            return None
+        break
+    return (start, end) if start < end < len(lines) and lines[end].strip() else None
+
+
+def _doc_above(source: str, language: str, line_start: int, doc: re.Pattern[str]) -> tuple[int, int] | None:
+    """The lines of the documentation right above *line_start* (from 1), attributes between them left out."""
+    lines = split_lines_keepends(source)
+    ends: dict[int, tuple[int, str, bool]] = {}  # the last line of a node that has its lines for itself
+    for node in _walk_named(parse_code(source, language).root_node):
+        is_comment = "comment" in node.type
+        if not is_comment and node.type != "attribute_item":
+            continue
+        text = (node.text or b"").decode("utf-8", "replace").strip()
+        first, last = node.start_point[0], node.end_point[0] - (node.end_point[1] == 0)
+        if "".join(lines[first:last + 1]).strip() == text:
+            ends[last] = (first, text, is_comment)
+    directive = _DIRECTIVES.get(language)
+    row = line_start - 2
+    while row in ends and (not ends[row][2] or (directive is not None and directive.match(ends[row][1]))):
+        row = ends[row][0] - 1
+    end = start = row + 1
+    while start - 1 in ends and ends[start - 1][2] and doc.match(ends[start - 1][1]):
+        start, text, _is_comment = ends[start - 1]
+        if text.startswith("/*"):
+            break
+    return (start, end) if start < end else None
+
+
+def _starts_with_the_name(comment: str, definition: str) -> bool:
+    """``// Reader reads``, ``// A Reader reads`` for ``type Reader struct {``. Also for ``func (r R) a(``, and in a group."""
+    named = re.match(r"\s*(?:func\s+(?:\([^)]*\)\s*)?|(?:type|var|const)\s+)?(\w+)", definition)
+    # The article is optional even where it could be one: ``// A is old.`` documents ``func A()``.
+    return named is not None and re.match(rf"\W*(?:(?:A|An|The)\s+)?{named[1]}\b", comment) is not None
+
+
+def _plan_doc_comment(original_code: str, snippet: str, line_start: int, language: str) -> DocReplacement | None:
+    """The documentation of the snippet takes the place of the one in the file. None when one of them has none."""
+    doc = _DOC_COMMENTS[language]
+    snippet_lines, original_lines = split_lines_keepends(snippet), split_lines_keepends(original_code)
+    new = _doc_at_the_head(snippet_lines, doc)
+    old = _doc_above(normalize_bare_cr_for_ast(original_code), language, line_start, doc) if new else None
+    if new is None or old is None:
+        return None
+    if language in _DOCS_START_WITH_THE_NAME:
+        directive = _DIRECTIVES[language]
+        definition = next((line for line in snippet_lines[new[1]:] if not directive.match(line.strip())), "")
+        documented = ((original_lines[old[0]], original_lines[line_start - 1]), (snippet_lines[new[0]], definition))
+        if not all(_starts_with_the_name(comment, definition) for comment, definition in documented):
+            return None
+    old_doc = "".join(original_lines[old[0]:old[1]])
+    ending = detect_line_ending(old_doc)
+    new_doc = normalize_line_endings(
+        _align_snippet_to_symbol_indent("".join(snippet_lines[new[0]:new[1]]), original_lines[old[0]].rstrip("\r\n")), ending,
+    )
+    if new_doc == normalize_line_endings(old_doc, ending):
+        new_doc = old_doc
+    old_prefix = "".join(original_lines[:line_start - 1])
+    new_prefix = "".join(original_lines[:old[0]]) + new_doc + "".join(original_lines[old[1]:line_start - 1])
+    return DocReplacement("".join(snippet_lines[new[1]:]), old_prefix, new_prefix, "" if new_doc == old_doc else old_doc)
 
 
 def plan_doc_replacement(
@@ -164,7 +254,10 @@ def plan_doc_replacement(
     language: str | None,
 ) -> DocReplacement | None:
     """Plan replacement of a directly attached old doc prefix, if present."""
-    spec = _DOC_SPECS.get(language or "")
+    canonical = canonical_language_name(language or "")
+    if canonical in _DOC_COMMENTS:
+        return _plan_doc_comment(original_code, snippet, line_start, canonical)
+    spec = _DOC_SPECS.get(canonical)
     if spec is None or not has_doc_prefix(snippet, language):
         return None
     original_lines = split_lines_keepends(original_code)
