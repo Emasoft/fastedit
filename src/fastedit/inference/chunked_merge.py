@@ -97,13 +97,13 @@ from .snippet_analysis import (  # noqa: F401
     _get_import_line_set,
     _get_snippet_definitions,
     _has_import_changes,
-    _member_snippet_parse_names,
     _merge_overlapping_regions,
     _regex_extract_names,
     _split_snippet,
     _strip_marker_lines,
     _top_level_extras,
     _try_tldr_snippet_parse,
+    snippet_definitions,
 )
 from .surroundings import (
     Surroundings,
@@ -191,15 +191,21 @@ def _snippet_has_target_signature(snippet: str, target_name: str) -> bool:
     return False
 
 
-def _snippet_defines_target(snippet: str, target_name: str, file_path: str, language: str | None) -> bool:
-    """Whether the parser finds the definition of *target_name* in the snippet.
+def _snippet_defines_target(snippet: str, target, file_path: str, language: str | None) -> bool:
+    """Whether the parser finds the definition of *target* in the snippet.
 
     :func:`_snippet_has_target_signature` knows only some forms of a line. ``public int a(int x) throws E {`` and
     ``a(x: number): number {`` are not among them, so the old signature was put above the new one.
+    A variable with the name of a function is a line of its body: ``const a = compute();`` in ``a``.
     """
-    nodes = get_ast_map_from_source(textwrap.dedent(snippet), file_path, language) or []
-    return any(n.name == target_name and not n.parent for n in nodes) or (
-        target_name in _member_snippet_parse_names(snippet, file_path)
+    text = textwrap.dedent(snippet)
+    lines = split_lines_keepends(text)
+    function = target.kind in ("function", "method")
+    return any(
+        n.name == target.name and (
+            not function or _holds_function(n.kind, "".join(lines[n.line_start - 1:n.line_end]), language)
+        )
+        for n in snippet_definitions(text, file_path, language)
     )
 
 
@@ -5200,7 +5206,7 @@ def chunked_merge(
                 and not whole_class
                 and not _snippet_has_target_signature(snippet, replace)
                 and not _snippet_has_target_signature(snippet, target_node.name)
-                and not _snippet_defines_target(snippet, target_node.name, file_path, language)
+                and not _snippet_defines_target(snippet, target_node, file_path, language)
             ):
                 # Multi-line signatures (def foo(\n    a,\n    b,\n):) require
                 # walking the AST to find where the body begins. The old

@@ -45,3 +45,18 @@ def test_a_body_still_gets_the_old_signature():
     merged = chunked_merge(source, "        fresh();\n        return 1;\n", "a.ts", _no_model, language="typescript", replace="a").merged_code
     assert merged.count("a(x: number): number {") == 1
     assert "fresh();" in merged
+
+@pytest.mark.parametrize(("name", "language", "source"), [
+    ("a.js", "javascript", "function a(x) {\n    old();\n    return 1;\n}\n"),
+    ("a.ts", "typescript", _class("typescript", "a(x: number): number", "        old();\n        return 1;\n")),
+], ids=["function", "method"])
+def test_a_variable_with_the_name_of_the_function_is_no_definition_of_it(name, language, source):
+    """Taken for the definition, `const a = ...` replaced the whole function. As a line of the body it goes to the model."""
+    with pytest.raises(AssertionError, match="the model must not be called"):
+        chunked_merge(source, "    const a = compute();\n", name, _no_model, language=language, replace="a")
+
+
+def test_a_variable_that_holds_a_function_is_one():
+    source = "function a(x) {\n  old();\n  return 1;\n}\n"
+    snippet = "const a = (x) => {\n  fresh();\n  other();\n};\n"
+    assert chunked_merge(source, snippet, "a.js", _no_model, language="javascript", replace="a").merged_code == snippet

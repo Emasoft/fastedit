@@ -1145,14 +1145,16 @@ def _emit_position_top(
     """
     above: list[str] = []
     if signature_anchor is not None:
-        at, signature = signature_anchor[1], snip_raw[signature_anchor[1]]
-        there = orig_lines[signature_anchor[2]]
-        margin = there[:len(there) - len(there.lstrip())]  # as the file writes it, with tabs or spaces
-        own = _indent_width(signature)
-        above = [
-            margin + " " * max(0, _indent_width(snip_raw[token[1]]) - own) + snip_raw[token[1]].strip()
-            for token in new_before if token[1] < at
-        ]
+        at, there = signature_anchor[1], orig_lines[signature_anchor[2]]
+        new = {token[1] for token in new_before if token[1] < at}
+        if new:
+            from .indent import (
+                _align_snippet_to_symbol_indent,  # it imports this module
+            )
+
+            # Moved with the signature, so that the text of a long string in a decorator keeps every space.
+            placed = split_lines(_align_snippet_to_symbol_indent("\n".join(snip_raw[:at + 1]) + "\n", there, original_func))
+            above = [placed[i] for i in range(min(new), at) if i in new or not snip_raw[i].strip()]
         new_before = [token for token in new_before if token[1] > at]
     sig_end = (signature_anchor[2] + 1) if signature_anchor else 1
     # B9: the pinned signature span must be emitted WHOLE — stopping at

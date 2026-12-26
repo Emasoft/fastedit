@@ -64,6 +64,16 @@ def test_a_tab_stays_a_tab_above_the_signature():
         assert _replace(source, snippet, "a.py", "python") == "class C:\n\t@deco\n\tdef a(self):\n\t\tfresh()\n\t\told()\n"
 
 
+@pytest.mark.parametrize("width", [0, 4])
+def test_the_text_in_a_decorator_keeps_its_spaces(width):
+    """Each line above the signature was stripped and indented again, which changed the text of a long string."""
+    around = "class C:\n{}" if width else "{}"
+    above = '@deco("""\n    value   \n\n  two""")\n'
+    source = around.format(_indented("def a(x):\n    old()\n", width))
+    merged = _replace(source, above + "def a(x):\n    # ... existing code ...\n", "a.py", "python")
+    assert merged == around.format(" " * width + above + _indented("def a(x):\n    old()\n", width))
+
+
 @pytest.mark.parametrize(("name", "source", "above"), [
     ("a.py", "def a(x):\n    old()\n    return x\n", "# note\n"), ("a.py", "def a(x):\n    old()\n    return x\n", "@deco\n"),
     ("a.js", "function a(x) {\n  old();\n  return x;\n}\n", "/** New. */\n"),
