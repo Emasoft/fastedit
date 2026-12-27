@@ -229,6 +229,8 @@ def get_ast_map_from_source(
 
     def _identifier_text(node) -> str:
         """Extract the name identifier for a definition node."""
+        if language in _NAME_FINDERS:
+            return _NAME_FINDERS[language](node, source_bytes)
         # Tree-sitter conventional `name` field — works for most.
         name_child = node.child_by_field_name("name")
         if name_child is not None:
@@ -607,6 +609,7 @@ _FUNCTION_LIKE_NODE_TYPES: dict[str, set[str]] = {
     "scala": {"function_definition"},
     "perl": {"subroutine_declaration_statement", "method_declaration_statement"},
     "zig": {"function_declaration"},
+    "julia": {"function_definition", "macro_definition", "assignment"},
 }
 
 # Languages whose grammar misreads some valid code, so that a definition can end far from its last line: 6 of 31,625 subs in
@@ -654,6 +657,7 @@ _CLASS_LIKE_NODE_TYPES: dict[str, set[str]] = {
     "elixir": {"call"},
     # B3: scala objects/classes (all-grammars extra, sampled by goldens).
     "scala": {"object_definition", "class_definition", "trait_definition"},
+    "julia": {"struct_definition", "abstract_definition", "primitive_definition"},
 }
 
 # A class or object without a name, whose methods are no functions of the file: ``export default class { }``.
@@ -1166,6 +1170,31 @@ def _test_record_name(node, language: str, source_bytes: bytes) -> str:
         return ""
     name_node = _first_child_of_type(header, ("name",))
     return _node_text(name_node, source_bytes) if name_node is not None else ""
+
+
+def _julia_name(node, source_bytes: bytes) -> str:
+    """The name of a Julia definition, which has no field for it: ``f`` of ``f(x::T)::Int where T = 1``, ``Base.show``, ``@m``.
+
+    Empty for an assignment that defines no function, for a function without a name, as in ``(c::C)(x)``, and for
+    ``function f end``, which only announces the name.
+    """
+    called = node.type not in ("function_definition", "macro_definition", "assignment")
+    head = node.named_children[0] if node.named_children else None
+    while head is not None and head.type not in ("identifier", "field_expression"):
+        called = called or head.type == "call_expression"
+        known = head.type in ("signature", "where_expression", "typed_expression", "call_expression", "type_head", "parametrized_type_expression") or (
+            # `struct S <: A`. In `@test mean(y) ≈ 0 atol=0.2` it is a comparison, which the parser takes for an assignment.
+            head.type == "binary_expression" and head.parent.type == "type_head"
+        )
+        head = head.named_children[0] if known and head.named_children else None
+    name = _node_text(head, source_bytes) if called else ""
+    if "$" in name:  # `Base.$f(x) = 1` in a loop defines several functions
+        return ""
+    return f"@{name}" if name and node.type == "macro_definition" else name
+
+
+# Languages whose definitions have no field for their name.
+_NAME_FINDERS: dict[str, Callable[..., str]] = {"julia": _julia_name}
 
 
 def _nix_binding_name(node, language: str, source_bytes: bytes) -> str:
