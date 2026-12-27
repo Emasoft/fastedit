@@ -1,10 +1,10 @@
 ---
 trdd-id: NHJAAAMT
 title: Issue 205 a replaced function changes a multi-line string whose closing quotes stand on their own line
-column: todo
+column: dev
 status: tasked
 created: 2026-12-27T03:13:27+0100
-updated: 2026-12-27T03:13:36+0100
+updated: 2026-12-27T04:01:57+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix

@@ -4,7 +4,7 @@ title: Issue 201 batch-edit refuses a new body for a Python method or a Kotlin f
 column: dev
 status: tasked
 created: 2026-12-26T23:31:17+0100
-updated: 2026-12-27T03:13:55+0100
+updated: 2026-12-27T04:01:47+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix
@@ -31,3 +31,7 @@ The library puts the old signature above a new body. In a Python class it leaves
 ## Approval log
 
 - 2026-12-26T23:31:17+0100 — MANDATE issued by main-agent@fastedit (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
+
+## Findings
+
+- 2026-12-27 — The Kotlin example was run with the real model: the block is put above the old body and written. The first box is ticked for that reading. A whole new Kotlin body is refused after the answer of the model; that is part of TRDD-YZYX9IM2.

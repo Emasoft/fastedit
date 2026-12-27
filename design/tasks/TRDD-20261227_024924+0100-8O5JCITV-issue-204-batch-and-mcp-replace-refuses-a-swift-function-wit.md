@@ -1,10 +1,10 @@
 ---
 trdd-id: 8O5JCITV
 title: Issue 204 batch and MCP replace refuses a Swift function with a closure as a parameter
-column: todo
+column: dev
 status: tasked
 created: 2026-12-27T02:49:24+0100
-updated: 2026-12-27T02:50:19+0100
+updated: 2026-12-27T04:01:53+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix

@@ -1,10 +1,10 @@
 ---
 trdd-id: 9VT7713S
 title: Issue 206 batch and MCP replace refuses an arrow function in a const under a new name
-column: todo
+column: dev
 status: tasked
 created: 2026-12-27T03:13:29+0100
-updated: 2026-12-27T03:13:43+0100
+updated: 2026-12-27T04:02:01+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix

@@ -1,10 +1,10 @@
 ---
 trdd-id: ABOXBO5K
 title: Issue 202 a method with its brace on the next line is put inside the old one
-column: todo
+column: dev
 status: tasked
 created: 2026-12-27T00:18:23+0100
-updated: 2026-12-27T00:18:51+0100
+updated: 2026-12-27T04:01:50+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix

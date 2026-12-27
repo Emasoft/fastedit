@@ -4,7 +4,7 @@ title: A new function body without a marker in languages that close a function w
 column: todo
 status: tasked
 created: 2026-12-27T03:03:22+0100
-updated: 2026-12-27T03:13:52+0100
+updated: 2026-12-27T04:01:44+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: feature
@@ -27,6 +27,11 @@ Split from issue 201. In the library a snippet that is only a new body, with no 
 
 ## Acceptance checklist
 
-- [ ] The real model was asked for such a snippet in at least three of these languages, and its answers are written down.
+- [x] The real model was asked for such a snippet in at least three of these languages, and its answers are written down.
 - [ ] The default is decided on these answers, and the tool description says the same as the code.
 - [ ] When the default changes, a test shows the note about the removed lines, and the full suite is green.
+
+## Findings
+
+- 2026-12-27 — The real model (mlx-8bit) was asked for ten snippets without a marker, on the code with issues 202 and 206. It tells two readings apart. One guard line in TypeScript and Go, and an if block in Kotlin, it puts above the old body, and these edits are written. A whole new body in TypeScript, Java, Go, Rust and Kotlin it takes as the new body, with the old lines gone, and then the check of fastedit refuses the answer because lines are missing.
+- 2026-12-27 — So the prototype that always replaces the body would be wrong for a guard line. A better rule: when the answer of the model is the function with the new body, as the prototype composes it, write that and give the note about the removed lines. The model decides, and the composed text checks it. An answer with other changes is refused as before.
