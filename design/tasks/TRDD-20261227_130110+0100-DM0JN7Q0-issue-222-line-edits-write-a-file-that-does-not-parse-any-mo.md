@@ -4,7 +4,7 @@ title: Issue 222 line edits write a file that does not parse any more
 column: todo
 status: tasked
 created: 2026-12-27T13:01:10+0100
-updated: 2026-12-27T13:01:10+0100
+updated: 2026-12-27T20:26:29+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix
@@ -15,6 +15,7 @@ mandated-by: none
 approved: true
 approval-judge: main-agent@fastedit
 approval-datetime: 2026-12-27T13:01:10+0100
+implementation-commits: [a0f6220]
 ---
 
 # Issue 222 line edits write a file that does not parse any more

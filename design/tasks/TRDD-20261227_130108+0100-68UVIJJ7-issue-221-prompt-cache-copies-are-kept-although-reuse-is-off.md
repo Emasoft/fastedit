@@ -4,7 +4,7 @@ title: Issue 221 prompt cache copies are kept although reuse is off
 column: todo
 status: tasked
 created: 2026-12-27T13:01:08+0100
-updated: 2026-12-27T13:01:08+0100
+updated: 2026-12-27T20:26:49+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix
@@ -15,6 +15,7 @@ mandated-by: none
 approved: true
 approval-judge: main-agent@fastedit
 approval-datetime: 2026-12-27T13:01:08+0100
+implementation-commits: [fe33fa1]
 ---
 
 # Issue 221 prompt cache copies are kept although reuse is off
@@ -51,3 +52,7 @@ The engine copies its prompt cache every 128 tokens. Nothing reads the copies wh
 ## Approval log
 
 - 2026-12-27T13:01:08+0100 — MANDATE issued by main-agent@fastedit (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
+
+## Findings
+
+- 2026-12-27 — Speed, old and new code in turn in one process, 56 pairs of requests: the new code was faster in 36. The medians of the whole request differ between 5 percent slower and 13 percent faster, on a machine that was busy with other programs.

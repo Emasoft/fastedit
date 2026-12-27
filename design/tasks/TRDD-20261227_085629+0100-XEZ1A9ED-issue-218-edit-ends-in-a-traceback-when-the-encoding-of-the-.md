@@ -4,7 +4,7 @@ title: Issue 218 edit ends in a traceback when the encoding of the file does not
 column: todo
 status: tasked
 created: 2026-12-27T08:56:29+0100
-updated: 2026-12-27T13:01:14+0100
+updated: 2026-12-27T20:26:38+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix
@@ -15,6 +15,7 @@ mandated-by: none
 approved: true
 approval-judge: main-agent@fastedit
 approval-datetime: 2026-12-27T08:56:29+0100
+implementation-commits: [d6c7f45]
 ---
 
 # Issue 218 edit ends in a traceback when the encoding of the file does not have a new character

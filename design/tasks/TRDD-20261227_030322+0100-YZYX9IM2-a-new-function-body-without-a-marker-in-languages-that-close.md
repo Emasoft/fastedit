@@ -4,7 +4,7 @@ title: A new function body without a marker in languages that close a function w
 column: todo
 status: tasked
 created: 2026-12-27T03:03:22+0100
-updated: 2026-12-27T13:53:24+0100
+updated: 2026-12-27T20:26:45+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: feature
@@ -15,7 +15,7 @@ mandated-by: none
 approved: true
 approval-judge: main-agent@fastedit
 approval-datetime: 2026-12-27T03:03:22+0100
-implementation-commits: [0535c72]
+implementation-commits: [0535c72, 9482610]
 ---
 
 # A new function body without a marker in languages that close a function with a brace or end

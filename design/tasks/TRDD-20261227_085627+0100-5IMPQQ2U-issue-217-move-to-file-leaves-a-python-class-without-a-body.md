@@ -4,7 +4,7 @@ title: Issue 217 move-to-file leaves a Python class without a body
 column: todo
 status: tasked
 created: 2026-12-27T08:56:27+0100
-updated: 2026-12-27T08:56:27+0100
+updated: 2026-12-27T20:26:33+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix
@@ -15,6 +15,7 @@ mandated-by: none
 approved: true
 approval-judge: main-agent@fastedit
 approval-datetime: 2026-12-27T08:56:27+0100
+implementation-commits: [11bd16f]
 ---
 
 # Issue 217 move-to-file leaves a Python class without a body
