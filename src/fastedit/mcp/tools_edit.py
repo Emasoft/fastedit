@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import contextvars
 import json
 from pathlib import Path
 from typing import Annotated
@@ -38,6 +39,20 @@ _UPDATE_NOTICE_SHOWN = False
 _update_notice_lock = asyncio.Lock()
 
 
+# The merges of the heavy window that this call is in. None for a small file.
+_window_merges: contextvars.ContextVar[set[asyncio.Task] | None] = contextvars.ContextVar("fastedit_window_merges", default=None)
+
+
+async def _merge_on_a_thread(merge, **arguments):
+    """Run a merge beside the event loop. A thread cannot be stopped, so a heavy window has to know about it."""
+    merges = _window_merges.get()
+    if merges is None:
+        return await asyncio.to_thread(merge, **arguments)
+    running = asyncio.create_task(asyncio.to_thread(merge, **arguments))
+    merges.add(running)
+    return await asyncio.shield(running)
+
+
 @contextlib.asynccontextmanager
 async def heavy_window_or_refusal(path: Path):
     """MCP heavy-slot guard for one target file (the global governor).
@@ -46,25 +61,30 @@ async def heavy_window_or_refusal(path: Path):
     overwhelmingly common case pays nothing) or when the heavy slot was
     acquired; yields the refusal MESSAGE when every slot was busy for longer
     than the queue budget (the tools return ``Error: ...`` strings, never
-    raise at the host LLM). The flock attempt loop is non-blocking, so the
-    wait runs on a worker thread and the event loop keeps serving.
+    raise at the host LLM). Each edit holds a slot of its own, also among the
+    edits of one server, and the event loop keeps serving while one waits.
+    When the call is cancelled, the slot is free once its merge has ended.
     """
-    from ..resource_hub import SlotWaitTimeout, acquire_slot, is_heavy_file
+    from ..resource_hub import SlotWaitTimeout, acquire_slot_async, is_heavy_file
 
     if not is_heavy_file(path):
         yield None
         return
     try:
-        lease = await asyncio.to_thread(
-            acquire_slot, "heavy", str(path),
-        )
+        lease = await acquire_slot_async("heavy", str(path))
     except SlotWaitTimeout as e:
         yield str(e)
         return
+    merges: set[asyncio.Task] = set()
+    token = _window_merges.set(merges)
     try:
         yield None
     finally:
-        lease.release()
+        _window_merges.reset(token)
+        if left := [merge for merge in merges if not merge.done()]:
+            asyncio.gather(*left, return_exceptions=True).add_done_callback(lambda _done: lease.release())
+        else:
+            lease.release()
 
 
 async def _maybe_append_update_notice(message: str) -> str:
@@ -318,7 +338,7 @@ async def fast_edit(
                         # the event loop keeps serving other requests. Same
                         # shape as the LLM branch below (and the only way a
                         # multi-engine pool actually parallelizes, B40).
-                        result = await asyncio.to_thread(
+                        result = await _merge_on_a_thread(
                             chunked_merge,
                             original_code=original_code,
                             snippet=edit_snippet,
@@ -330,7 +350,7 @@ async def fast_edit(
                             preserve_siblings=preserve_siblings,
                         )
                 else:
-                    result = await asyncio.to_thread(
+                    result = await _merge_on_a_thread(
                         lambda **kw: chunked_merge(
                             merge_fn=backend.merge_auto, **kw,
                         ),
@@ -347,7 +367,7 @@ async def fast_edit(
                 # preserve_siblings=True): no engine needed. Still pure-Python
                 # AST work over the whole file — thread it like the model paths
                 # so a huge file cannot stall the loop.
-                result = await asyncio.to_thread(
+                result = await _merge_on_a_thread(
                     chunked_merge,
                     original_code=original_code,
                     snippet=edit_snippet,
@@ -555,7 +575,7 @@ async def fast_batch_edit(
             if backend_kind == "mlx":
                 async with backend.acquire() as engine:
                     # Off-loop merge: same rationale as fast_edit's mlx branch.
-                    result = await asyncio.to_thread(
+                    result = await _merge_on_a_thread(
                         batch_chunked_merge,
                         original_code=original_code,
                         edits=batch,
@@ -564,7 +584,7 @@ async def fast_batch_edit(
                         language=language,
                     )
             else:
-                result = await asyncio.to_thread(
+                result = await _merge_on_a_thread(
                     lambda **kw: batch_chunked_merge(
                         merge_fn=backend.merge_auto, **kw,
                     ),
@@ -756,7 +776,7 @@ async def fast_multi_edit(
                 if backend_kind == "mlx":
                     async with backend.acquire() as engine:
                         # Off-loop merge: same rationale as fast_edit's mlx branch.
-                        result = await asyncio.to_thread(
+                        result = await _merge_on_a_thread(
                             batch_chunked_merge,
                             original_code=original_code,
                             edits=batch,
@@ -765,7 +785,7 @@ async def fast_multi_edit(
                             language=language,
                         )
                 else:
-                    result = await asyncio.to_thread(
+                    result = await _merge_on_a_thread(
                         lambda **kw: batch_chunked_merge(
                             merge_fn=backend.merge_auto, **kw,
                         ),

@@ -16,6 +16,7 @@ from ..split_join import (
 )
 from .indent import _align_snippet_to_symbol_indent
 from .markers import is_marker_line
+from .surroundings import _ATTACHED_NODE_TYPES
 
 
 @dataclass(frozen=True)
@@ -190,13 +191,17 @@ def _doc_at_the_head(lines: list[str], doc: re.Pattern[str]) -> tuple[int, int] 
     return (start, end) if start < end < len(lines) and lines[end].strip() else None
 
 
-def _doc_above(source: str, language: str, line_start: int, doc: re.Pattern[str]) -> tuple[int, int] | None:
-    """The lines of the documentation right above *line_start* (from 1), attributes between them left out."""
+def _nodes_above(source: str, language: str, line_start: int) -> tuple[dict[int, tuple[int, str, bool]], int]:
+    """What has its lines for itself above *line_start* (from 1), by its last row, and the row above the attributes.
+
+    A row counts from 0. Each entry is the first row, the text, and whether it is a comment. An attribute, or a comment
+    for a tool, stands between the documentation and the name.
+    """
     lines = split_lines_keepends(source)
-    ends: dict[int, tuple[int, str, bool]] = {}  # the last line of a node that has its lines for itself
+    ends: dict[int, tuple[int, str, bool]] = {}
     for node in _walk_named(parse_code(source, language).root_node):
         is_comment = "comment" in node.type
-        if not is_comment and node.type != "attribute_item":
+        if not is_comment and node.type not in _ATTACHED_NODE_TYPES.get(language, ()):
             continue
         text = (node.text or b"").decode("utf-8", "replace").strip()
         first, last = node.start_point[0], node.end_point[0] - (node.end_point[1] == 0)
@@ -206,6 +211,21 @@ def _doc_above(source: str, language: str, line_start: int, doc: re.Pattern[str]
     row = line_start - 2
     while row in ends and (not ends[row][2] or (directive is not None and directive.match(ends[row][1]))):
         row = ends[row][0] - 1
+    return ends, row
+
+
+def attribute_rows_above(source: str, language: str | None, line_start: int) -> range:
+    """The rows, from 0, of the attributes and tool comments right above *line_start* (from 1)."""
+    canonical = canonical_language_name(language or "")
+    if canonical not in _DIRECTIVES and canonical not in _ATTACHED_NODE_TYPES:
+        return range(0)
+    _ends, row = _nodes_above(normalize_bare_cr_for_ast(source), canonical, line_start)
+    return range(row + 1, line_start - 1)
+
+
+def _doc_above(source: str, language: str, line_start: int, doc: re.Pattern[str]) -> tuple[int, int] | None:
+    """The lines of the documentation right above *line_start* (from 1), attributes between them left out."""
+    ends, row = _nodes_above(source, language, line_start)
     end = start = row + 1
     while start - 1 in ends and ends[start - 1][2] and doc.match(ends[start - 1][1]):
         start, text, _is_comment = ends[start - 1]

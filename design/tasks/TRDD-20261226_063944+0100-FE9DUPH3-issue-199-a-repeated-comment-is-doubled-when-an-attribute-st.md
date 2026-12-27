@@ -1,10 +1,10 @@
 ---
 trdd-id: FE9DUPH3
 title: Issue 199 a repeated comment is doubled when an attribute stands between it and the function
-column: todo
+column: dev
 status: tasked
 created: 2026-12-26T06:39:44+0100
-updated: 2026-12-26T06:39:44+0100
+updated: 2026-12-26T23:02:19+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix
@@ -31,3 +31,4 @@ The step that removes a repeated comment looks only at the lines right above the
 ## Approval log
 
 - 2026-12-26T06:39:44+0100 — MANDATE issued by main-agent@fastedit (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
+- 2026-12-26T23:02:19+0100 — column → dev by main-agent@fastedit. Work started

@@ -1,10 +1,10 @@
 ---
 trdd-id: T4KJE56A
 title: Issue 197 edit --replace writes a function under a name that the file already has
-column: todo
+column: dev
 status: tasked
 created: 2026-12-26T06:33:10+0100
-updated: 2026-12-26T06:33:10+0100
+updated: 2026-12-26T23:02:14+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix
@@ -32,3 +32,4 @@ A snippet with one function under another name is taken for a rename without a l
 ## Approval log
 
 - 2026-12-26T06:33:10+0100 — MANDATE issued by main-agent@fastedit (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
+- 2026-12-26T23:02:14+0100 — column → dev by main-agent@fastedit. Work started

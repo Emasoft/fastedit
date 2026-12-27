@@ -793,7 +793,7 @@ def _try_deterministic_replace(path, original_code, original_lines, snippet, rep
         _strip_leading_doc_duplicate,
     )
     snippet, _stripped_doc_lines = _strip_leading_doc_duplicate(
-        snippet, original_lines, func_start,
+        snippet, original_lines, func_start, language,
     )
     snippet = _strip_comments_of_the_next(snippet, original_code, original_lines, func_end, ast_nodes, language)
 
@@ -893,7 +893,9 @@ def _try_deterministic_replace(path, original_code, original_lines, snippet, rep
                 file=sys.stderr,
             )
             edited = None
+    from .inference.chunked_merge import is_a_body, refuse_inner_name
     if edited is not None:
+        refuse_inner_name(target_node, original_code, snippet, str(path), language, edited)
         # Issue #1 (hole 1): the CLI text-match path used to return the
         # editor's output with only a parse check. A parse cannot see
         # content corruption (a dropped preserved line, a leaked marker, a
@@ -1061,6 +1063,8 @@ def _try_deterministic_replace(path, original_code, original_lines, snippet, rep
     # "has no definition line of its own" names the wrong cause and sends the
     # caller hunting for a missing signature. The refusal must say what is
     # wrong: one --replace takes one definition.
+    if has_def and is_a_body(target_node, original_lines[func_start], snippet, str(path), language):
+        has_def = False  # `  const a = compute();` is a line for the body of `a`.
     regex_found_def = has_def
     if has_def and language == "python":
         has_def = _snippet_is_single_matching_definition(snippet, target_node)
@@ -1114,6 +1118,7 @@ def _try_deterministic_replace(path, original_code, original_lines, snippet, rep
             f"or use --after to insert."
         )
 
+    refuse_inner_name(target_node, original_code, snippet, str(path), language)
     renamed_note = _refuse_lost_methods(
         target_node, ast_nodes, snippet, str(path), language, text=original_code,
     )

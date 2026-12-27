@@ -1,10 +1,10 @@
 ---
 trdd-id: 7WJLLT0M
 title: Issue 116 the limit on big-file edits does not hold inside one MCP server
-column: todo
+column: dev
 status: tasked
 created: 2026-12-23T06:05:25+0100
-updated: 2026-12-23T06:05:25+0100
+updated: 2026-12-27T00:01:50+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix
@@ -24,3 +24,4 @@ GitHub issue 116. heavy_window_or_refusal takes the slot in a pool thread, and s
 ## Approval log
 
 - 2026-12-23T06:05:25+0100 — MANDATE issued by main-agent@fastedit (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
+- 2026-12-27T00:01:50+0100 — column → dev by main-agent@fastedit. Work started

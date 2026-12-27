@@ -356,12 +356,26 @@ def _member_snippet_nodes(snippet: str, file_name: str) -> list:
     ]
 
 
-def snippet_definitions(snippet: str, file_name: str, language: str | None = None) -> list:
-    """The symbols at the top of *snippet*, read as a file or, when it has none, as members of a class."""
+def snippet_definitions(snippet: str, file_name: str, language: str | None = None, *, for_a_method: bool = False) -> list:
+    """The symbols at the top of *snippet*, read as a file or, when it is no code by itself, as members of a class.
+
+    Inside a class ``fresh();`` declares a method, and ``if (x) { ... }`` defines one with the name ``if``. Both are lines
+    of a body. A method with its brace on the next line is code by itself too, but two statements: a call and a block.
+    That is read as a method only with *for_a_method*, when the target is one.
+    """
+    from ..data_gen.ast_analyzer import parse_code, validate_parse
     from .ast_utils import get_ast_map_from_source
 
-    nodes = get_ast_map_from_source(snippet, file_name, language) or []
-    return [n for n in nodes if not n.parent] or _member_snippet_nodes(snippet, file_name)
+    nodes = [n for n in get_ast_map_from_source(snippet, file_name, language) or [] if not n.parent]
+    if nodes:
+        return nodes
+    members = _member_snippet_nodes(snippet, file_name)
+    if members and language and validate_parse(with_opening(snippet, language), language):
+        statements = [n for n in parse_code(snippet, language).root_node.named_children if "comment" not in n.type]
+        whole = len(members) == 1 and members[0].line_end == len(split_lines(snippet.rstrip()))
+        if not for_a_method or len(statements) < 2 or not whole:
+            return []
+    return members
 
 
 def _member_snippet_parse_names(snippet: str, file_name: str) -> list[str]:

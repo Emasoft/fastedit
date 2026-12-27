@@ -1,10 +1,10 @@
 ---
 trdd-id: VKNL61XC
 title: Issue 196 a complete function under a new name goes to the merge model in the MCP and batch tools
-column: todo
+column: dev
 status: tasked
 created: 2026-12-26T05:08:14+0100
-updated: 2026-12-26T06:34:26+0100
+updated: 2026-12-26T23:02:16+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix
@@ -34,6 +34,7 @@ Acceptance:
 ## Approval log
 
 - 2026-12-26T05:08:14+0100 — MANDATE issued by main-agent@fastedit (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
+- 2026-12-26T23:02:16+0100 — column → dev by main-agent@fastedit. Work started
 
 ## Findings
 
