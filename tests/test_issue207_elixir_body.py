@@ -45,3 +45,29 @@ def test_a_whole_elixir_function_needs_no_model():
     snippet = "  def a(x) do\n    fresh(x)\n    other(x)\n  end\n"
     merged = chunked_merge(source, snippet, name, None, language="elixir", replace="a").merged_code
     assert merged == f"defmodule M do\n{snippet}end\n"
+
+
+BRACES = {
+    "c_sharp": ("a.cs", "class C\n{\n", "    int a(int x)\n    {\n", "    }\n", "}\n"),
+    "java": ("A.java", "class C {\n", "    int a(int x) {\n", "    }\n", "}\n"),
+    "kotlin": ("a.kt", "class C {\n", "    fun a(x: Int) {\n", "    }\n", "}\n"),
+    "swift": ("a.swift", "class C {\n", "    func a(x: Int) {\n", "    }\n", "}\n"),
+    "javascript": ("a.js", "", "function a(x) {\n", "}\n", "let y = 1;\n"),
+    "go": ("a.go", "package p\n\n", "func a(x int) {\n", "}\n", "\nvar y = 1\n"),
+    "rust": ("a.rs", "", "fn a(x: i32) {\n", "}\n", "static Y: i32 = 1;\n"),
+}
+
+
+@pytest.mark.parametrize("body", ["        fresh(x);\n", "        if (x > 0) {\n            fresh(x);\n        }\n"])
+@pytest.mark.parametrize("language", BRACES)
+def test_a_body_with_its_closing_brace_needs_no_model(language, body):
+    """The caller gave the end of the function, so it is the whole body. Without the brace the model is asked."""
+    name, before, first, end, after = BRACES[language]
+    source, want = (before + first + text + end + after for text in ("        old(x);\n", body))
+    assert chunked_merge(source, body + end, name, None, language=language, replace="a").merged_code == want
+
+    def model(*_args):
+        raise ValueError("asked")
+
+    with pytest.raises(ValueError, match="asked"):
+        chunked_merge(source, body, name, model, language=language, replace="a")

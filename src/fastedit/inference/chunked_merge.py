@@ -5731,13 +5731,15 @@ def chunked_merge(
             # snippet keeps its partial reading: only the validated model
             # path may place it. A body-only snippet restating NO original
             # line is a new body and keeps the TRDD-8M0MXRJO swap.
-            # Without the end of the function it is not complete either. Brackets
-            # show that, but not a missing `end` (issue #207).
+            # Without the end of the function it is not complete either. The count
+            # of brackets below finds a missing brace, but not a missing `end`
+            # (issue #207), and in Python nothing is missing.
             partial_body_snippet = new_function is None and (
                 prepend_signature_lines > 0
-                and (only_new_lines or _body_snippet_restates_original_line(
-                    original_func, snippet, prepend_signature_lines,
-                ))
+                and (
+                    (only_new_lines and not target_signature_line.rstrip().endswith("{"))
+                    or _body_snippet_restates_original_line(original_func, snippet, prepend_signature_lines)
+                )
             )
             if partial_body_snippet:
                 _log.warning(
@@ -5746,7 +5748,7 @@ def chunked_merge(
                     "replace the whole body, include the definition line in "
                     "the snippet",
                     replace,
-                    "does not end the function, so it is not the whole one" if only_new_lines
+                    "may lack the end of the function, or be lines to add" if only_new_lines
                     else "restates original lines, so it is a partial edit, not a new body",
                 )
             # Issue #47 remainder: a multi-unit snippet (the target plus a
