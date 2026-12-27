@@ -4,7 +4,7 @@ title: Issue 216 Rust a method is refused because an impl for other parameters o
 column: todo
 status: tasked
 created: 2026-12-27T08:15:29+0100
-updated: 2026-12-27T08:15:29+0100
+updated: 2026-12-27T13:53:26+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix
@@ -30,3 +30,7 @@ GitHub issue Emasoft/fastedit#216.
 ## Approval log
 
 - 2026-12-27T08:15:29+0100 — MANDATE issued by main-agent@fastedit (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
+
+## Findings
+
+- 2026-12-27 — 28 pairs of impl blocks were compared with the Rust compiler. Eight valid ones are refused, see the comment on the issue. Differently written types can be the same type (elided lifetime, path, default parameter, alias), so a comparison as text needs guards.

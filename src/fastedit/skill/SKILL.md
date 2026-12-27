@@ -174,7 +174,7 @@ with a stderr line; past `slot_wait_timeout_s` (600s) it exits 1 — raise limit
 | `another fastedit instance (pid N, running Xs) is editing <path>` | Wait for the holder; the lock self-releases if it dies, then re-run |
 | `file changed on disk since it was read` | A non-fastedit writer changed the file; nothing was written; re-run against current content |
 | `queued too long for a model/heavy slot` | Another fastedit process is holding all slots; wait, or raise `max_model_instances`/`max_heavy_jobs`/`slot_wait_timeout_s` in `~/.fastedit/limits/limits.json` |
-| `parse errors; refusing to write` | The edit introduced new syntax errors; fix the snippet; the file is unchanged |
+| `parse errors; refusing to write` | The edit introduced new syntax errors; fix the snippet, or give lines that are valid only together in one `lines-edit`; the file is unchanged |
 | `Symbol 'x' not found` | Check the name — the error lists available symbols; `fastedit read` shows the map |
 | `contains a keep-marker but the edit cannot be placed deterministically` / `has no definition` | The refusal names the fix (more surrounding unique lines, or the full replacement); or use `--after` to insert |
 | `the merge put the new snippet line ... outside the lines the snippet wrote around it` | The model placed a new line away from your anchors; nothing was written. Target one place with `--lines FROM:TO`, `--replace SYMBOL` or `--replace-literal` |

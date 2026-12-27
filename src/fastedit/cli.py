@@ -1892,12 +1892,20 @@ def _printable(text: object) -> str:
     ).encode(encoding, "backslashreplace").decode(encoding)
 
 
+# A lone brace never passes the parse check, and its partner can stand anywhere.
+_PAIR_HINT = (
+    " When it is valid only together with another change, such as an opening and a closing line, "
+    "give both in one `fastedit lines-edit`."
+)
+
+
 def _apply_insert_after_before(
     path: Path,
     original_code: str,
     original_lines: list[str],
     snippet: str,
     literal: str,
+    language: str | None,
     *,
     occurrence: int | None = None,
     before: bool,
@@ -1947,6 +1955,10 @@ def _apply_insert_after_before(
         result_lines, original_code, line_ending,
         terminated and insert_at == len(original_lines),
     )
+    refusal = _hermetic_write_gate(path, original_code, merged, language)
+    if refusal is not None:
+        _print_edit_refusal(refusal + ("" if merged == original_code else _PAIR_HINT))
+        sys.exit(1)
     _atomic_write(
         path, merged, backups=backups, encoding=encoding, expected_stat=read_stat,
     )
@@ -1992,6 +2004,7 @@ def _apply_lines_delete(
     original_code: str,
     original_lines: list[str],
     lines_spec: str,
+    language: str | None,
     backups,
     encoding: str,
     read_stat,
@@ -2019,6 +2032,13 @@ def _apply_lines_delete(
         )
         sys.exit(1)
     merged = _normalize_merged_eol("".join(result_lines), original_code)
+    refusal = _hermetic_write_gate(path, original_code, merged, language)
+    if refusal is not None:
+        _print_edit_refusal(
+            f"{refusal}{'' if merged == original_code else _PAIR_HINT}\nThe edit targeted:\n"
+            + _describe_target_lines(original_lines, [(start, end)])
+        )
+        sys.exit(1)
     _atomic_write(
         path, merged, backups=backups, encoding=encoding, expected_stat=read_stat,
     )
@@ -2313,7 +2333,7 @@ def _cmd_edit_locked(args):
     if insert_after_lit or insert_before_lit:
         _apply_insert_after_before(
             path, original_code, original_lines, snippet,
-            insert_after_lit or insert_before_lit,
+            insert_after_lit or insert_before_lit, language,
             before=insert_before_lit is not None,
             occurrence=occurrence, indent=indent,
             backups=backups, encoding=encoding, read_stat=read_stat,
@@ -2337,7 +2357,7 @@ def _cmd_edit_locked(args):
         return
     if snippet_free_delete:
         _apply_lines_delete(
-            path, original_code, original_lines, lines_spec,
+            path, original_code, original_lines, lines_spec, language,
             backups=backups, encoding=encoding, read_stat=read_stat,
         )
         return
@@ -2959,6 +2979,7 @@ def _cmd_multi_edit_model_window(args, file_edits_list, backend_merge_fn):
         BackupStore,
         ConcurrentModificationError,
         _atomic_write,
+        encoded_for,
     )
     from .write_gates import (
         _all_chunks_rejected,
@@ -3070,8 +3091,9 @@ def _cmd_multi_edit_model_window(args, file_edits_list, backend_merge_fn):
                 language=detect_language(path),
             )
             _refuse_if_edit_broke_parse(path, original_code, result.merged_code, detect_language(path))
+            encoded_for(path, result.merged_code, encoding)
         except (ValueError, OSError) as e:
-            print(f"Error: {path}: {e}", file=sys.stderr)
+            print(f"Error: {e}" if str(e).startswith(f"{path}: ") else f"Error: {path}: {e}", file=sys.stderr)
             print("Error: no files were modified.", file=sys.stderr)
             sys.exit(1)
         pending.append((path, result.merged_code, len(batch), result, original_hash, read_stat, encoding))
@@ -4357,6 +4379,20 @@ def _indent_columns(value: str) -> int:
 
 
 def main():
+    """Run one command. A write that is refused ends in one line, not in a traceback (issues #218 and #223)."""
+    try:
+        _run_command()
+    except Exception as e:
+        from .io_utils import UnsupportedEncodingError
+        from .mcp.backup import ConcurrentModificationError
+
+        if not isinstance(e, (UnsupportedEncodingError, ConcurrentModificationError)):
+            raise
+        print(f"Error: {e}", file=sys.stderr)
+        sys.exit(1)
+
+
+def _run_command():
     parser = argparse.ArgumentParser(
         prog="fastedit",
         description="FastEdit — AST-aware code editing via CLI",

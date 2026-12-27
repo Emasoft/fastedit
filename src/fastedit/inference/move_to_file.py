@@ -51,7 +51,7 @@ import warnings
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from ..data_gen.ast_analyzer import detect_language
+from ..data_gen.ast_analyzer import detect_language, validate_parse
 from ..io_utils import UnsupportedEncodingError, read_source
 from ..split_join import (
     detect_line_ending,
@@ -1850,6 +1850,19 @@ def _refuse_a_broken_file(symbol: str, source: str, path: Path, before: str, aft
         )
 
 
+def _refuse_a_broken_source(symbol: str, path: Path, before: str, after: str) -> None:
+    """Refuse a move that takes the only statement of a block, as `delete` and `move` do (issue #217)."""
+    language = detect_language(path)
+    if language is None or not validate_parse(before, language):
+        return
+    if validate_parse(after, language) and not (language == "python" and _python_loads(before) and not _python_loads(after)):
+        return
+    raise ValueError(
+        f"{path} would not be valid code without '{symbol}'. No file was changed. When it is the only statement of its "
+        f"class or block, put another one there first, such as `pass` in Python, or move the whole class"
+    )
+
+
 def _extract_span(
     file_path: str, original: str, symbol: str,
 ) -> tuple[list[str], tuple[int, int], list[str]]:
@@ -2378,6 +2391,7 @@ def move_to_file(
     # The target comes first and the source last: whatever stops the writes, the symbol is never lost.
     _refuse_a_lost_class(symbol, src_text, span, to_path, new_to_content, insertion_line)
     _refuse_a_broken_file(symbol, src_text, to_path, dst_text, new_to_content)
+    _refuse_a_broken_source(symbol, from_path, src_text, "".join(remaining_src_lines))
     staged_writes: list[tuple[Path, str, str, os.stat_result]] = [(to_path, new_to_content, dst_encoding, dst_stat)]
 
     for file_str, file_refs in refs_by_file.items():
@@ -2474,11 +2488,14 @@ def move_to_file(
         rewrites.extend(file_rewrites)
 
     staged_writes.append((from_path, "".join(remaining_src_lines), src_encoding, src_stat))
+    from ..mcp.backup import encoded_for
+
+    # All of them before the first write: a refusal of the source would leave the symbol in both files.
     for path, content, encoding, _stat in staged_writes:
         try:
-            content.encode(encoding)
-        except UnicodeEncodeError as e:
-            raise ValueError(f"{path} cannot hold its new text in {encoding}: {e}. No file was changed.") from e
+            encoded_for(path, content, encoding)
+        except UnsupportedEncodingError as e:
+            raise ValueError(f"{e} No file was changed.") from e
 
     # --- Build plan object -----------------------------------------------
     plan = MoveToFilePlan(

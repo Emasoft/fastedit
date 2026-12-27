@@ -673,6 +673,24 @@ def _first_bytes(path: Path) -> bytes | None:
         return None
 
 
+def encoded_for(path: Path, content: str, encoding: str) -> bytes:
+    """The bytes that *content* is written as into *path*. Raises UnsupportedEncodingError when it cannot be written.
+
+    A command that writes several files asks for all of them before it writes the first one (issue #218).
+    """
+    if encoding.endswith("-sig") and content.startswith("\ufeff"):
+        content = content[1:]  # the codec adds the BOM; don't double it
+    try:
+        data = content.encode(encoding)
+    except UnicodeEncodeError as e:
+        raise UnsupportedEncodingError(
+            f"{path}: content cannot be encoded with {encoding!r} ({e}); "
+            f"the file was not modified."
+        ) from e
+    check_coding_line(path, _first_bytes(path), data, encoding)
+    return data
+
+
 def _atomic_write(
     path: Path,
     content: str | bytes,
@@ -750,16 +768,7 @@ def _atomic_write(
     if isinstance(content, bytes):
         data = content
     else:
-        if encoding.endswith("-sig") and content.startswith("\ufeff"):
-            content = content[1:]  # the codec adds the BOM; don't double it
-        try:
-            data = content.encode(encoding)
-        except UnicodeEncodeError as e:
-            raise UnsupportedEncodingError(
-                f"{path}: content cannot be encoded with {encoding!r} ({e}); "
-                f"the file was not modified."
-            ) from e
-        check_coding_line(path, _first_bytes(path), data, encoding)
+        data = encoded_for(path, content, encoding)
     # Only now: a refused text must not take a place in the undo history.
     if backups is not None and path.exists():
         # B22: raw bytes -- the store never decodes, so the backup is
