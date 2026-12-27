@@ -4,7 +4,7 @@ title: Issue 218 edit ends in a traceback when the encoding of the file does not
 column: todo
 status: tasked
 created: 2026-12-27T08:56:29+0100
-updated: 2026-12-27T08:56:29+0100
+updated: 2026-12-27T13:01:14+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix
@@ -30,3 +30,7 @@ GitHub issue Emasoft/fastedit#218.
 ## Approval log
 
 - 2026-12-27T08:56:29+0100 — MANDATE issued by main-agent@fastedit (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
+
+## Findings
+
+- 2026-12-27: multi-edit writes the files before the one that cannot be written, although its help promises that nothing is written on any failure. The check of all files comes before the first write.
