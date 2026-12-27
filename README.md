@@ -215,6 +215,8 @@ fastedit rename-all src/ old_name new_name --dry-run
 fastedit rename-all src/ old_name new_name --only function  # narrow to a definition kind
 
 # Cross-file move — relocate a symbol and rewrite importers automatically
+# No import is added to the two files themselves. For Python, a warning names what the
+# source or the target lacks after the move; other languages are not checked.
 fastedit move-to-file foo src/a.py src/b.py --dry-run
 fastedit move-to-file foo src/a.py src/b.py
 

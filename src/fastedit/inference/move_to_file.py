@@ -76,6 +76,7 @@ from .file_named_imports import (
     nothing_is_left,
     path_for,
 )
+from .missing_names import missing_name_warnings
 from .rename import (
     _run_tldr_references,
     with_files_tldr_misreads,
@@ -2476,6 +2477,10 @@ def move_to_file(
             f"'{symbol}' stands below the #endif of `{block}` in {to_path}. If that is an include guard, move the "
             "function above it, or a second #include defines it twice."
         )
+    plan.warnings.extend(missing_name_warnings(
+        family, from_path, to_path, before=src_text, moved="".join(extracted),
+        source="".join(remaining_src_lines), target=new_to_content,
+    ))
     # Issue 39: a source left with nothing but whitespace is almost always
     # dead now; say so instead of leaving an empty file behind silently.
     if not "".join(remaining_src_lines).strip():

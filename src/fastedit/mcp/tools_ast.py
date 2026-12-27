@@ -552,6 +552,9 @@ async def fast_move_to_file(
     message listing every importer it rewrote + a manual-review tail for
     cases the auto-rewriter can't handle (wildcard imports, re-exports,
     non-standard module specifiers).
+
+    No import is added to the two files. For Python only, a warning names what
+    the source or the target file lacks after the move.
     """
     from ..inference.caller_safety import _find_project_root
     from ..inference.move_to_file import move_to_file

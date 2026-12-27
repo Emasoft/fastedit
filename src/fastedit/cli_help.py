@@ -306,6 +306,8 @@ COMMANDS: tuple[Command, ...] = (
                     "Relocates a symbol to another file and rewrites the imports of every",
                     "consumer it finds. The destination must exist and share the language.",
                     "--dry-run prints the plan without writing.",
+                    "No import is added to the two files. For Python only, a warning names",
+                    "what the source or the target file lacks after the move.",
                 ),
             ),
             Example(
