@@ -4090,6 +4090,37 @@ def _opener_of(body):
     return inner.children[0] if inner is not None and inner.child_count and inner.children[0].type == "{" else None
 
 
+def _body_of(target, source: str, language: str):
+    """The syntax node of the body of the function *target*, or None."""
+    from ..data_gen.ast_analyzer import parse_code
+
+    waiting = [parse_code(normalize_bare_cr_for_ast(source), language).root_node]
+    while waiting:  # Level by level: a decorator can hold a lambda, which has a body too.
+        node = waiting.pop(0)
+        if target.line_start - 1 <= node.start_point[0] and node.end_point[0] <= target.line_end:
+            body = node.child_by_field_name("body") or next((c for c in node.children if c.type in ("function_body", "do_block")), None)
+            if body is not None:
+                return body
+        waiting.extend(c for c in node.children if c.start_point[0] < target.line_end and c.end_point[0] >= target.line_start - 1)
+    return None
+
+
+def _model_reads_the_end(target, source: str, old: str, snippet: str, language: str | None) -> bool:
+    """Whether *snippet* is new lines and the line that closes the function, in Kotlin or Elixir.
+
+    Such lines can be the whole body, or lines to add at its end (issue #210). These two have always asked the merge
+    model, because the first line was found without its brace or ``do``. The other languages do not ask.
+    """
+    *above, end = split_lines(snippet.rstrip()) or [""]
+    if not language or end.strip() != split_lines(old.rstrip())[-1].strip() or any(_is_marker_line(line) for line in above):
+        return False
+    if _body_snippet_restates_original_line(old, "\n".join(above), 0):
+        return False
+    body = _body_of(target, source, language)
+    opener = None if body is None else _opener_of(body)
+    return opener is not None and (opener.type == "do" or opener.parent != body)
+
+
 def _defines_something(target, snippet: str, file_path: str, language: str | None) -> bool:
     """Whether the snippet has a function, a class or a method at its top, or what can be read as one.
 
@@ -4107,19 +4138,12 @@ def _with_new_body(target, original_lines: list[str], body: str, language: str |
     or one line is given for a function whose parameters take several lines. In these last two, lines with the
     right indentation did not remove the old body before, so a guard line meant to stand above it must not do it now.
     """
-    from ..data_gen.ast_analyzer import parse_code
     from .text_match import _leading_token
 
     if not language:
         return None
     source = "".join(original_lines)
-    waiting = [parse_code(normalize_bare_cr_for_ast(source), language).root_node]
-    old = None
-    while waiting and old is None:  # Level by level: a decorator can hold a lambda, which has a body too.
-        node = waiting.pop(0)
-        if target.line_start - 1 <= node.start_point[0] and node.end_point[0] <= target.line_end:
-            old = node.child_by_field_name("body") or next((c for c in node.children if c.type in ("function_body", "do_block")), None)
-        waiting.extend(c for c in node.children if c.start_point[0] < target.line_end and c.end_point[0] >= target.line_start - 1)
+    old = _body_of(target, source, language)
     if old is None:
         return None
     raw = source.encode("utf-8")
@@ -5480,7 +5504,7 @@ def chunked_merge(
             # signature span (0 when no prepend happens). Threaded into
             # deterministic_edit so the span can be pinned as fixed context.
             prepend_signature_lines = 0
-            new_function, only_new_lines = None, False
+            new_function, only_new_lines, model_reads_end = None, False, False
 
             # Auto-preserve signature: when the caller passes replace=<name>
             # and the snippet doesn't contain the target's def/fn/func line,
@@ -5558,6 +5582,9 @@ def chunked_merge(
                     or not _defines_something(target_node, snippet, file_path, language)
                 ):
                     new_function = _with_new_body(target_node, original_lines, snippet, language)
+                model_reads_end = target_node.kind in _FUNCTION_KINDS and _model_reads_the_end(
+                    target_node, original_code, original_func, snippet, language,
+                )
                 snippet = new_function or target_signature_line + snippet
                 prepend_signature_lines = target_signature_line.count("\n")
                 _log.info(
@@ -5587,7 +5614,9 @@ def chunked_merge(
             # text-match can keep an old method beside the new one. It would take the
             # lines of a longer signature, which stand above the new lines now, for
             # anchors of the caller (issue #202).
-            anchors_not_given = new_function is not None or (only_new_lines and prepend_signature_lines > 1)
+            anchors_not_given = (
+                new_function is not None or model_reads_end or (only_new_lines and prepend_signature_lines > 1)
+            )
             edited = None if multi_unit is not None or whole_class or anchors_not_given else deterministic_edit(
                 original_func, snippet,
                 prepend_signature_lines=prepend_signature_lines,
@@ -5739,7 +5768,8 @@ def chunked_merge(
             partial_body_snippet = new_function is None and (
                 prepend_signature_lines > 0
                 and (
-                    (only_new_lines and not target_signature_line.rstrip().endswith("{"))
+                    model_reads_end
+                    or (only_new_lines and not target_signature_line.rstrip().endswith("{"))
                     or _body_snippet_restates_original_line(original_func, snippet, prepend_signature_lines)
                 )
             )
@@ -5750,7 +5780,7 @@ def chunked_merge(
                     "replace the whole body, include the definition line in "
                     "the snippet",
                     replace,
-                    "may lack the end of the function, or be lines to add" if only_new_lines
+                    "may lack the end of the function, or be lines to add" if only_new_lines or model_reads_end
                     else "restates original lines, so it is a partial edit, not a new body",
                 )
             # Issue #47 remainder: a multi-unit snippet (the target plus a
