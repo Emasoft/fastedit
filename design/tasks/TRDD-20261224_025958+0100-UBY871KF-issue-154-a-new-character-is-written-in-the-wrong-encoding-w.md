@@ -4,7 +4,7 @@ title: Issue 154 a new character is written in the wrong encoding when a file ha
 column: dev
 status: tasked
 created: 2026-12-24T02:59:58+0100
-updated: 2026-12-27T02:50:42+0100
+updated: 2026-12-27T08:15:45+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix
@@ -15,6 +15,7 @@ mandated-by: none
 approved: true
 approval-judge: main-agent@fastedit
 approval-datetime: 2026-12-24T02:59:58+0100
+implementation-commits: [6593123, 63b6734]
 ---
 
 # Issue 154 a new character is written in the wrong encoding when a file has a coding line
