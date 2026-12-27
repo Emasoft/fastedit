@@ -5461,7 +5461,7 @@ def chunked_merge(
             # signature span (0 when no prepend happens). Threaded into
             # deterministic_edit so the span can be pinned as fixed context.
             prepend_signature_lines = 0
-            new_function = None
+            new_function, only_new_lines = None, False
 
             # Auto-preserve signature: when the caller passes replace=<name>
             # and the snippet doesn't contain the target's def/fn/func line,
@@ -5526,16 +5526,19 @@ def chunked_merge(
                     target_node.line_start, target_node.line_end,
                     fallback,
                 )
-                if (
+                # No old line and no marker says where these lines go. The text match would take the lines of the
+                # signature, which stand above them now, for anchors of the caller (issue #202).
+                only_new_lines = (
                     target_node.kind in _FUNCTION_KINDS
-                    and (is_indented_body(target_node, head, snippet, file_path, language)
-                         or not _defines_something(target_node, snippet, file_path, language))
                     and not any(_is_marker_line(line) for line in split_lines(snippet))
                     and not _body_snippet_restates_original_line(
                         original_func, target_signature_line + snippet, target_signature_line.count("\n"),
                     )
+                )
+                if only_new_lines and (
+                    is_indented_body(target_node, head, snippet, file_path, language)
+                    or not _defines_something(target_node, snippet, file_path, language)
                 ):
-                    # No old line and no marker says where these lines go, so they are the new body.
                     new_function = _with_new_body(target_node, original_lines, snippet, language)
                 snippet = new_function or target_signature_line + snippet
                 prepend_signature_lines = target_signature_line.count("\n")
@@ -5564,7 +5567,7 @@ def chunked_merge(
             refusals: list[str] = []
             # A class snippet with methods is the whole class (issue #111). The
             # text-match can keep an old method beside the new one.
-            edited = None if multi_unit is not None or whole_class or new_function is not None else deterministic_edit(
+            edited = None if multi_unit is not None or whole_class or only_new_lines else deterministic_edit(
                 original_func, snippet,
                 prepend_signature_lines=prepend_signature_lines,
                 refusals=refusals,
