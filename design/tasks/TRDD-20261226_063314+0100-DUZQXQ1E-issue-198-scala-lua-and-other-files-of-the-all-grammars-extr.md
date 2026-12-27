@@ -4,7 +4,7 @@ title: Issue 198 Scala, Lua and other files of the all-grammars extra are edited
 column: todo
 status: tasked
 created: 2026-12-26T06:33:14+0100
-updated: 2026-12-27T22:56:25+0100
+updated: 2026-12-27T23:31:16+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix
@@ -15,7 +15,7 @@ mandated-by: none
 approved: true
 approval-judge: main-agent@fastedit
 approval-datetime: 2026-12-26T06:33:14+0100
-implementation-commits: [b741412, 4d4dc8d, 2016330]
+implementation-commits: [b741412, 4d4dc8d, 2016330, 955fb2d, 07c13fb]
 ---
 
 # Issue 198 Scala, Lua and other files of the all-grammars extra are edited without their grammar
@@ -58,3 +58,5 @@ No file extension leads to the languages of the extra. Such a file is edited as 
 - 2026-12-27 — The samples are narrow: Perl from macOS, Zig from its own library, HCL from one Terraform module. No .tfvars and no .hcl file was measured, and .pl can also be Prolog.
 - 2026-12-27 — Left out as symbols: Perl packages and subs without a name, Zig constants, error sets, tests and the functions of a type that a function returns, blocks inside of an HCL block.
 - 2026-12-27 — The grammars of Perl and Zig misread some valid code. 7 of 25,780 symbols are refused by name for that, 4 of them had a wrong end.
+- 2026-12-27 — Replaces the entry about 7 of 25,780 symbols: judged by PPI, a parser of its own, 6 of 31,625 Perl subs of macOS had a wrong end. One of them got through 2016330, because the error of the grammar stood below the sub. Now all 6 are refused, with 65 right ones. In Zig 1 wrong symbol of 16,268 is refused, with 38 right ones.
+- 2026-12-27 — Measured again on 955fb2d: 200 of 200 replacements right for Perl, HCL and Zig. Files with a syntax error and names that occur twice are left out there.
