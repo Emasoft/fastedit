@@ -4209,7 +4209,7 @@ def _extract_signature_via_ast(
                 # opener the grammar folds into the signature line (Python's
                 # ``:``, already inside the span) needs no extension.
                 opener = _opener_of(body)
-                if opener is not None and opener.type in ("{", "(", "["):
+                if opener is not None and opener.type in ("{", "(", "[", "do"):
                     end_byte = opener.end_byte
                 # B3: the AST node starts at its first TOKEN — the line's
                 # leading whitespace is not part of the node. Extend the
@@ -5723,20 +5723,23 @@ def chunked_merge(
             # snippet keeps its partial reading: only the validated model
             # path may place it. A body-only snippet restating NO original
             # line is a new body and keeps the TRDD-8M0MXRJO swap.
+            # Without the end of the function it is not complete either. Brackets
+            # show that, but not a missing `end` (issue #207).
             partial_body_snippet = new_function is None and (
                 prepend_signature_lines > 0
-                and _body_snippet_restates_original_line(
+                and (only_new_lines or _body_snippet_restates_original_line(
                     original_func, snippet, prepend_signature_lines,
-                )
+                ))
             )
             if partial_body_snippet:
                 _log.warning(
                     "Direct-swap declined for replace='%s': the body-only "
-                    "snippet restates original lines, so it is a partial "
-                    "edit, not a new body; falling through to the model. To "
+                    "snippet %s; falling through to the model. To "
                     "replace the whole body, include the definition line in "
                     "the snippet",
                     replace,
+                    "does not end the function, so it is not the whole one" if only_new_lines
+                    else "restates original lines, so it is a partial edit, not a new body",
                 )
             # Issue #47 remainder: a multi-unit snippet (the target plus a
             # trailing statement) is not "the complete new symbol" either;
