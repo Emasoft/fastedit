@@ -258,16 +258,20 @@ def is_a_body(target, head: str, snippet: str, file_path: str, language: str | N
     )
 
 
-def _new_name_of_the_function(target, snippet: str, file_path: str, language: str | None) -> str | None:
+def _new_name_of_the_function(target, old: str, snippet: str, file_path: str, language: str | None) -> str | None:
     """The name of the one function that the snippet consists of, when it replaces the function *target* under a new name.
 
+    *old* is its text now. A constant or a test block that holds a function is one too, when both are alike (issue #206).
     None for a snippet with a keep-marker, a second definition or another kind of definition (issue #196).
     None too for a call and a block, ``init(x)`` with ``{ ... }`` below it: a new body of a method can begin like that.
     """
-    if target.kind not in _FUNCTION_KINDS or any(_is_marker_line(line) for line in split_lines(snippet)):
+    if not _holds_function(target.kind, old, language) or any(_is_marker_line(line) for line in split_lines(snippet)):
         return None
     only = _the_one_definition(snippet, file_path, language)
-    return only.name if only is not None and only.kind in _FUNCTION_KINDS and only.name != target.name else None
+    if only is None or only.name == target.name:
+        return None
+    alike = {target.kind, only.kind} <= set(_FUNCTION_KINDS) or target.kind == only.kind
+    return only.name if alike and _holds_function(only.kind, textwrap.dedent(snippet), language) else None
 
 
 def _tokens_declare_insertion_only(
@@ -4528,8 +4532,15 @@ def _what_parts_it(node, lines: list[str], language: str | None) -> tuple | None
 
 def _is_the_same_function(node, lines: list[str], other, other_lines: list[str], language: str | None) -> bool:
     """Whether *node* would define the function *other* a second time (issue #197)."""
-    if node.name != other.name or not {node.kind, other.kind} <= set(_FUNCTION_KINDS):
+    if node.name != other.name:
         return False
+    if not {node.kind, other.kind} <= set(_FUNCTION_KINDS):
+        # A constant is no overload: beside a function or another constant of its name it does not run. A test block,
+        # `it("one", ...)`, holds a function too, and its title may be there twice.
+        return "call" not in (node.kind, other.kind) and all(
+            _holds_function(n.kind, "".join(text[n.line_start - 1:n.line_end]), language)
+            for n, text in ((node, lines), (other, other_lines))
+        )
     one, two = _what_parts_it(node, lines, language), _what_parts_it(other, other_lines, language)
     return one is not None and one == two
 
@@ -5315,7 +5326,7 @@ def chunked_merge(
             )
         ]
         if target_node is not None and extras == [
-            _new_name_of_the_function(target_node, snippet, file_path, language)
+            _new_name_of_the_function(target_node, old, snippet, file_path, language)
         ]:
             extras = []  # One method under a new name, which only parses inside of a class: `private function b()`.
         if extras:
@@ -5486,7 +5497,7 @@ def chunked_merge(
             }
             node_size = target_node.line_end - target_node.line_start + 1
             head = original_lines[func_start] if func_start < len(original_lines) else ""
-            new_name = _new_name_of_the_function(target_node, snippet, file_path, language)
+            new_name = _new_name_of_the_function(target_node, original_func, snippet, file_path, language)
             if (
                 target_node.kind in _SIGNATURE_KINDS
                 and func_start < len(original_lines)
