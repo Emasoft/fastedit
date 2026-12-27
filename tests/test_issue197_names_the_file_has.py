@@ -274,3 +274,59 @@ def test_a_call_and_a_block_do_not_rename_a_method_unasked(indent):
         _replace("library", source, snippet, "a.js", "javascript")
     # `edit` has always read this as the method `init`.
     assert "    init(x)\n    {\n        fresh()\n    }\n" in _replace("edit", source, snippet, "a.js", "javascript")
+
+
+# What stands above the name is no other function, and the lines of the new symbol begin there.
+ABOVE = {
+    "python decorator": ("a.py", "python", "def a():\n    old()\n\n\ndef b():\n    keep()\n", "@cache\n@log(1)\ndef b():\n    fresh()\n"),
+    "python comment and decorator": (
+        "a.py", "python", "def a():\n    old()\n\n\n@cache\ndef b():\n    keep()\n", "# Note.\n@cache\ndef b():\n    fresh()\n"),
+    "java annotation": (
+        "a.java", "java", "class C {\n    int a(int x) {\n        old();\n    }\n\n    int b(int x) {\n        keep();\n    }\n}\n",
+        "    @Override\n    int b(int y) {\n        fresh();\n    }\n"),
+}
+
+
+@both_routes
+@pytest.mark.parametrize("case", ABOVE)
+def test_a_decorator_does_not_hide_the_name(route, case):
+    name, language, source, snippet = ABOVE[case]
+    with pytest.raises(ValueError, match="'b', which the file has at line .* already"):
+        _replace(route, source, snippet, name, language)
+
+
+@both_routes
+def test_a_second_overload_is_written(route):
+    source = "def a():\n    old()\n\n\n@overload\ndef b(): ...\n"
+    snippet = "@overload\ndef b(v):\n    fresh()\n"
+    assert _replace(route, source, snippet, "a.py", "python") == source.replace("def a():\n    old()\n", snippet)
+
+
+# The function in the file, the one in the snippet, and whether Swift takes both.
+SWIFT = [
+    ("b(_ x: Int)", "b(_ y: Int)", False), ("b(at x: Int)", "b(at y: Int)", False), ("b(x: Int)", "b(x y: Int)", False),
+    ("b(x: Int)", "b(x: Int = 2)", False), ("b(x: [Int] = [1, 2])", "b(x: [Int] = [3, 4])", False),
+    ("b(x: Int, y: Int)", "b(x:Int,y:Int)", False),
+    ("b(x: Int)", "b(x: Int) throws", False), ("b(x: Int)", "b(x: Int) async", True),
+    ("b(at x: Int)", "b(to x: Int)", True), ("b(_ x: Int)", "b(_ x: String)", True), ("b(_ x: Int)", "b(_ x: inout Int)", True),
+    ("b(_ x: Int) -> Int", "b(_ x: Int) -> String", True), ("b(x: Int)", "b(x: Int, y: Int)", True),
+]
+
+
+@both_routes
+@pytest.mark.parametrize(("old", "new", "both"), SWIFT)
+def test_swift_tells_functions_apart_by_labels_and_types(route, old, new, both):
+    source = f"func a() {{\n    old()\n}}\n\nfunc {old} {{\n    keep()\n}}\n"
+    snippet = f"func {new} {{\n    fresh()\n}}\n"
+    if both:
+        assert _replace(route, source, snippet, "a.swift", "swift") == source.replace("func a() {\n    old()\n}\n", snippet)
+    else:
+        with pytest.raises(ValueError, match="'b', which the file has at line 5 already"):
+            _replace(route, source, snippet, "a.swift", "swift")
+
+
+def test_an_attribute_of_a_swift_type_is_no_other_function():
+    """Only `edit`: the library refuses a closure as a parameter for another reason."""
+    source = "func a() {\n    old()\n}\n\nfunc b(_ f: () -> Void) {\n    keep()\n}\n"
+    with pytest.raises(ValueError, match="'b', which the file has at line 5 already"):
+        _replace("edit", source, "func b(_ f: @escaping () -> Void) {\n    fresh()\n}\n", "a.swift", "swift")

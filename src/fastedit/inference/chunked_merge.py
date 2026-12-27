@@ -4377,9 +4377,9 @@ def _leaves_lines_out(original: str, snippet: str) -> bool:
 
 
 # Languages where functions of one name with other parameters stand side by side, as overloads or clauses, and how a
-# parameter is written there: the type first, the name first, or a pattern or label that counts itself.
+# parameter is written there: the type first, the name first, a label that counts before the name, or a pattern.
 _OVERLOADS = {
-    "java": "type", "c_sharp": "type", "cpp": "type", "kotlin": "name", "scala": "name", "swift": "whole", "elixir": "whole",
+    "java": "type", "c_sharp": "type", "cpp": "type", "kotlin": "name", "scala": "name", "swift": "label", "elixir": "pattern",
 }
 # Languages where a function of the type may have the name of one of its objects.
 _STATIC_IS_ANOTHER = frozenset({"javascript", "typescript", "tsx", "swift"})
@@ -4400,6 +4400,11 @@ def _in_brackets(text: str) -> tuple[str, str]:
     return text[1:], ""
 
 
+def _plain_type(text: str) -> str:
+    """A type without the spaces and attributes that do not make it another one: ``[Int : Int]``, ``@escaping``."""
+    return re.sub(r"\s*([^\w\s])\s*", r"\1", " ".join(re.sub(r"@\w+", "", text).split()))
+
+
 def _parameter_types(parameters: str, written: str) -> list[str]:
     """The parameters without their names and defaults, where these do not count."""
     parts, depth, start = [], 0, 0
@@ -4409,15 +4414,17 @@ def _parameter_types(parameters: str, written: str) -> list[str]:
             parts.append(parameters[start:at].strip())
             start = at + 1
     parts = [part for part in parts if part]
-    if written == "whole":
+    if written == "pattern":
         return parts
-    if written == "name":
-        return [part.partition(":")[2].partition("=")[0].strip() for part in parts]
+    if written in ("name", "label"):
+        split = [part.partition(":") for part in parts]
+        labels = [names.split()[0] if written == "label" and names.split() else "" for names, _colon, _type in split]
+        return [f"{label}:{_plain_type(kind.partition('=')[0])}" for label, (_names, _colon, kind) in zip(labels, split, strict=True)]
     types = []
     for part in parts:
         part = part.partition("=")[0].strip()
         named = re.match(r"(.*[\s&*>\]])(\w+)$", part)
-        types.append(" ".join((named[1] if named and named[2] not in _TYPE_WORDS else part).split()))
+        types.append(_plain_type(named[1] if named and named[2] not in _TYPE_WORDS else part))
     return types
 
 
@@ -4460,8 +4467,14 @@ def _what_parts_it(node, lines: list[str], language: str | None) -> tuple | None
         return owner, kind
     generic, _, rest = behind.partition("(")
     parameters, rest = _in_brackets("(" + rest)
-    qualifiers = [word for word in rest.partition("{")[0].split() if word in ("const", "volatile", "&", "&&")] if language == "cpp" else []
-    return owner, kind, generic.count(","), _parameter_types(parameters, _OVERLOADS[language]), qualifiers
+    words = rest.partition("{")[0].split()
+    if language == "cpp":
+        behind = [word for word in words if word in ("const", "volatile", "&", "&&")]
+    elif language == "swift":  # Another type of the result, `async` or another `where` is another function, `throws` is not.
+        behind = _plain_type(" ".join(word for word in words if not re.match("(re)?throws", word)))
+    else:
+        behind = None
+    return owner, kind, generic.count(","), _parameter_types(parameters, _OVERLOADS[language]), behind
 
 
 def _is_the_same_function(node, lines: list[str], other, other_lines: list[str], language: str | None) -> bool:
@@ -4521,7 +4534,8 @@ def _refuse_symbol_the_file_has(
         if line.strip() and (spec is not None or not line.lstrip().startswith(_ABOVE_A_DEFINITION))
     ), 0)
     own = next((n for n in held if n.name == target.name), None) or next(
-        (n for n in held if n.line_start == top), None,
+        # The lines of a decorated function begin at its decorator, above the top.
+        (n for n in held if n.line_start <= top <= n.line_end), None,
     )
     inside = {n.name for n in nodes if target.line_start < n.line_start <= target.line_end}
     if own is not None and own.name != target.name and own.name in inside:
