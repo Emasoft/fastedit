@@ -4,7 +4,7 @@ title: Issue 198 Scala, Lua and other files of the all-grammars extra are edited
 column: todo
 status: tasked
 created: 2026-12-26T06:33:14+0100
-updated: 2026-12-26T06:33:14+0100
+updated: 2026-12-27T21:05:47+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix
@@ -32,3 +32,23 @@ No file extension leads to the languages of the extra. Such a file is edited as 
 ## Approval log
 
 - 2026-12-26T06:33:14+0100 — MANDATE issued by main-agent@fastedit (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
+
+## Plan
+
+- 2026-12-27 — One commit per step. Part 1: Scala (.scala .sc .sbt), Lua (.lua) and GraphQL (.graphql .graphqls .gql) get their grammar when it is installed. fastedit knows their symbols already.
+- Without the grammar the file is edited as text, as before, and the answer of the command line and of the MCP tools says that the syntax was not checked and names the extra.
+- Then one step each: Perl, Zig, HCL, Nix, Julia, Make. Each step says which definitions are symbols, where they end, and which forms are left out. Julia has no name field, so it needs a function that finds the name. The node of a Make rule can hold the rules below it, so its end has to be defined first. The file names Makefile and GNUmakefile belong to Make.
+- Svelte gets the syntax check only. The functions in its script would need a second grammar.
+- Not changed: the hook that blocks the built-in Edit tool, and the files that a rename searches.
+
+## Pass values, set before the measurement
+
+- Whole replacement of a symbol, 100 random edits per language on real files, by the real route of the command: every line outside of the symbol stays byte for byte, in all of them.
+- At least 90 of the 100 are written without the merge model. The rest is refused or goes to the model, and none is written wrong.
+- Files that a grammar reads without an error: at most 2 of 100 valid edits are refused by the syntax check.
+
+## Findings
+
+- 2026-12-27 — Real files read without an error: Lua 60 of 60, Perl 60 of 60, Zig 57 of 60, Make 28 of 34, Scala 61 of 61, Julia 78 of 80, Svelte 24 of 24, GraphQL 9 of 10, HCL 63 of 63, Nix 147 of 150.
+- 2026-12-27 — With the real command, replacing a commented Scala or Lua function wrote the old and the new line, exit code 0. A GraphQL type was refused, because its end was not known.
+- 2026-12-27 — The decision not to detect these files, and its test in test_grammar_resolver.py, are changed on purpose: they lead to the wrong edits above.
