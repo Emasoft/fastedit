@@ -253,10 +253,16 @@ def _refuse_without_an_answer(failure: str) -> None:
         raise ValueError(f"the names in the snippet come from `tldr`, and {failure}")
 
 
+# `tldr` takes the type of a closure in Swift, `() -> Void`, for a function with the name of its result (issue #204).
+_FUNCTION_TYPE = re.compile(r"\(.*->")
+
+
 def _snippet_structure(path: str) -> dict | None:
     """What ``tldr structure`` says about a snippet in the file *path*; None when that has no answer for it."""
     data, failure = ask_tldr("structure", path, "--format", "compact")
     _refuse_without_an_answer(failure)
+    for file in (data or {}).get("files", []):
+        file["definitions"] = [d for d in file.get("definitions", []) if not _FUNCTION_TYPE.match(d.get("signature") or "")]
     return data
 
 
