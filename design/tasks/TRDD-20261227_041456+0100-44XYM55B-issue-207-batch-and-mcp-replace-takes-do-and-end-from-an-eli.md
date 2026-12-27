@@ -4,7 +4,7 @@ title: Issue 207 batch and MCP replace takes do and end from an Elixir function 
 column: dev
 status: tasked
 created: 2026-12-27T04:14:56+0100
-updated: 2026-12-27T04:16:52+0100
+updated: 2026-12-27T06:10:03+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix
@@ -15,6 +15,7 @@ mandated-by: none
 approved: true
 approval-judge: main-agent@fastedit
 approval-datetime: 2026-12-27T04:14:56+0100
+implementation-commits: [fe478e1, 6a665f3]
 ---
 
 # Issue 207 batch and MCP replace takes do and end from an Elixir function when only its new body is given
