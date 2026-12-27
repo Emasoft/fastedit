@@ -1,10 +1,10 @@
 ---
 trdd-id: YZYX9IM2
 title: A new function body without a marker in languages that close a function with a brace or end
-column: todo
-status: tasked
+column: complete
+status: archived
 created: 2026-12-27T03:03:22+0100
-updated: 2026-12-27T20:26:45+0100
+updated: 2026-12-27T21:11:20+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: feature
@@ -25,12 +25,14 @@ Split from issue 201. In the library a snippet that is only a new body, with no 
 ## Approval log
 
 - 2026-12-27T03:03:22+0100 — MANDATE issued by main-agent@fastedit (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
+- 2026-12-27 — Result: merged with pull request 226 (1998c08). Full suite on 26df68b: 6,371 passed, 0 failed. The examples were checked on main.
+- 2026-12-27T21:11:20+0100 — COMPLETE by main-agent@fastedit. Merged with pull request 226, full suite green, examples checked on main.
 
 ## Acceptance checklist
 
 - [x] The real model was asked for such a snippet in at least three of these languages, and its answers are written down.
-- [ ] The default is decided on these answers, and the tool description says the same as the code.
-- [ ] When the default changes, a test shows the note about the removed lines, and the full suite is green.
+- [x] The default is decided on these answers, and the tool description says the same as the code.
+- [x] When the default changes, a test shows the note about the removed lines, and the full suite is green.
 
 ## Findings
 
