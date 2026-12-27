@@ -196,3 +196,10 @@ def test_real_mcp_tools_carry_the_note(tmp_path, monkeypatch, missing):
         assert not said.startswith(("Error", "Refused")), said
         assert ("a.lua was not checked" in said) is missing
     assert "function z()" not in path.read_text()
+
+
+def test_a_markdown_section_in_a_list_item_leaves_the_next_heading(run):
+    """Its syntax node ends in the line of that heading too, so `delete` took both."""
+    text = "# Top\n\n- item\n    # One\n    # Two\n    text\n"
+    code, now, _said = run("a.md", text, "delete", "One", "--force")
+    assert (code, now) == (0, text.replace("    # One\n", ""))
