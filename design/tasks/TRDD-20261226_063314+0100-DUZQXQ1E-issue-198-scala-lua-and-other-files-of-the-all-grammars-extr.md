@@ -4,7 +4,7 @@ title: Issue 198 Scala, Lua and other files of the all-grammars extra are edited
 column: todo
 status: tasked
 created: 2026-12-26T06:33:14+0100
-updated: 2026-12-27T23:31:16+0100
+updated: 2026-12-28T00:11:34+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix
@@ -15,7 +15,7 @@ mandated-by: none
 approved: true
 approval-judge: main-agent@fastedit
 approval-datetime: 2026-12-26T06:33:14+0100
-implementation-commits: [b741412, 4d4dc8d, 2016330, 955fb2d, 07c13fb]
+implementation-commits: [b741412, 4d4dc8d, 2016330, 955fb2d, 07c13fb, 41eaa0e, a443c46, e058de6, 9c0acaf, 34089c0]
 ---
 
 # Issue 198 Scala, Lua and other files of the all-grammars extra are edited without their grammar
@@ -60,3 +60,7 @@ No file extension leads to the languages of the extra. Such a file is edited as 
 - 2026-12-27 — The grammars of Perl and Zig misread some valid code. 7 of 25,780 symbols are refused by name for that, 4 of them had a wrong end.
 - 2026-12-27 — Replaces the entry about 7 of 25,780 symbols: judged by PPI, a parser of its own, 6 of 31,625 Perl subs of macOS had a wrong end. One of them got through 2016330, because the error of the grammar stood below the sub. Now all 6 are refused, with 65 right ones. In Zig 1 wrong symbol of 16,268 is refused, with 38 right ones.
 - 2026-12-27 — Measured again on 955fb2d: 200 of 200 replacements right for Perl, HCL and Zig. Files with a syntax error and names that occur twice are left out there.
+- 2026-12-28 — Nix is e058de6, Julia 9c0acaf, Make and Svelte 34089c0. Replacements right without the model: Nix 400 of 400, Julia 200 of 200, Make 213 of 213. None written wrong in any of the ten languages.
+- 2026-12-28 — In Julia 47 percent of the symbols of the samples share their name, because a function is defined for several types. They are refused with their lines. In Make all 53 wrong ends of the parser are refused, and no right one.
+- 2026-12-28 — Left out: Julia modules, callable objects and generated names, Make rules with several targets, variables and define, the functions of a Svelte file.
+- 2026-12-28 — The Nix grammar misreads 63 of 765 files of nixos-hardware, and the Make grammar 18 of 99. fastedit does not check the syntax there, as for each file that had an error before.
