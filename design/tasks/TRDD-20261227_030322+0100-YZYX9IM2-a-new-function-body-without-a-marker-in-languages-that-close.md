@@ -4,7 +4,7 @@ title: A new function body without a marker in languages that close a function w
 column: todo
 status: tasked
 created: 2026-12-27T03:03:22+0100
-updated: 2026-12-27T10:44:26+0100
+updated: 2026-12-27T13:53:24+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: feature
@@ -38,3 +38,4 @@ Split from issue 201. In the library a snippet that is only a new body, with no 
 - 2026-12-27 — So the prototype that always replaces the body would be wrong for a guard line. A better rule: when the answer of the model is the function with the new body, as the prototype composes it, write that and give the note about the removed lines. The model decides, and the composed text checks it. An answer with other changes is refused as before.
 - 2026-12-27 — More answers of the real model. Elixir: a guard line is put above the old body and written; a whole body and a case block are refused after two answers, the file stays as it was. Python, asked directly because the code does not ask: if not x with a return is put above the old body, the single line guard() replaces the whole body. The exact Kotlin example of issue 201 comes back with invented functions. So the model alone is no safe judge of a one-line call either; the composed text has to check it, and the note about removed lines stays needed.
 - 2026-12-27 — Decided and built in 0535c72: the model decides, the composed function is written, and the parser keeps three kinds of snippet from ever replacing the body. The real model, asked once per case, kept the old body for all 12 additions in realistic functions (one refused) and wrote 16 of 18 whole bodies; the other two left the file unchanged.
+- 2026-12-27 — Merged with pull request 224. Box 2 stays open: the MCP tool text promises a note about the old lines that are gone, and no note comes when only one old line was replaced. The corrected text is a draft for the next pull request.

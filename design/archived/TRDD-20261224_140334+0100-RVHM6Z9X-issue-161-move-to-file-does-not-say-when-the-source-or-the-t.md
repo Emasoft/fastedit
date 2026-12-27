@@ -1,10 +1,10 @@
 ---
 trdd-id: RVHM6Z9X
 title: Issue 161 move-to-file does not say when the source or the target file lacks a name after the move
-column: todo
-status: tasked
+column: complete
+status: archived
 created: 2026-12-24T14:03:34+0100
-updated: 2026-12-27T10:44:18+0100
+updated: 2026-12-27T13:53:00+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix
@@ -28,10 +28,12 @@ Three cases in Python that end in a NameError after the move, exit code 0 and no
 - the moved function uses an import of the source.
 
 ## Acceptance checklist
-- [ ] Each of the three cases runs after the move, or the answer names the missing name and the file, on the command line and through the MCP tool.
-- [ ] A test fails on the code before the change and passes after it. Languages besides Python were tried or are named as a limit.
-- [ ] The full suite is green and the issue is closed by its own pull request.
+- [x] Each of the three cases runs after the move, or the answer names the missing name and the file, on the command line and through the MCP tool.
+- [x] A test fails on the code before the change and passes after it. Languages besides Python were tried or are named as a limit.
+- [x] The full suite is green and the issue is closed by its own pull request.
 
 ## Approval log
 
 - 2026-12-24T14:03:34+0100 — MANDATE issued by main-agent@fastedit (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
+- 2026-12-27 — Result: merged with pull request 224 (5f8b9e5). Full suite on bfb164f: 6,324 passed, 0 failed. The examples of the issue were checked on main.
+- 2026-12-27T13:53:00+0100 — COMPLETE by main-agent@fastedit. Merged with pull request 224, full suite green, examples checked on main.
