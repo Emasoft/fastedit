@@ -5545,8 +5545,7 @@ def chunked_merge(
                     target_node.line_start, target_node.line_end,
                     fallback,
                 )
-                # No old line and no marker says where these lines go. The text match would take the lines of the
-                # signature, which stand above them now, for anchors of the caller (issue #202).
+                # No old line and no marker says where these lines go.
                 only_new_lines = (
                     target_node.kind in _FUNCTION_KINDS
                     and not any(_is_marker_line(line) for line in split_lines(snippet))
@@ -5585,8 +5584,11 @@ def chunked_merge(
             )
             refusals: list[str] = []
             # A class snippet with methods is the whole class (issue #111). The
-            # text-match can keep an old method beside the new one.
-            edited = None if multi_unit is not None or whole_class or only_new_lines else deterministic_edit(
+            # text-match can keep an old method beside the new one. It would take the
+            # lines of a longer signature, which stand above the new lines now, for
+            # anchors of the caller (issue #202).
+            anchors_not_given = new_function is not None or (only_new_lines and prepend_signature_lines > 1)
+            edited = None if multi_unit is not None or whole_class or anchors_not_given else deterministic_edit(
                 original_func, snippet,
                 prepend_signature_lines=prepend_signature_lines,
                 refusals=refusals,

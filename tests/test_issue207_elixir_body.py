@@ -71,3 +71,10 @@ def test_a_body_with_its_closing_brace_needs_no_model(language, body):
 
     with pytest.raises(ValueError, match="asked"):
         chunked_merge(source, body, name, model, language=language, replace="a")
+
+
+def test_lines_above_the_closing_brace_do_not_remove_the_old_body():
+    """The closing brace is a line of the old function too, so the new line can be meant to stand above it."""
+    source = "class C {\n    int a(int x) {\n        old(x);\n        two(x);\n    }\n}\n"
+    merged = chunked_merge(source, "        fresh(x);\n    }\n", "A.java", None, language="java", replace="a").merged_code
+    assert merged == source.replace("        two(x);\n", "        two(x);\n        fresh(x);\n")
