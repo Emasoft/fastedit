@@ -5,6 +5,7 @@ All notable changes to FastEdit are documented in this file. Format: [Keep a Cha
 ## Unreleased
 
 ### Fixed
+- **The limit on big-file edits inside one MCP server (#116):** `max_heavy_jobs` counted by thread, and the server asks for the slots of several edits on one thread, so with a limit of 1 up to four big files were edited at once. Each edit now has a slot of its own. A call that is cancelled while it waits takes none, and the slot of a cancelled edit is free once its merge has ended.
 - **A name that the file already has (#197):** `edit --replace a` with one function `b` is a rename of `a`. When the file had a `b` already, both were there afterwards, with exit code 0; when `b` stood inside `a`, the rest of `a` was gone. Both are refused now, and the message names the other place. In Rust, PHP, Kotlin and Swift such an inner function kept its old lines beside the new ones; that is refused too. Two functions that may share a name still do: overloads, Go methods of different receivers, a property and its setter, a static method in JavaScript, TypeScript and Swift, and functions under `#[cfg]`. Another visibility, `async`, `export` or any other decorator does not make a second function.
   - A body that only looks like the definition no longer replaces the function: `  const a = compute();` or `    class a:` in the function `a`, and `fresh();` or `if (x) { ... }` for a JavaScript or TypeScript method.
 - **A complete function under a new name no longer needs the merge model in the MCP tools, `batch-edit` and `multi-edit` (#196),** as with `edit`.

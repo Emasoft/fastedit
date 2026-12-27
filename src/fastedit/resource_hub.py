@@ -61,12 +61,14 @@ WINDOWS
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import json
 import os
 import sys
 import threading
 import time
+from collections.abc import Generator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Self
@@ -448,12 +450,13 @@ def _write_state(kind: str, slot: int, file: str | None) -> None:
         pass  # the state file is a courtesy; never fail the acquisition
 
 
-def _try_each_slot(kind: str, count: int) -> SlotLease | None:
+def _try_each_slot(kind: str, count: int, shared: bool = True) -> SlotLease | None:
     """Attempt a non-blocking flock on each slot 0..count-1, in order.
 
     Returns the lease for the first free slot, or None when all are busy.
     A same-process reentrant acquire of an already-held slot is resolved by
-    the registry BEFORE this loop (flock would self-conflict per-fd).
+    the registry BEFORE this loop (flock would self-conflict per-fd). Only a
+    *shared* lease enters the registry, where its thread can take it again.
     """
     for slot in range(count):
         slot_file = _slot_file(kind, slot)
@@ -462,7 +465,8 @@ def _try_each_slot(kind: str, count: int) -> SlotLease | None:
         except OSError:
             continue  # held by someone (or unusable) — try the next slot
         lease = SlotLease(kind, slot, slot_file, fd)
-        _REGISTRY[(kind, str(slot_file), lease.owner_thread_id)] = lease
+        if shared:
+            _REGISTRY[(kind, str(slot_file), lease.owner_thread_id)] = lease
         _stamp_holder(fd)
         return lease
     return None
@@ -477,41 +481,22 @@ def _status_line(kind: str, count: int, waited: float, pids: list[int]) -> str:
     )
 
 
-def acquire_slot(kind: str, file: str | None = None, *, reentrant: bool = True) -> SlotLease:
-    """Acquire one slot of *kind*, queueing (polling) when all are busy.
+def _queue_for_slot(kind: str, file: str | None, shared: bool = True) -> Generator[None, None, SlotLease]:
+    """Try every slot of *kind* until one is free, and return its lease.
 
-    Non-blocking first pass over every slot; when all are held, print the
-    one-line queue status to stderr and poll every 0.5 s — re-attempting
-    each slot in order and refreshing the holder pids — until a slot frees
-    or ``slot_wait_timeout_s`` elapses (→ :class:`SlotWaitTimeout`, loud).
-    Reentrant per process for the SAME slot file via the registry.
-
-    *file* is recorded in the state file for observability (the target
-    path of the edit that took the slot).
-
-    With ``reentrant=False`` a slot that this thread already holds is not
-    shared but waited for. A pool runs unrelated work on the same thread, so
-    there the thread does not tell whose slot it is.
+    Each ``yield`` is one poll interval that the caller lets pass in its own
+    way. Nothing is held at a ``yield``, so a caller can leave the queue there.
     """
     count = (
         load_limits().max_model_instances
         if kind == _MODEL
         else load_limits().max_heavy_jobs
     )
-    # Reentrancy belongs to the acquiring thread only. A different thread
-    # must acquire another kernel slot (or wait), even in the same process.
-    owner_thread_id = threading.get_ident()
-    with _REGISTRY_LOCK:
-        for (held_kind, _path, held_thread_id), lease in _REGISTRY.items():
-            if reentrant and held_kind == kind and held_thread_id == owner_thread_id:
-                lease._depth += 1
-                return lease
-
     deadline = time.monotonic() + load_limits().slot_wait_timeout_s
     waited = 0.0
     announced = False
     while True:
-        lease = _try_each_slot(kind, count)
+        lease = _try_each_slot(kind, count, shared)
         if lease is not None:
             _write_state(kind, lease.slot, file)
             return lease
@@ -532,7 +517,7 @@ def acquire_slot(kind: str, file: str | None = None, *, reentrant: bool = True) 
                 f"budget {load_limits().slot_wait_timeout_s:g}s) — try again "
                 f"or raise limits in {limits_file()}."
             )
-        time.sleep(_POLL_INTERVAL_S)
+        yield
         waited += _POLL_INTERVAL_S
         # The queue line repeats at a slow cadence so a long wait stays
         # observable without spamming stderr (the agent/host sees liveness).
@@ -544,6 +529,56 @@ def acquire_slot(kind: str, file: str | None = None, *, reentrant: bool = True) 
                 file=sys.stderr,
                 flush=True,
             )
+
+
+def acquire_slot(kind: str, file: str | None = None, *, reentrant: bool = True) -> SlotLease:
+    """Acquire one slot of *kind*, queueing (polling) when all are busy.
+
+    Non-blocking first pass over every slot; when all are held, print the
+    one-line queue status to stderr and poll every 0.5 s — re-attempting
+    each slot in order and refreshing the holder pids — until a slot frees
+    or ``slot_wait_timeout_s`` elapses (→ :class:`SlotWaitTimeout`, loud).
+    Reentrant per process for the SAME slot file via the registry.
+
+    *file* is recorded in the state file for observability (the target
+    path of the edit that took the slot).
+
+    With ``reentrant=False`` a slot that this thread already holds is not
+    shared but waited for. A pool runs unrelated work on the same thread, so
+    there the thread does not tell whose slot it is.
+    """
+    # Reentrancy belongs to the acquiring thread only. A different thread
+    # must acquire another kernel slot (or wait), even in the same process.
+    owner_thread_id = threading.get_ident()
+    with _REGISTRY_LOCK:
+        for (held_kind, _path, held_thread_id), lease in _REGISTRY.items():
+            if reentrant and held_kind == kind and held_thread_id == owner_thread_id:
+                lease._depth += 1
+                return lease
+
+    queue = _queue_for_slot(kind, file)
+    try:
+        while True:
+            next(queue)
+            time.sleep(_POLL_INTERVAL_S)
+    except StopIteration as done:
+        return done.value
+
+
+async def acquire_slot_async(kind: str, file: str | None = None) -> SlotLease:
+    """A slot of its own for a coroutine, waited for on the event loop (issue #116).
+
+    A thread does not tell whose slot it is: a pool runs other edits on it.
+    And a thread goes on waiting after its call is cancelled, then takes a slot
+    that nobody releases. A cancelled call leaves this queue empty-handed.
+    """
+    queue = _queue_for_slot(kind, file, shared=False)
+    try:
+        while True:
+            next(queue)
+            await asyncio.sleep(_POLL_INTERVAL_S)
+    except StopIteration as done:
+        return done.value
 
 
 @contextlib.contextmanager
