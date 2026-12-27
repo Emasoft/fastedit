@@ -1,10 +1,10 @@
 ---
 trdd-id: VKNL61XC
 title: Issue 196 a complete function under a new name goes to the merge model in the MCP and batch tools
-column: dev
-status: tasked
+column: complete
+status: archived
 created: 2026-12-26T05:08:14+0100
-updated: 2026-12-27T02:50:37+0100
+updated: 2026-12-27T03:12:59+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix
@@ -15,6 +15,7 @@ mandated-by: none
 approved: true
 approval-judge: main-agent@fastedit
 approval-datetime: 2026-12-26T05:08:14+0100
+implementation-commits: [4e48400]
 ---
 
 # Issue 196 a complete function under a new name goes to the merge model in the MCP and batch tools
@@ -27,14 +28,17 @@ Known so far: the cause is not traced. Letting the parser decide whether the sni
 
 Acceptance:
 
-- [ ] One complete definition of the same kind under a new name replaces the old one in the library as with `edit`, in every language with a grammar.
-- [ ] A snippet with keep-markers, several definitions or another kind behaves as before.
-- [ ] Tests cover both routes; the comparison on random edits against main shows no lost lines.
+- [x] One complete definition of the same kind under a new name replaces the old one in the library as with `edit`, in every language with a grammar.
+- [x] A snippet with keep-markers, several definitions or another kind behaves as before.
+- [x] Tests cover both routes; the comparison on random edits against main shows no lost lines.
 
 ## Approval log
 
 - 2026-12-26T05:08:14+0100 — MANDATE issued by main-agent@fastedit (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
 - 2026-12-26T23:02:16+0100 — column → dev by main-agent@fastedit. Work started
+- 2026-12-27 — Result: merged in pull request 203 (e621b4a). batch-edit and multi-edit write the example without a model. Full suite on e2dfaa4 5,810 passed, 0 failed.
+- 2026-12-27 — Scope of the first box: functions and methods in all 15 languages that have them, 12 with random edits and C++, TSX and Elixir with one example each. Two exceptions go another way. A JavaScript method with its brace on the next line goes to the model, because it can be a new body. An arrow function in a const is refused in the library and has its own issue.
+- 2026-12-27T03:12:59+0100 — COMPLETE by main-agent@fastedit. merged in pull request 203, examples checked on main.
 
 ## Findings
 
@@ -43,6 +47,6 @@ Acceptance:
 
 ## Acceptance checklist
 
-- [ ] A complete function under a new name is written without the model in the MCP and batch tools.
-- [ ] A test fails on the code before the change and passes after it.
-- [ ] The full suite is green and the issue is closed by a pull request.
+- [x] A complete function under a new name is written without the model in the MCP and batch tools.
+- [x] A test fails on the code before the change and passes after it.
+- [x] The full suite is green and the issue is closed by a pull request.

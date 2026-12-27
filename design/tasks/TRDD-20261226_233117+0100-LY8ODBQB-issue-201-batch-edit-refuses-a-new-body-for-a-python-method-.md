@@ -1,10 +1,10 @@
 ---
 trdd-id: LY8ODBQB
 title: Issue 201 batch-edit refuses a new body for a Python method or a Kotlin function with a block
-column: todo
+column: dev
 status: tasked
 created: 2026-12-26T23:31:17+0100
-updated: 2026-12-26T23:31:17+0100
+updated: 2026-12-27T03:13:55+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix
