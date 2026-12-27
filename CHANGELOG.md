@@ -5,6 +5,7 @@ All notable changes to FastEdit are documented in this file. Format: [Keep a Cha
 ## Unreleased
 
 ### Fixed
+- **A string that ends on a line of its own (#205):** when a new function is moved to the indentation of the old one, the line with the closing quotes of a multi-line string moved too, and so did a line of the string that begins with a backslash. The added spaces belong to the string, so its value changed, with exit code 0. Such lines stay where they are now.
 - **The coding line of a Python or Ruby file (#154):** a new character such as `é` was written as UTF-8 into an ASCII file that says `# coding: latin-1`, with exit code 0, so Python read two other characters. A file is now read and written in the encoding that its coding line names, also by `create`, `append`, `prepend`, `move-to-file` and the renames. A character that the encoding does not have is refused. A file that is valid UTF-8 with such characters stays UTF-8, also when an outdated coding line says otherwise: Python reads its old and its new characters wrong alike, as before, and no warning says so. `create --content-file` keeps the bytes of the file it reads.
   - **Also refused now:** an edit that changes or removes the coding line of a file with other characters, because the bytes of the other lines would then mean something else; and an edit of a file whose bytes its encoding does not give back, which some files in cp932 have.
   - `move-to-file` converts between two files that both name their encoding. When neither does, a warning says that the same encoding was assumed.
