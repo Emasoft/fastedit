@@ -12,7 +12,7 @@ All notable changes to FastEdit are documented in this file. Format: [Keep a Cha
     - Terraform: the outer blocks, as `aws_vpc.main`, `data.aws_ami.x`, `variable.name` or `locals`.
     - Zig: functions, and types that a constant names (`const S = struct`). No other constants and no tests.
     - Nix: the outermost attributes with their whole path (`services.nginx`), and the names in a `let` above them.
-    - Julia: functions, also `f(x) = 1` and `Base.show`, macros (`@m`) and types. The text right above a function goes with it. Where one name is defined for several types of arguments, the message asks for lines.
+    - Julia: functions, also `f(x) = 1` and `Base.show`, macros (`@m`) and types. The text right above a function goes with it. A new text in the snippet takes its place. Where one name is defined for several types of arguments, the message asks for lines.
     - Make: rules with one target.
     - Svelte: nothing. Only the syntax is checked, because the functions stand in a text of another language.
   - Some of these grammars misread valid code. A Perl sub, a Zig function or a Make rule whose end is doubtful for that reason is refused by its name, and the message asks for lines. So is a Make rule with a conditional right below it.

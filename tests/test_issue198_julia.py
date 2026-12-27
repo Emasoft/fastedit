@@ -97,3 +97,42 @@ def test_functions_of_one_name_are_refused_with_their_lines(run):
 
 def test_a_broken_line_is_refused(run):
     assert run(JULIA, "edit", "--lines", "8:8", "--snippet", "    old(x")[:2] == (1, JULIA)
+
+
+NEW = "function alpha(x::T)::Int where T\n    fresh(x)\nend\n"
+
+
+@pytest.mark.parametrize("doc", ['"""\n    alpha(x)\n\nNew.\n"""\n', '"New."\n'])
+def test_a_new_text_above_a_function_takes_the_place_of_the_old_one(run, doc):
+    old = JULIA[JULIA.index('"""'):JULIA.index('\n"One')]
+    assert run(JULIA, "edit", "--replace", "alpha", "--snippet", doc + NEW)[:2] == (0, JULIA.replace(old, doc + NEW))
+
+
+def test_without_a_new_text_the_old_one_stays(run):
+    old = JULIA[JULIA.index("function alpha"):JULIA.index('\n"One')]
+    assert run(JULIA, "edit", "--replace", "alpha", "--snippet", NEW)[:2] == (0, JULIA.replace(old, NEW))
+
+
+@pytest.mark.parametrize("name", ["Base.push!", "S", "@m"])
+def test_a_definition_without_a_text_gets_one(run, name):
+    start = {"Base.push!": "function Base.push!", "S": "struct S", "@m": "macro m"}[name]
+    whole = JULIA[JULIA.index(start):]
+    whole = whole[:whole.index("\nend\n") + 5]
+    assert run(JULIA, "edit", "--replace", name, "--snippet", '"New."\n' + whole)[:2] == (0, JULIA.replace(whole, '"New."\n' + whole))
+
+
+@pytest.mark.parametrize("definition", [
+    "@inline alpha(x) = {}\n", "Base.@propagate_inbounds function alpha(x)\n    {}\nend\n",
+    "@inline @fastmath function alpha(x)\n    {}\nend\n",
+])
+def test_a_new_text_above_a_function_behind_a_macro(run, definition):
+    before, after = "beta() = 1\n\n", "\ngamma() = 2\n"
+    source = before + '"""\nOld.\n"""\n' + definition.format(1) + after
+    snippet = '"""\nNew.\n"""\n' + definition.format(2)
+    assert run(source, "edit", "--replace", "alpha", "--snippet", snippet)[:2] == (0, before + snippet + after)
+
+
+def test_the_first_definition_of_a_file_gets_a_text(run):
+    snippet = '"New."\nalpha() = 2\n'
+    assert run("alpha() = 1\n\nbeta() = 1\n", "edit", "--replace", "alpha", "--snippet", snippet)[:2] == (
+        0, snippet + "\nbeta() = 1\n")

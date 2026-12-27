@@ -17,7 +17,6 @@ _ATTACHED_NODE_TYPES: dict[str, frozenset[str]] = {
     "javascript": frozenset({"decorator"}),
     "typescript": frozenset({"decorator"}),
     "tsx": frozenset({"decorator"}),
-    "julia": frozenset({"string_literal"}),  # the text right above a definition documents it
 }
 # Nodes around a definition whose first line stands above it: ``template <typename T>``.
 _WRAPPER_NODE_TYPES: dict[str, frozenset[str]] = {"cpp": frozenset({"template_declaration"})}
