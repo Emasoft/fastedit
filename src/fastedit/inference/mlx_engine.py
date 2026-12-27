@@ -420,6 +420,35 @@ class MLXEngine:
             self._prefix_cache.clear()
             self._token_cache.clear()
 
+    def _prefill_cold(self, full_tokens: list[int], original_code: str) -> tuple[list, mx.array]:
+        """Read the whole prompt into a new cache: (cache, logits of the last token).
+
+        Clones for later requests are only kept when those may use them (issue #221).
+        """
+        reuse = getattr(self, "reuse_prompt_cache", False)
+        cache = make_prompt_cache(self.model)
+        prefill_logits, snapshots = _prefill_with_snapshots(
+            self.model, mx.array(full_tokens), cache,
+            kv_bits=self.kv_bits, kv_group_size=self.kv_group_size, keep_snapshots=reuse,
+        )
+        if not reuse:
+            return cache, prefill_logits
+
+        # Save to Level 1 (exact hash): use the snapshot at the largest
+        # boundary <= n_prefix. On Level 1 hit, tokens from that boundary
+        # onward are re-processed (at most snapshot_interval-1 extra tokens,
+        # negligible vs full prefill savings). A prefix that ends before the
+        # first snapshot is not cached, so the next call re-prefills.
+        n_prefix = _get_prefix_boundary(self.tokenizer, original_code)
+        boundary = max((k for k in snapshots if k <= n_prefix), default=None)
+        if boundary is not None:
+            self._prefix_cache[_compute_cache_key(original_code)] = _clone_cache(snapshots[boundary]), boundary
+
+        # Save to Level 2 (token prefix) with block snapshots for
+        # cross-version partial prefix reuse on chained edits.
+        self._token_cache.add(full_tokens, snapshots)
+        return cache, prefill_logits
+
     def merge(
         self,
         original_code: str,
@@ -502,36 +531,8 @@ class MLXEngine:
             )
 
         else:
-            # Level 3: cold path -- full prefill with block snapshots
-            n_prefix = _get_prefix_boundary(self.tokenizer, original_code)
-            cache = make_prompt_cache(self.model)
-
-            # Process full prompt with periodic snapshots for Level 2
-            prefill_logits, snapshots = _prefill_with_snapshots(
-                self.model, mx.array(full_tokens), cache,
-                kv_bits=self.kv_bits, kv_group_size=self.kv_group_size,
-            )
-
-            # Save to Level 1 (exact hash): use the snapshot at the largest
-            # boundary <= n_prefix. On Level 1 hit, tokens from that boundary
-            # onward are re-processed (at most snapshot_interval-1 extra tokens,
-            # negligible vs full prefill savings).
-            prefix_boundaries = sorted(
-                [k for k in snapshots if k <= n_prefix], reverse=True,
-            )
-            if prefix_boundaries:
-                snap_boundary = prefix_boundaries[0]
-                self._prefix_cache[cache_key] = (
-                    _clone_cache(snapshots[snap_boundary]), snap_boundary,
-                )
-            else:
-                # n_prefix is before the first snapshot (very short prefix).
-                # Fall back: cache nothing for Level 1, next call re-prefills.
-                pass
-
-            # Save to Level 2 (token prefix) with block snapshots for
-            # cross-version partial prefix reuse on chained edits.
-            self._token_cache.add(full_tokens, snapshots)
+            # Level 3: cold path -- full prefill
+            cache, prefill_logits = self._prefill_cold(full_tokens, original_code)
 
         # Generate tokens autoregressively from prefill logits
         quantize_fn = functools.partial(
@@ -727,30 +728,8 @@ class MLXEngine:
             )
 
         else:
-            # Level 3: cold path -- full prefill with block snapshots
-            n_prefix = _get_prefix_boundary(self.tokenizer, original_code)
-            cache = make_prompt_cache(self.model)
-
-            # Process full prompt with periodic snapshots for Level 2
-            prefill_logits, snapshots = _prefill_with_snapshots(
-                self.model, mx.array(full_tokens), cache,
-                kv_bits=self.kv_bits, kv_group_size=self.kv_group_size,
-            )
-
-            # Save to Level 1 (exact hash): use nearest snapshot <= n_prefix
-            prefix_boundaries = sorted(
-                [k for k in snapshots if k <= n_prefix], reverse=True,
-            )
-            if prefix_boundaries:
-                snap_boundary = prefix_boundaries[0]
-                self._prefix_cache[cache_key] = (
-                    _clone_cache(snapshots[snap_boundary]), snap_boundary,
-                )
-            else:
-                pass
-
-            # Save to Level 2 (token prefix) with block snapshots
-            self._token_cache.add(full_tokens, snapshots)
+            # Level 3: cold path -- full prefill
+            cache, prefill_logits = self._prefill_cold(full_tokens, original_code)
 
         ttft_ms = (time.perf_counter() - start) * 1000
 

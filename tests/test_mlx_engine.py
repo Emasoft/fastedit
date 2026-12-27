@@ -928,6 +928,34 @@ class TestMLXEngineWithCache:
         assert engine._prefix_cache["stale"] == ([], 0)
         assert engine._token_cache is token_cache
 
+    @pytest.mark.parametrize("method", ["merge", "merge_speculative"])
+    @pytest.mark.parametrize("reuse", [False, True])
+    def test_the_prompt_cache_is_only_copied_for_reuse(self, mlx_mocks, method, reuse):
+        """Issue 221: the copies of a prompt grow with the square of its length, and nothing read them without reuse."""
+        MLXEngine = _import_engine()
+        from fastedit.inference import cache_utils, mlx_engine
+
+        engine = MLXEngine(reuse_prompt_cache=reuse)
+        mlx_mocks["tokenizer"].encode.return_value = list(range(300))
+        eos_id = mlx_mocks["tokenizer"].eos_token_id
+        steps, copies = [], []
+
+        def model(tokens, cache=None):
+            steps.append(_mock_seq_len(tokens))
+            return mlx_mocks["FakeArray"]([[eos_id]])
+
+        def copy(cache):
+            copies.append(cache)
+            return cache
+
+        mlx_mocks["model"].side_effect = model
+        with patch.object(cache_utils, "_clone_cache", copy), patch.object(mlx_engine, "_clone_cache", copy):
+            getattr(engine, method)("code", "edit")
+
+        assert steps[:4] == [128, 128, 43, 1]  # The same steps: the cache is quantized after each one.
+        assert bool(copies) is reuse
+        assert (len(engine._prefix_cache), len(engine._token_cache._entries)) == ((1, 1) if reuse else (0, 0))
+
     def test_merge_auto_and_speculative_begin_request(self, mlx_mocks):
         MLXEngine = _import_engine()
         engine = MLXEngine()

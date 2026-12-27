@@ -134,6 +134,7 @@ def _prefill_with_snapshots(
     kv_bits,
     kv_group_size,
     snapshot_interval: int = 128,
+    keep_snapshots: bool = True,
 ) -> tuple:
     """Process prompt tokens and save cache snapshots at regular intervals.
 
@@ -154,6 +155,10 @@ def _prefill_with_snapshots(
         kv_bits: Number of bits for KV cache quantization (None to skip).
         kv_group_size: Group size for KV cache quantization.
         snapshot_interval: Save a cache clone every N tokens.
+        keep_snapshots: False reads the prompt in the same steps and saves
+            nothing. The clones of one prompt grow with the square of its
+            length: 1 GB at 2,000 tokens (issue #221). The steps stay, because
+            the cache is quantized after each of them.
 
     Returns:
         (logits, snapshots) where logits are from the final token and
@@ -187,7 +192,8 @@ def _prefill_with_snapshots(
         remaining_count -= chunk_size
 
         # Save snapshot at this boundary
-        snapshots[processed] = _clone_cache(cache)
+        if keep_snapshots:
+            snapshots[processed] = _clone_cache(cache)
         mx.clear_cache()
 
     # Process last token and return logits
