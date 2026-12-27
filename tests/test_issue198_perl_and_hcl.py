@@ -120,3 +120,32 @@ def test_a_perl_sub_that_the_grammar_misreads_is_refused_by_its_name(run):
 ])
 def test_only_a_misread_symbol_with_a_doubtful_end_is_refused(name, language, text, known):
     assert {n.name: n.end_known for n in get_ast_map_from_source(text, name, language)} == known
+
+
+def test_the_error_of_a_misread_sub_can_stand_below_it(run):
+    """Shortened from XML::SAX. The `}` in the third text counts as code to the grammar, so the sub ends early, without an error."""
+    text = (
+        "sub build_xml_sax_base {\n"
+        "    my %EVENT_SPEC = (\n"
+        "                     );\n"
+        "    for my $ev (keys %EVENT_SPEC) {\n"
+        "        $code .= <<\"        EOTOPCODE\";\n"
+        "        EOTOPCODE\n"
+        "       for my $h (@{$EVENT_SPEC{$ev}}) {\n"
+        "            $can_string .= <<\"            EOCANBLOCK\";\n"
+        "            EOCANBLOCK\n"
+        "            $aload_string .= <<\"            EOALOADBLOCK\";\n"
+        "                die \\$@;\n"
+        "            }\n"
+        "            EOALOADBLOCK\n"
+        "        }\n"
+        "    }\n"
+        "}\n"
+        "\n"
+        "sub z {\n"
+        "    2;\n"
+        "}\n"
+    )
+    code, now, said = run("a.pm", text, "delete", "build_xml_sax_base", "--force")
+    assert (code, now) == (1, text)
+    assert "cannot tell where the function 'build_xml_sax_base' ends" in said

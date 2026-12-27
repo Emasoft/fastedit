@@ -288,7 +288,7 @@ def get_ast_map_from_source(
             word=definition[0],
             name_line=definition[1],
             owner=_owner_of(node) if parent is None and node is not None else None,
-            end_known=node is None or not (language in _MISREADS_VALID_CODE and node.has_error and _seems_to_end_elsewhere(node, end)),
+            end_known=node is None or not (language in _MISREADS_VALID_CODE and root.has_error and _seems_to_end_elsewhere(node, end)),
         ))
 
     def _seems_to_end_elsewhere(node, end: int) -> bool:
@@ -599,9 +599,9 @@ _FUNCTION_LIKE_NODE_TYPES: dict[str, set[str]] = {
     "zig": {"function_declaration"},
 }
 
-# Languages whose grammar misreads some valid code, so that a definition with an error in it can end far below its last
-# line: 5 of 30,544 subs in the Perl files of macOS, and 1 of 16,268 symbols in the library of Zig. When the lines of
-# such a symbol also look as if it ended elsewhere, it is refused by its name, as one without a known end.
+# Languages whose grammar misreads some valid code, so that a definition can end far from its last line: 6 of 31,625 subs in
+# the Perl files of macOS, and 1 of 16,268 symbols in the library of Zig. The error can stand far below the definition. When
+# a file has one and the lines of a symbol look as if it ended elsewhere, it is refused by its name, as one without a known end.
 _MISREADS_VALID_CODE = frozenset({"perl", "zig"})
 
 # Function-like node types that without a body only announce the function: `sub copy;` in Perl. The definition is the symbol.
