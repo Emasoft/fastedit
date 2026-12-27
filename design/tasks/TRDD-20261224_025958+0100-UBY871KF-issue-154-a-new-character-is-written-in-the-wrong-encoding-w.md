@@ -1,10 +1,10 @@
 ---
 trdd-id: UBY871KF
 title: Issue 154 a new character is written in the wrong encoding when a file has a coding line
-column: todo
+column: dev
 status: tasked
 created: 2026-12-24T02:59:58+0100
-updated: 2026-12-24T02:59:58+0100
+updated: 2026-12-27T02:50:42+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix
