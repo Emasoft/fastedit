@@ -36,7 +36,7 @@ def _without_comments(family: str, lines: list[str]) -> list[str]:
     return [line.strip() for line in text.split("\n")]
 
 
-def nothing_is_left(family: str, lines: list[str], is_import) -> bool:
+def nothing_is_left(family: str, lines: list[str], is_import, file: str) -> bool:
     """Whether *lines*, the source without the moved symbol, give nothing that an importing file could use.
 
     Only blank lines, comments and an include guard count as nothing: a macro, a struct or a variable is
@@ -44,7 +44,7 @@ def nothing_is_left(family: str, lines: list[str], is_import) -> bool:
     gets what it loads. Only in Go it brings nothing to others, and neither does the package line.
     """
     code = _without_comments(family, lines)
-    inside = _inside_guard(code) if family in ("c", "cpp") else None
+    inside = _inside_guard(code, file) if family in ("c", "cpp") else None
     return all(
         not text or (family == "go" and (is_import(family, text) or re.fullmatch(r"package\s+\w+", text)))
         for text in (code if inside is None else inside)
@@ -141,37 +141,64 @@ def _conditions(code: list[str]) -> list[tuple[int, ...]]:
     return result
 
 
-def _is_guarded(code: list[str]) -> bool:
-    """Whether the first line of *code*, C or C++ without blank lines, opens a guard that the last line closes."""
+# What may follow the name of the file in the macro of an include guard. Any other word can make it a setting: T_H_LEVEL.
+_GUARD_WORDS = frozenset({"included", "include", "inc", "guard", "defined"})
+# Before the name these make it a switch that a build sets, such as HAVE_CONFIG_H beside config.h.
+_SWITCH_WORDS = frozenset({"have", "has", "no", "use", "with", "without", "enable", "disable", "need", "want", "max", "min"})
+
+
+def _names_the_file(macro: str, file: str) -> bool:
+    """Whether *macro* is a usual guard of *file*: ``T_H``, ``MY_T_H_`` or ``T_H_INCLUDED`` for t.h."""
+    words = [word for word in macro.lower().split("_") if word]
+    while words and words[-1] in _GUARD_WORDS:
+        words.pop()
+    name = re.sub(r"[\W_]", "", file.lower())
+    return any("".join(words[i:]) == name and _SWITCH_WORDS.isdisjoint(words[:i]) for i in range(len(words)))
+
+
+def _is_guarded(code: list[str], file: str) -> bool:
+    """Whether the first line of *code*, C or C++ without blank lines, opens a guard that the last line closes.
+
+    *file* is the name of the file that has the code.
+    """
     # The whole line has to match: with `&& defined(FEATURE)` behind it, it is more than a guard.
     guard = re.fullmatch(r"#\s*(?:ifndef\s+|if\s*!\s*defined\s*(?:\(\s*|\s))(\w+)\s*\)?", code[0]) if len(code) > 2 else None
-    # With a value it is a default for a macro that a program can set, such as `#define DEBUG 1`.
+    # With a value it can be a default for a macro that a program sets, such as `#define DEBUG 1`. Code put into that
+    # would be gone then. So a value is taken only when the macro has the name of the file (issue #174).
     return bool(
-        guard and re.fullmatch(rf"#\s*define\s+{guard[1]}", code[1])
+        guard and re.fullmatch(rf"#\s*define\s+{guard[1]}" + (r"(?:\s+1)?" if _names_the_file(guard[1], file) else ""), code[1])
         and all(under[:1] == (0,) for under in _conditions(code)[:-1])
     )
 
 
-def _inside_guard(code: list[str]) -> list[str] | None:
+def _inside_guard(code: list[str], file: str) -> list[str] | None:
     """The lines of a C or C++ file without `#pragma once` or the guard around all of it, or None without one."""
     code = [line for line in code if line]
     rest = [line for line in code if not _PRAGMA_ONCE_RE.fullmatch(line)]
-    if _is_guarded(rest):
+    if _is_guarded(rest, file):
         return rest[2:-1]
     return rest if len(rest) < len(code) else None
 
 
-def end_of_guard(lines: list[str]) -> int | None:
+def end_of_guard(lines: list[str], file: str) -> int | None:
     """The 0-based line of the `#endif` that closes the include guard around all of a C or C++ file, if it has one.
 
     None too when a comment that started above ends in that line: a text put there would be part of the comment.
     """
     code = {number: line for number, line in enumerate(_without_comments("c", lines)) if line and not _PRAGMA_ONCE_RE.fullmatch(line)}
-    if not _is_guarded(list(code.values())):
+    if not _is_guarded(list(code.values()), file):
         return None
     end = max(code)
     in_comment = not _without_comments("c", [*lines[:end], "*/"])[-1]  # only an open comment takes the sign away
     return None if in_comment else end
+
+
+def block_around_the_file(lines: list[str], file: str) -> str | None:
+    """The first line of a block around all of a C or C++ file that looks like an include guard but is not taken for one."""
+    code = [line for line in _without_comments("c", lines) if line and not _PRAGMA_ONCE_RE.fullmatch(line)]
+    macro = re.fullmatch(r"#\s*define\s+(\w+)\s+\S.*", code[1]) if len(code) > 2 else None
+    without_value = [code[0], f"#define {macro[1]}", *code[2:]] if macro else []
+    return code[0] if macro and not _is_guarded(code, file) and _is_guarded(without_value, file) else None
 
 
 def find_import_of_target(
@@ -203,7 +230,7 @@ def find_import_of_target(
         if enough or family == "go":
             return True, ""
         others.append(number + 1)
-    if is_c and others and _inside_guard(_without_comments(family, split_lines(target_text))) is None:
+    if is_c and others and _inside_guard(_without_comments(family, split_lines(target_text)), target.name) is None:
         return False, f"line {others[0]} includes the target already, maybe too late or not always, and it has no include guard"
     return False, ""
 

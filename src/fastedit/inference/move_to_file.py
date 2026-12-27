@@ -67,6 +67,7 @@ from .ast_utils import (
     symbol_not_found,
 )
 from .file_named_imports import (
+    block_around_the_file,
     end_of_guard,
     find_import_of_target,
     leads_to,
@@ -2075,7 +2076,7 @@ def _insert_into_destination(
 
     # Issue 165: below the #endif of its include guard, a header would define the symbol twice.
     is_c = to_path.suffix.lower() in _C_EXTS | _CPP_EXTS
-    insert_at = end_of_guard(dst_lines) if after is None and is_c else None
+    insert_at = end_of_guard(dst_lines, to_path.name) if after is None and is_c else None
 
     if after is None and insert_at is None:
         prefix = [line for line in dst_lines if line]  # Issue 39: drop "" lines
@@ -2211,7 +2212,7 @@ def move_to_file(
     # Imports that name the file are found without tldr, by _scan_file_named_imports. But when something is
     # left in the source, only tldr knows which files use the moved symbol (issue #159).
     file_named = family in _FILE_NAMED_IMPORT_FAMILIES
-    something_left = file_named and not nothing_is_left(family, remaining_src_lines, _is_import_line_for)
+    something_left = file_named and not nothing_is_left(family, remaining_src_lines, _is_import_line_for, from_path.name)
     same_folder = from_path.resolve().parent == to_path.resolve().parent
     if family == "go" and not same_folder:  # the calls name the package, whose other files can still be in use
         something_left = True
@@ -2468,6 +2469,12 @@ def move_to_file(
         plan.warnings.append(
             f"'{symbol}' has characters that are not ASCII. {from_path} and {to_path} are not UTF-8 and name no encoding, "
             "so it was assumed that they have the same one."
+        )
+    is_c = to_path.suffix.lower() in _C_EXTS | _CPP_EXTS
+    if after is None and is_c and (block := block_around_the_file(split_lines(dst_text), to_path.name)):
+        plan.warnings.append(
+            f"'{symbol}' stands below the #endif of `{block}` in {to_path}. If that is an include guard, move the "
+            "function above it, or a second #include defines it twice."
         )
     # Issue 39: a source left with nothing but whitespace is almost always
     # dead now; say so instead of leaving an empty file behind silently.
