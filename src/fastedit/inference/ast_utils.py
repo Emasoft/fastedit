@@ -288,7 +288,18 @@ def get_ast_map_from_source(
             word=definition[0],
             name_line=definition[1],
             owner=_owner_of(node) if parent is None and node is not None else None,
+            end_known=node is None or not (language in _MISREADS_VALID_CODE and node.has_error and _seems_to_end_elsewhere(node, end)),
         ))
+
+    def _seems_to_end_elsewhere(node, end: int) -> bool:
+        """Whether the last line of *node* stands deeper than its first one, or one before it as far left.
+
+        A line that goes on with the first one, as `) {` does, does not count.
+        """
+        below = [line for line in source_bytes.split(b"\n")[node.start_point[0] + 1:end] if line.strip()]
+        level = node.start_point[1]
+        at_its_level = [len(line) - len(line.lstrip()) <= level and line.lstrip()[:1] not in b"){" for line in below]
+        return bool(below) and (any(at_its_level[:-1]) or not at_its_level[-1])
 
     def _line_end(node) -> int:
         """1-indexed last line of ``node`` (B3 end-point rule).
@@ -320,6 +331,7 @@ def get_ast_map_from_source(
 
     func_types = _FUNCTION_LIKE_NODE_TYPES.get(language, set())
     class_types = _CLASS_LIKE_NODE_TYPES.get(language, set())
+    named_types = _TYPES_NAMED_BY_A_CONSTANT.get(language, {})
     const_types = _CONST_LIKE_NODE_TYPES.get(language, set())
     format_spec = _FORMAT_SYMBOL_SPECS.get(language)
     call_spec = _CALL_SYMBOL_SPECS.get(language)
@@ -358,7 +370,7 @@ def get_ast_map_from_source(
             _add(
                 name,
                 format_spec.kind_by_node.get(nt, format_spec.kind),
-                start, end, parent_class,
+                start, end, format_spec.owner(node, source_bytes) if format_spec.owner else parent_class,
             )
             if format_spec.recurse:
                 for child in node.children:
@@ -441,7 +453,17 @@ def get_ast_map_from_source(
                 _walk(child, name or _extended_type(node) or parent_class or "")
             return
 
+        held = next((c for c in node.children if c.type in named_types[nt]), None) if nt in named_types else None
+        if held is not None:
+            name = _identifier_text(node)
+            _add(name, "class", node.start_point[0] + 1, _line_end(node), parent_class, node)
+            for child in held.children:
+                _walk(child, name)
+            return
+
         if nt in func_types:
+            if nt in _FUNCTION_NODE_TYPES_WITH_BODY.get(language, ()) and node.child_by_field_name("body") is None:
+                return
             name = _identifier_text(node)
             start = node.start_point[0] + 1
             end = _line_end(node)
@@ -573,6 +595,23 @@ _FUNCTION_LIKE_NODE_TYPES: dict[str, set[str]] = {
     # `replace=` anchor on real definitions.
     "lua": {"function_declaration", "function_definition"},
     "scala": {"function_definition"},
+    "perl": {"subroutine_declaration_statement", "method_declaration_statement"},
+    "zig": {"function_declaration"},
+}
+
+# Languages whose grammar misreads some valid code, so that a definition with an error in it can end far below its last
+# line: 3 of 9,512 subs in the Perl files of macOS, and 1 of 16,268 symbols in the library of Zig. When the lines of
+# such a symbol also look as if it ended elsewhere, it is refused by its name, as one without a known end.
+_MISREADS_VALID_CODE = frozenset({"perl", "zig"})
+
+# Function-like node types that without a body only announce the function: `sub copy;` in Perl. The definition is the symbol.
+_FUNCTION_NODE_TYPES_WITH_BODY: dict[str, set[str]] = {
+    "perl": {"subroutine_declaration_statement", "method_declaration_statement"},
+}
+
+# Types without a name of their own, which the constant that holds them names: `const S = struct { ... };` in Zig.
+_TYPES_NAMED_BY_A_CONSTANT: dict[str, dict[str, frozenset[str]]] = {
+    "zig": {"variable_declaration": frozenset({"struct_declaration", "enum_declaration", "union_declaration", "opaque_declaration"})},
 }
 
 # Class-like tree-sitter node types per language.
@@ -1116,6 +1155,22 @@ def _test_record_name(node, language: str, source_bytes: bytes) -> str:
     return _node_text(name_node, source_bytes) if name_node is not None else ""
 
 
+def _hcl_labels(node, source_bytes: bytes) -> list[str]:
+    """The words of the first line of an HCL block without quotes: ``resource``, ``aws_vpc``, ``main``."""
+    return [_node_text(c, source_bytes).strip('"') for c in node.named_children if c.type in ("identifier", "string_lit")]
+
+
+def _hcl_block_name(node, language: str, source_bytes: bytes) -> str:
+    """The last label of a block, or its type when it has none: ``main`` of ``resource "aws_vpc" "main"``, ``locals``."""
+    return (_hcl_labels(node, source_bytes) or [""])[-1]
+
+
+def _hcl_block_owner(node, source_bytes: bytes) -> str | None:
+    """The words before the name, without ``resource``: ``aws_vpc`` of ``aws_vpc.main``, ``data.aws_ami`` of ``data.aws_ami.x``."""
+    labels = _hcl_labels(node, source_bytes)
+    return ".".join(labels[1:-1] if labels[0] == "resource" else labels[:-1]) or None
+
+
 def _name_field_name(node, language: str, source_bytes: bytes) -> str:
     """Name of a definition node that uses the conventional ``name`` field.
 
@@ -1195,6 +1250,8 @@ class _FormatSymbolSpec:
     separator: str = ""
     # What must stand around a symbol to parse it without its file, each on a line of its own.
     alone: tuple[str, str] = ("", "")
+    # The word before the name of a symbol that nests in nothing: ``aws_vpc`` of the block ``aws_vpc.main``.
+    owner: Callable[..., str | None] | None = None
 
 
 def with_what_follows(snippet: str, original: str, language: str | None) -> str:
@@ -1373,6 +1430,14 @@ _FORMAT_SYMBOL_SPECS: dict[str, _FormatSymbolSpec] = {
         kind="type",
         extract=_name_field_name,
         definition_line_required=True,
+    ),
+    # The blocks of a Terraform file. A block inside of another one is part of that one (issue #198).
+    "hcl": _FormatSymbolSpec(
+        node_types=("block",),
+        kind="block",
+        extract=_hcl_block_name,
+        definition_line_required=True,
+        owner=_hcl_block_owner,
     ),
     # G1b: the two census languages whose grammar quirks G1a bounded (cobol
     # wedges its error recovery; test emits a systematic MISSING-at-EOF
@@ -1953,8 +2018,10 @@ def _matching(name: str, ast_nodes: list[ASTNode]) -> list[ASTNode]:
     """The definitions that *name* stands for. More than one makes it ambiguous."""
     # B3 literal pass: a symbol named exactly `name` wins over every other reading.
     found: dict[tuple[str | None, int, int], ASTNode] = {}
+    names = {node.name for node in ast_nodes}
     for node in ast_nodes:
-        if node.name == name:
+        # A parent that is no symbol itself is a part of the name: `aws_ami.x` is not also `data.aws_ami.x` (issue #198).
+        if node.name == name or (node.parent and node.parent not in names and f"{node.parent}.{node.name}" == name):
             found.setdefault((node.parent, node.line_start, node.line_end), node)
     # The name as it stands comes first: a key can be called `key@top`. Then the `@top` form.
     for path in dict.fromkeys((name, symbol_name(name))):

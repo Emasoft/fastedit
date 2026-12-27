@@ -192,9 +192,9 @@ _LANGUAGE_PACK_MODULES: tuple[str, ...] = (
 # detect_language() promises resolution on a DEFAULT install, so B2 wires
 # only the core-format extensions here. Languages of the optional
 # ``all-grammars`` extra stand in EXTRA_EXTENSION_TO_LANGUAGE when fastedit
-# knows their symbols. The others (perl, julia, zig, svelte, hcl, make, nix,
-# and every pack-only language) have NO extension mapping: they resolve when
-# requested explicitly (``language="perl"``) and raise the typed
+# knows their symbols. The others (julia, svelte, make, nix, and every
+# pack-only language) have NO extension mapping: they resolve when
+# requested explicitly (``language="julia"``) and raise the typed
 # GrammarUnavailableError with a pip hint when the extra is absent.
 EXTENSION_TO_LANGUAGE: dict[str, str] = {
     ".py": "python",
@@ -261,6 +261,12 @@ EXTRA_EXTENSION_TO_LANGUAGE: dict[str, str] = {
     ".graphql": "graphql",
     ".graphqls": "graphql",
     ".gql": "graphql",
+    ".pl": "perl",
+    ".pm": "perl",
+    ".tf": "hcl",
+    ".tfvars": "hcl",
+    ".hcl": "hcl",
+    ".zig": "zig",
 }
 # Files known by their name: ``Dockerfile``, and ``Dockerfile.dev`` by the part before the dot.
 _FILE_NAME_TO_LANGUAGE: dict[str, str] = {"dockerfile": "dockerfile", "containerfile": "dockerfile"}

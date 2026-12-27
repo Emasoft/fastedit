@@ -743,9 +743,9 @@ def test_extensions_without_known_symbols_stay_undetected():
     """Extensions of a language whose symbols fastedit does not know (or that
     has no wheel at all) stay None. These are honest plain-text paths — the
     languages still resolve via get_language() when the all-grammars extra is
-    installed. Scala, Lua and GraphQL are detected with it (issue #198)."""
-    for filename in ("script.pl", "app.jl",
-                     "main.zig", "page.svelte", "infra.hcl",
+    installed. Scala, Lua, GraphQL, Perl, HCL and Zig are detected with it (issue #198)."""
+    for filename in ("app.jl",
+                     "page.svelte",
                      "Makefile.mk", "default.nix", "notes.tex", "cfg.ini",
                      "app.vue"):
         assert detect_language(filename) is None, filename
