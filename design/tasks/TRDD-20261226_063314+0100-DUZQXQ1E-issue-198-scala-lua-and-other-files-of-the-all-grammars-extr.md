@@ -4,7 +4,7 @@ title: Issue 198 Scala, Lua and other files of the all-grammars extra are edited
 column: todo
 status: tasked
 created: 2026-12-26T06:33:14+0100
-updated: 2026-12-27T21:21:32+0100
+updated: 2026-12-27T22:56:25+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix
@@ -15,6 +15,7 @@ mandated-by: none
 approved: true
 approval-judge: main-agent@fastedit
 approval-datetime: 2026-12-26T06:33:14+0100
+implementation-commits: [b741412, 4d4dc8d, 2016330]
 ---
 
 # Issue 198 Scala, Lua and other files of the all-grammars extra are edited without their grammar
@@ -53,3 +54,7 @@ No file extension leads to the languages of the extra. Such a file is edited as 
 - 2026-12-27 — With the real command, replacing a commented Scala or Lua function wrote the old and the new line, exit code 0. A GraphQL type was refused, because its end was not known.
 - 2026-12-27 — The decision not to detect these files, and its test in test_grammar_resolver.py, are changed on purpose: they lead to the wrong edits above.
 - 2026-12-27 — Part 1 measured, draft: right without the model Scala 299 of 300 (three seeds), Lua 100, GraphQL 100, Kotlin as yardstick 100. None written wrong. One Scala edit was refused, to keep a lost member. The first try had 5 of 100 valid Scala edits refused, because a function without braces reached into the next definition; the end of a symbol is corrected for that. GraphQL was measured on one schema only.
+- 2026-12-27 — Part 1 is b741412 and 4d4dc8d, Perl, HCL and Zig are 2016330. Without the model right: Scala, Lua, GraphQL 200 of 200 each, Perl 300 of 300, HCL 200 of 200, Zig 100 of 100. Names that occur twice in a file were left out of this measurement.
+- 2026-12-27 — The samples are narrow: Perl from macOS, Zig from its own library, HCL from one Terraform module. No .tfvars and no .hcl file was measured, and .pl can also be Prolog.
+- 2026-12-27 — Left out as symbols: Perl packages and subs without a name, Zig constants, error sets, tests and the functions of a type that a function returns, blocks inside of an HCL block.
+- 2026-12-27 — The grammars of Perl and Zig misread some valid code. 7 of 25,780 symbols are refused by name for that, 4 of them had a wrong end.
