@@ -4131,6 +4131,8 @@ def _defines_something(target, snippet: str, file_path: str, language: str | Non
 
 
 _EXITS = ("return", "raise", "throw")
+# Ruby can put a condition behind its statement: `return nil if x.nil?`.
+_CONDITIONS_BEHIND = frozenset({"if", "unless", "while", "until", "rescue"})
 # Where the last expression of a function is its value, the nodes that are one for sure. A call can be there for its effect,
 # except in Rust, where a statement ends with a semicolon.
 _LAST_VALUES = {
@@ -4166,12 +4168,16 @@ def _can_be_the_whole_body(target, original_lines: list[str], composed: str, lan
     def words(node) -> str:
         return node.text.decode("utf-8", errors="replace")
 
-    def exits(statement) -> bool:
+    def starts_as_an_exit(statement) -> bool:
         return _leading_token(words(statement)) in _EXITS
 
-    def gives_a_value(statement) -> bool:
+    def has_a_condition_behind(statement) -> bool:
+        # Not Python's `return a if c else b`: that `if` belongs to the value, not to the statement.
+        return any(child.type in _CONDITIONS_BEHIND for child in statement.children[1:])
+
+    def is_a_value(statement) -> bool:
         value = _LAST_VALUES.get(language)
-        return exits(statement) or bool(value and value.match(statement.type))
+        return bool(value and value.match(statement.type))
 
     new = ASTNode(
         name=target.name, kind=target.kind, line_start=target.line_start,
@@ -4182,11 +4188,12 @@ def _can_be_the_whole_body(target, original_lines: list[str], composed: str, lan
     new_ones = _statements_of(new, source, language)
     if not new_ones:
         return False
-    if exits(new_ones[-1]):
+    last = new_ones[-1]
+    if starts_as_an_exit(last) and not has_a_condition_behind(last):
         return True
-    if old_ones and gives_a_value(old_ones[-1]) and not gives_a_value(new_ones[-1]):
+    if old_ones and (starts_as_an_exit(old_ones[-1]) or is_a_value(old_ones[-1])) and not is_a_value(last):
         return False
-    if re.search(rf"\b(?:{'|'.join(_EXITS)})\b", words(new_ones[-1])):
+    if re.search(rf"\b(?:{'|'.join(_EXITS)})\b", words(last)):
         return False
     waiting = list(new_ones[0].children)
     while len(new_ones) == 1 and waiting:  # One statement is a body only when it holds others: `if`, a loop, `case`.

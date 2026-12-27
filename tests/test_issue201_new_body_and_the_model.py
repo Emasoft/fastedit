@@ -75,6 +75,25 @@ def test_a_guard_never_removes_the_old_body(language):
         assert result.merged_code == source
 
 
+@pytest.mark.parametrize("above", [[], ["fresh(x)"]], ids=["alone", "below another line"])
+@pytest.mark.parametrize("guard", [
+    "return nil if x.nil?", "return if x.nil?", "return nil unless x", "return f(x) rescue nil", "return x while y",
+    "raise ArgumentError, 'x' if x.nil?", "raise(ArgumentError) unless x", "raise if x.nil?", "throw :done if x",
+])
+def test_a_ruby_guard_with_its_condition_behind_never_removes_the_old_body(guard, above):
+    result, source, _want, seen = _replace("ruby", ["old(x)", "two(x)"], [*above, guard])
+    assert (result.merged_code, result.note, bool(seen)) == (source, "", True)
+
+
+@pytest.mark.parametrize(("language", "last"), [
+    ("ruby", "return (x if y)"), ("ruby", "return x ? 1 : 2"), ("ruby", "raise ArgumentError, 'if'"),
+    ("python", "return 1 if x else 2"), ("python", "raise ValueError(x) from None"), ("python", "return [y for y in x if y]"),
+])
+def test_an_exit_with_a_condition_in_its_value_can_end_a_whole_body(language, last):
+    result, _source, want, _seen = _replace(language, ["old(x)", "two(x)"], [last])
+    assert result.merged_code == want
+
+
 @pytest.mark.parametrize("language", WITH_RETURN)
 def test_a_body_without_the_return_of_the_old_one_is_no_whole_body(language):
     old, fresh, other = _lines(language)
