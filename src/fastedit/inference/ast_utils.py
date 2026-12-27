@@ -238,6 +238,19 @@ def get_ast_map_from_source(
                 )
         return ""
 
+    def _extended_type(node) -> str:
+        """The type whose methods a definition without a name holds: ``C`` for the Rust ``impl<T> C<T>`` (issue #192).
+
+        The definition itself gets no name, or ``C`` would mean both the struct and the impl.
+        """
+        words = _WORDS_THAT_EXTEND_A_TYPE.get(language, ())
+        extended = node.child_by_field_name("type") if any(c.type in words for c in node.children) else None
+        while extended is not None and extended.type == "generic_type":
+            extended = extended.child_by_field_name("type")
+        if extended is not None and extended.type == "scoped_type_identifier":
+            extended = extended.child_by_field_name("name")
+        return _node_text(extended, source_bytes) if extended is not None and extended.type == "type_identifier" else ""
+
     def _definition(node) -> tuple[str, int | None]:
         """The word before the name of a class, and the line of the name.
 
@@ -413,7 +426,7 @@ def get_ast_map_from_source(
             # get populated with parent=<class name>. What an anonymous
             # `struct { ... } x;` holds belongs to the class around it (issue #120).
             for child in node.children:
-                _walk(child, name or parent_class or "")
+                _walk(child, name or _extended_type(node) or parent_class or "")
             return
 
         if nt in func_types:
