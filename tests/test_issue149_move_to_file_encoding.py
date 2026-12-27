@@ -85,7 +85,7 @@ def test_no_file_is_written_when_a_name_does_not_fit_one_of_them(move):
     files = {"s.rb": b"def a\n  1\nend\n", "\u0142.rb": b"def x\n  2\nend\n", "u.rb": "# \xfcber\nrequire_relative 's'\n".encode("latin-1")}
     for dry_run in (True, False):
         error, result = move(files, dry_run=dry_run)
-        assert "cannot hold its new text in latin-1" in error
+        assert "content cannot be encoded with 'latin-1'" in error
         assert result == files
 
 

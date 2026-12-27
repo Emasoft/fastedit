@@ -2979,6 +2979,7 @@ def _cmd_multi_edit_model_window(args, file_edits_list, backend_merge_fn):
         BackupStore,
         ConcurrentModificationError,
         _atomic_write,
+        encoded_for,
     )
     from .write_gates import (
         _all_chunks_rejected,
@@ -3090,8 +3091,9 @@ def _cmd_multi_edit_model_window(args, file_edits_list, backend_merge_fn):
                 language=detect_language(path),
             )
             _refuse_if_edit_broke_parse(path, original_code, result.merged_code, detect_language(path))
+            encoded_for(path, result.merged_code, encoding)
         except (ValueError, OSError) as e:
-            print(f"Error: {path}: {e}", file=sys.stderr)
+            print(f"Error: {e}" if str(e).startswith(f"{path}: ") else f"Error: {path}: {e}", file=sys.stderr)
             print("Error: no files were modified.", file=sys.stderr)
             sys.exit(1)
         pending.append((path, result.merged_code, len(batch), result, original_hash, read_stat, encoding))
@@ -4377,6 +4379,20 @@ def _indent_columns(value: str) -> int:
 
 
 def main():
+    """Run one command. A write that is refused ends in one line, not in a traceback (issues #218 and #223)."""
+    try:
+        _run_command()
+    except Exception as e:
+        from .io_utils import UnsupportedEncodingError
+        from .mcp.backup import ConcurrentModificationError
+
+        if not isinstance(e, (UnsupportedEncodingError, ConcurrentModificationError)):
+            raise
+        print(f"Error: {e}", file=sys.stderr)
+        sys.exit(1)
+
+
+def _run_command():
     parser = argparse.ArgumentParser(
         prog="fastedit",
         description="FastEdit — AST-aware code editing via CLI",

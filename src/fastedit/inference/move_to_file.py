@@ -2488,11 +2488,14 @@ def move_to_file(
         rewrites.extend(file_rewrites)
 
     staged_writes.append((from_path, "".join(remaining_src_lines), src_encoding, src_stat))
+    from ..mcp.backup import encoded_for
+
+    # All of them before the first write: a refusal of the source would leave the symbol in both files.
     for path, content, encoding, _stat in staged_writes:
         try:
-            content.encode(encoding)
-        except UnicodeEncodeError as e:
-            raise ValueError(f"{path} cannot hold its new text in {encoding}: {e}. No file was changed.") from e
+            encoded_for(path, content, encoding)
+        except UnsupportedEncodingError as e:
+            raise ValueError(f"{e} No file was changed.") from e
 
     # --- Build plan object -----------------------------------------------
     plan = MoveToFilePlan(

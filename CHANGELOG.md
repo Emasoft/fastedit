@@ -5,6 +5,8 @@ All notable changes to FastEdit are documented in this file. Format: [Keep a Cha
 ## Unreleased
 
 ### Fixed
+- **Refused writes (#218, #223):** a new character that the encoding of the file lacks, a changed coding line, and a file that another program changed at the same time ended in a Python traceback in `edit`, `batch-edit`, `multi-edit` or `create`. They end in one line that starts with `Error:` now.
+  - `multi-edit` wrote the files before the one that cannot be written, and `move-to-file` could stop after the target file, so that the function stood in both files. Both check every file before they write the first one.
 - **A class or block without a statement (#217):** `move-to-file` took the only method out of a Python class, and the source file did not load any more, with exit code 0. The move is refused now, as `delete` and `move` refuse it.
 - **Line edits that break the file (#222):** `edit --insert-after`, `--insert-before` and `--lines FROM:TO --delete` wrote a file that no longer parses, with exit code 0. `lines-edit`, `--replace-literal` and `--lines` with a snippet refused the same change. All of them refuse it now. A file that did not parse before can still be edited.
   - **Also refused now:** an opening line alone, to be closed by a second command. Give both lines in one `lines-edit`.
