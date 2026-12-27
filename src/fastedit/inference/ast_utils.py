@@ -284,7 +284,7 @@ def get_ast_map_from_source(
             line_start=start, line_end=end,
             signature="", parent=parent,
             start_col=node.start_point[1] if node is not None else None,
-            end_col=(node.end_point[1] or None) if node is not None else None,
+            end_col=(node.end_point[1] or None) if node is not None and node.end_point[0] + 1 == end else None,
             word=definition[0],
             name_line=definition[1],
             owner=_owner_of(node) if parent is None and node is not None else None,

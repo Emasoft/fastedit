@@ -6,7 +6,7 @@ import pytest
 from fastedit import cli
 from fastedit.data_gen import ast_analyzer
 from fastedit.data_gen.ast_analyzer import detect_language, lacks_its_grammar
-from fastedit.inference.ast_utils import get_ast_map_from_source
+from fastedit.inference.ast_utils import code_behind, get_ast_map_from_source
 from fastedit.inference.merge import MergeResult
 
 FILES = {
@@ -140,6 +140,11 @@ def test_a_scala_function_without_braces_ends_at_its_own_last_line():
 def test_delete_leaves_the_line_below_such_a_function(run, symbol, gone):
     code, now, _said = run("a.scala", WITHOUT_BRACES, "delete", symbol, "--force")
     assert (code, now) == (0, WITHOUT_BRACES.replace(gone, ""))
+
+
+def test_no_line_of_such_a_function_counts_as_code_behind_it():
+    nodes = get_ast_map_from_source(WITHOUT_BRACES, "a.scala", "scala")
+    assert {code_behind(n, WITHOUT_BRACES.splitlines(True)) for n in nodes} == {""}
 
 
 @pytest.mark.parametrize("name", ["a.scala", "a.sc", "a.sbt"])
