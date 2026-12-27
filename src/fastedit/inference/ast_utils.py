@@ -283,7 +283,7 @@ def get_ast_map_from_source(
 
     def _add(
         name: str, kind: str, start: int, end: int, parent: str | None, node=None,
-        definition: tuple[str, int | None] = ("", None),
+        definition: tuple[str, int | None] = ("", None), doubtful: bool = False,
     ) -> None:
         if not name or name == "<anonymous>":
             return
@@ -300,14 +300,16 @@ def get_ast_map_from_source(
             word=definition[0],
             name_line=definition[1],
             owner=_owner_of(node) if parent is None and node is not None else None,
-            end_known=node is None or not (language in _MISREADS_VALID_CODE and root.has_error and _seems_to_end_elsewhere(node, end)),
+            end_known=not doubtful and (node is None or language not in _MISREADS_VALID_CODE or not _is_misread(node, end)),
         ))
 
-    def _seems_to_end_elsewhere(node, end: int) -> bool:
-        """Whether the last line of *node* stands deeper than its first one, or one before it as far left.
+    def _is_misread(node, end: int) -> bool:
+        """Whether the file has an error and the last line of *node* stands deeper than its first one, or one before it as far left.
 
         A line that goes on with the first one, as `) {` does, does not count.
         """
+        if not root.has_error:
+            return False
         below = [line for line in source_bytes.split(b"\n")[node.start_point[0] + 1:end] if line.strip()]
         level = node.start_point[1]
         at_its_level = [len(line) - len(line.lstrip()) <= level and line.lstrip()[:1] not in b"){" for line in below]
@@ -375,6 +377,10 @@ def get_ast_map_from_source(
                     trim_lines = split_lines(source_code)
                 while end > start and not trim_lines[end - 1].strip():
                     end -= 1
+            by_text = None
+            if format_spec.last_line_by_text:
+                trim_lines = trim_lines or split_lines(source_code)
+                by_text = format_spec.last_line_by_text(trim_lines, start)
             if format_spec.reaches_the_next:
                 if surroundings is None:
                     surroundings = Surroundings(source_code, language, root)
@@ -383,6 +389,7 @@ def get_ast_map_from_source(
                 name,
                 format_spec.kind_by_node.get(nt, format_spec.kind),
                 start, end, format_spec.owner(node, source_bytes) if format_spec.owner else parent_class,
+                doubtful=by_text is not None and by_text != end,
             )
             if format_spec.recurse:
                 for child in node.children:
@@ -1197,6 +1204,26 @@ def _julia_name(node, source_bytes: bytes) -> str:
 _NAME_FINDERS: dict[str, Callable[..., str]] = {"julia": _julia_name}
 
 
+def _make_target(node, language: str, source_bytes: bytes) -> str:
+    """The target of a rule; "" for a rule with several."""
+    targets = _first_child_of_type(node, ("targets",))
+    return _node_text(targets, source_bytes).strip() if targets is not None and len(targets.named_children) == 1 else ""
+
+
+def _last_line_of_a_make_rule(lines: list[str], first: int) -> int:
+    """The lines that begin with a tab belong to the rule above them, and a backslash continues a line."""
+    last, inside = first, True
+    for number in range(first, len(lines) + 1):
+        line = lines[number - 1]
+        continued = number > 1 and lines[number - 2].endswith("\\")
+        inside = number == first or (inside and continued) or line.startswith("\t")
+        if inside:
+            last = number
+        elif line.strip() and not line.startswith("#"):
+            break
+    return last
+
+
 def _nix_binding_name(node, language: str, source_bytes: bytes) -> str:
     """The whole path of a binding: ``services.nginx`` of ``services.nginx = { ... };``."""
     return _node_text(node.child_by_field_name("attrpath"), source_bytes)
@@ -1299,6 +1326,8 @@ class _FormatSymbolSpec:
     alone: tuple[str, str] = ("", "")
     # The word before the name of a symbol that nests in nothing: ``aws_vpc`` of the block ``aws_vpc.main``.
     owner: Callable[..., str | None] | None = None
+    # ``(lines, first line) -> last line``, for a parser that is often wrong about it. Where both differ the end is not known.
+    last_line_by_text: Callable[[list[str], int], int] | None = None
 
 
 def with_what_follows(snippet: str, original: str, language: str | None) -> str:
@@ -1485,6 +1514,16 @@ _FORMAT_SYMBOL_SPECS: dict[str, _FormatSymbolSpec] = {
         extract=_hcl_block_name,
         definition_line_required=True,
         owner=_hcl_block_owner,
+    ),
+    # The rules of a Makefile with one target. The parser takes a conditional below a rule, and the rules in it, for a part
+    # of the recipe. So a rule has a known end only where its tabs end too (issue #198).
+    "make": _FormatSymbolSpec(
+        node_types=("rule",),
+        kind="rule",
+        extract=_make_target,
+        trim_trailing_blank_lines=True,
+        definition_line_required=True,
+        last_line_by_text=_last_line_of_a_make_rule,
     ),
     # The outermost bindings of a Nix file: the attributes of its set, and the names above it in `let` (issue #198).
     "nix": _FormatSymbolSpec(

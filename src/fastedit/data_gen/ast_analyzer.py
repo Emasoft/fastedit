@@ -191,10 +191,9 @@ _LANGUAGE_PACK_MODULES: tuple[str, ...] = (
 # resolvable by :func:`get_language` whose grammar is a HARD dependency —
 # detect_language() promises resolution on a DEFAULT install, so B2 wires
 # only the core-format extensions here. Languages of the optional
-# ``all-grammars`` extra stand in EXTRA_EXTENSION_TO_LANGUAGE when fastedit
-# knows their symbols. The others (svelte, make, and every
-# pack-only language) have NO extension mapping: they resolve when
-# requested explicitly (``language="make"``) and raise the typed
+# ``all-grammars`` extra that have a wheel of their own stand in
+# EXTRA_EXTENSION_TO_LANGUAGE. Every pack-only language has NO extension
+# mapping: it resolves when requested explicitly (``language="vue"``) and raise the typed
 # GrammarUnavailableError with a pip hint when the extra is absent.
 EXTENSION_TO_LANGUAGE: dict[str, str] = {
     ".py": "python",
@@ -251,7 +250,8 @@ EXTENSION_TO_LANGUAGE: dict[str, str] = {
     ".sql": "sql",
     ".dockerfile": "dockerfile",
 }
-# The languages of the ``all-grammars`` extra whose symbols fastedit knows. detect_language() names them only when their
+# The languages of the ``all-grammars`` extra. fastedit knows their symbols, except those of Svelte, where the functions
+# stand in a text that needs the grammar of another language. detect_language() names them only when their
 # grammar is installed. Without it such a file is edited as text, and the answer to a write says so (issue #198).
 EXTRA_EXTENSION_TO_LANGUAGE: dict[str, str] = {
     ".scala": "scala",
@@ -269,7 +269,12 @@ EXTRA_EXTENSION_TO_LANGUAGE: dict[str, str] = {
     ".zig": "zig",
     ".nix": "nix",
     ".jl": "julia",
+    ".mk": "make",
+    ".mak": "make",
+    ".svelte": "svelte",
 }
+# Those known by their whole name.
+_EXTRA_FILE_NAME_TO_LANGUAGE: dict[str, str] = {"makefile": "make", "gnumakefile": "make"}
 # Files known by their name: ``Dockerfile``, and ``Dockerfile.dev`` by the part before the dot.
 _FILE_NAME_TO_LANGUAGE: dict[str, str] = {"dockerfile": "dockerfile", "containerfile": "dockerfile"}
 
@@ -730,6 +735,10 @@ def _has_grammar(language: str) -> bool:
     return True
 
 
+def _extra_language(path: Path) -> str | None:
+    return EXTRA_EXTENSION_TO_LANGUAGE.get(path.suffix.lower()) or _EXTRA_FILE_NAME_TO_LANGUAGE.get(path.name.lower())
+
+
 def detect_language(file_path: str | Path) -> str | None:
     """Detect language from the file extension, else from the file name.
 
@@ -737,13 +746,13 @@ def detect_language(file_path: str | Path) -> str | None:
     """
     path = Path(file_path)
     language = EXTENSION_TO_LANGUAGE.get(path.suffix.lower()) or _FILE_NAME_TO_LANGUAGE.get(path.name.lower().split(".")[0])
-    extra = EXTRA_EXTENSION_TO_LANGUAGE.get(path.suffix.lower())
+    extra = _extra_language(path)
     return language or (extra if extra and _has_grammar(extra) else None)
 
 
 def lacks_its_grammar(file_path: str | Path) -> bool:
     """Whether fastedit would know the language of the file if the ``all-grammars`` extra was installed."""
-    return Path(file_path).suffix.lower() in EXTRA_EXTENSION_TO_LANGUAGE and detect_language(file_path) is None
+    return _extra_language(Path(file_path)) is not None and detect_language(file_path) is None
 
 
 @dataclass(frozen=True)

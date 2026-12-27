@@ -739,15 +739,12 @@ def test_markdown_grammar_is_structurally_lenient():
         assert diags.errors == []
 
 
-def test_extensions_without_known_symbols_stay_undetected():
-    """Extensions of a language whose symbols fastedit does not know (or that
-    has no wheel at all) stay None. These are honest plain-text paths — the
-    languages still resolve via get_language() when the all-grammars extra is
-    installed. Scala, Lua, GraphQL, Perl, HCL, Zig, Nix and Julia are detected with it (issue #198)."""
-    for filename in (
-                     "page.svelte",
-                     "Makefile.mk", "notes.tex", "cfg.ini",
-                     "app.vue"):
+def test_extensions_of_no_supported_wheel_stay_undetected():
+    """Extensions whose language has no wheel of its own in the all-grammars
+    extra stay None. These are honest plain-text paths — the languages of the
+    grammar pack still resolve via get_language(). The languages with a wheel
+    are detected when it is installed (issue #198)."""
+    for filename in ("notes.tex", "cfg.ini", "app.vue"):
         assert detect_language(filename) is None, filename
 
 

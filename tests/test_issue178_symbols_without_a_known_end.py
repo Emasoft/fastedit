@@ -38,12 +38,12 @@ def run(tmp_path, monkeypatch):
 @needs_tldr
 @pytest.mark.parametrize("command", ["edit", "delete", "move"])
 @pytest.mark.parametrize(("name", "text", "symbol", "other", "line"), [
-    ("Makefile", MAKE, "all", "b", 1), ("a.ini", INI, "a", "b", 1),
+    ("a.ini", INI, "a", "b", 1),
     ("a.ini", INI, "w", "z", 7), ("a.properties", PROPERTIES, "B", "C", 2),
     ("a.properties", 'A="1\n2"\nC=4\n', "A", "C", 1), ("a.properties", "A='it\n2'\nC=4\n", "A", "C", 1),
     ("a.ini", "[s]\nA = 1\n\n  2\nC = 4\n", "A", "C", 2), ("a.ini", "[s]\nA = 1\n; c\n  2\nC = 4\n", "A", "C", 2),
     ("a.ini", '[s]\nA = """1\n2"""\nC = 4\n', "A", "C", 2),
-], ids=["makefile", "ini section", "ini value on two lines", "backslash", "double quote", "single quote", "a blank line in the value", "a comment in the value", "three quotes"])
+], ids=["ini section", "ini value on two lines", "backslash", "double quote", "single quote", "a blank line in the value", "a comment in the value", "three quotes"])
 def test_a_symbol_without_a_known_end_is_refused(run, command, name, text, symbol, other, line):
     arguments = {"edit": ["--replace", symbol, "--snippet", f"{symbol} new\n"], "delete": [symbol], "move": [symbol, "--after", other]}
     done, after = run(name, text, command, *arguments[command])
@@ -82,4 +82,15 @@ def test_a_graphql_type_has_a_known_end_with_its_grammar(run, command, arguments
     """It was refused like the types of file above until issue 198."""
     pytest.importorskip("tree_sitter_graphql")
     done, after = run("a.graphql", GRAPHQL, command, *arguments)
+    assert (done.returncode, after) == (0, expected), done.stderr
+
+
+@pytest.mark.parametrize(("command", "arguments", "expected"), [
+    ("edit", ["--replace", "all", "--snippet", "all: b\n\techo c\n"], MAKE.replace("echo a", "echo c")),
+    ("delete", ["all"], "b:\n\techo b\n"), ("move", ["all", "--after", "b"], "b:\n\techo b\n\nall: b\n\techo a\n"),
+])
+def test_a_make_rule_has_a_known_end_with_its_grammar(run, command, arguments, expected):
+    """It was refused like the types of file above until issue 198."""
+    pytest.importorskip("tree_sitter_make")
+    done, after = run("Makefile", MAKE, command, *arguments)
     assert (done.returncode, after) == (0, expected), done.stderr

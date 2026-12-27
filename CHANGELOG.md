@@ -5,10 +5,17 @@ All notable changes to FastEdit are documented in this file. Format: [Keep a Cha
 ## Unreleased
 
 ### Fixed
-- **Scala, Lua, GraphQL, Perl, Terraform, Zig, Nix and Julia files (#198):** they were edited as text, although their grammars are in the `all-grammars` extra. Replacing a Scala or Lua function with a comment above it wrote the old and the new lines, with exit code 0, and an edit that breaks the syntax was written. With the extra they are edited like the other languages now (`.scala`, `.sc`, `.sbt`, `.lua`, `.graphql`, `.graphqls`, `.gql`, `.pl`, `.pm`, `.tf`, `.tfvars`, `.hcl`, `.zig`, `.nix`, `.jl`). Without it nothing changes, but the answer says that the syntax was not checked and names the extra.
-  - **Also refused now:** an edit that breaks the syntax of such a file. A GraphQL type can be replaced, deleted and moved by its name; it was refused, because its end was not known.
-  - Symbols are the subs and methods of a Perl file, the outer blocks of a Terraform file, and the functions and the types (`const S = struct`) of a Zig file, and the outermost attributes of a Nix file, with their whole path (`services.nginx`). In a Julia file they are the functions, also `f(x) = 1` and `Base.show`, the macros (`@m`) and the types. The text right above a Julia function goes with it. Julia often defines one name for several types of arguments; then the message asks for lines. A Terraform block is named like `aws_vpc.main`, `data.aws_ami.x`, `variable.name` or `locals`. No symbols are Perl packages, subs without a name, Zig constants and tests, and blocks inside of a block.
-  - The grammars of Perl and Zig misread some valid code. A symbol whose end is doubtful for that reason is refused by its name, and the message asks for lines.
+- **Scala, Lua, GraphQL, Perl, Terraform, Zig, Nix, Julia, Make and Svelte files (#198):** they were edited as text, although their grammars are in the `all-grammars` extra. Replacing a Scala or Lua function with a comment above it wrote the old and the new lines, with exit code 0, and an edit that breaks the syntax was written. With the extra they are edited like the other languages now (`.scala`, `.sc`, `.sbt`, `.lua`, `.graphql`, `.graphqls`, `.gql`, `.pl`, `.pm`, `.tf`, `.tfvars`, `.hcl`, `.zig`, `.nix`, `.jl`, `Makefile`, `GNUmakefile`, `.mk`, `.mak`, `.svelte`). Without it nothing changes, but the answer says that the syntax was not checked and names the extra.
+  - **Also refused now:** an edit that breaks the syntax of such a file. A GraphQL type and a Make rule can be replaced, deleted and moved by their name; they were refused, because their end was not known.
+  - **What has a name there:**
+    - Perl: subs and methods. No packages and no subs without a name.
+    - Terraform: the outer blocks, as `aws_vpc.main`, `data.aws_ami.x`, `variable.name` or `locals`.
+    - Zig: functions, and types that a constant names (`const S = struct`). No other constants and no tests.
+    - Nix: the outermost attributes with their whole path (`services.nginx`), and the names in a `let` above them.
+    - Julia: functions, also `f(x) = 1` and `Base.show`, macros (`@m`) and types. The text right above a function goes with it. Where one name is defined for several types of arguments, the message asks for lines.
+    - Make: rules with one target.
+    - Svelte: nothing. Only the syntax is checked, because the functions stand in a text of another language.
+  - Some of these grammars misread valid code. A Perl sub, a Zig function or a Make rule whose end is doubtful for that reason is refused by its name, and the message asks for lines. So is a Make rule with a conditional right below it.
 - **A Markdown heading inside of a list item (#198):** the section reached into the line of the next heading there, and `delete` took that heading too.
 - **Refused writes (#218, #223):** a new character that the encoding of the file lacks, a changed coding line, and a file that another program changed at the same time ended in a Python traceback in `edit`, `batch-edit`, `multi-edit` or `create`. They end in one line that starts with `Error:` now.
   - `multi-edit` wrote the files before the one that cannot be written, and `move-to-file` could stop after the target file, so that the function stood in both files. Both check every file before they write the first one.
