@@ -4,7 +4,7 @@ title: Issue 161 move-to-file does not say when the source or the target file la
 column: todo
 status: tasked
 created: 2026-12-24T14:03:34+0100
-updated: 2026-12-24T14:03:34+0100
+updated: 2026-12-27T10:44:18+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix
@@ -15,6 +15,7 @@ mandated-by: none
 approved: true
 approval-judge: main-agent@fastedit
 approval-datetime: 2026-12-24T14:03:34+0100
+implementation-commits: [853fe1a]
 ---
 
 # Issue 161 move-to-file does not say when the source or the target file lacks a name after the move

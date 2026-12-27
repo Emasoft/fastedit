@@ -4,7 +4,7 @@ title: Issue 174 move-to-file puts a function below an include guard that is wri
 column: todo
 status: tasked
 created: 2026-12-25T03:34:39+0100
-updated: 2026-12-25T03:34:39+0100
+updated: 2026-12-27T10:44:16+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix
@@ -15,6 +15,7 @@ mandated-by: none
 approved: true
 approval-judge: main-agent@fastedit
 approval-datetime: 2026-12-25T03:34:39+0100
+implementation-commits: [30687ec]
 ---
 
 # Issue 174 move-to-file puts a function below an include guard that is written with a value

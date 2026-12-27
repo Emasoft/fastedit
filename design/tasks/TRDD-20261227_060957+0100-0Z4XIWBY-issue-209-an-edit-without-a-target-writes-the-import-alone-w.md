@@ -4,7 +4,7 @@ title: Issue 209 an edit without a target writes the import alone when the merge
 column: todo
 status: tasked
 created: 2026-12-27T06:09:57+0100
-updated: 2026-12-27T09:02:31+0100
+updated: 2026-12-27T10:44:23+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix
@@ -15,6 +15,7 @@ mandated-by: none
 approved: true
 approval-judge: main-agent@fastedit
 approval-datetime: 2026-12-27T06:09:57+0100
+implementation-commits: [b31a3c5]
 ---
 
 # Issue 209 an edit without a target writes the import alone when the merge of the function is refused
