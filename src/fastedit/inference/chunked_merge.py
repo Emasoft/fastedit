@@ -4075,6 +4075,61 @@ def _merge_preserve_siblings(
 
 
 
+def _opener_of(body):
+    """The token that opens *body*, such as ``{``, ``do`` or ``=``. None where the grammar has none there: Python, Ruby.
+
+    Kotlin holds the braces in a node inside of the body.
+    """
+    if body.child_count and not body.children[0].is_named:
+        return body.children[0]
+    inner = body.children[0] if body.child_count == 1 else None
+    return inner.children[0] if inner is not None and inner.child_count and inner.children[0].type == "{" else None
+
+
+def _defines_something(target, snippet: str, file_path: str, language: str | None) -> bool:
+    """Whether the snippet has a function, a class or a method at its top, or what can be read as one.
+
+    A variable is no such thing: ``a = compute()`` is a line of a body.
+    """
+    found = snippet_definitions(textwrap.dedent(snippet), file_path, language, for_a_method=bool(target.parent))
+    return any(n.kind in _SNIPPET_HEAD_KINDS for n in found) or bool(_functions_defined_in(snippet, file_path, language)[1])
+
+
+def _with_new_body(target, original_lines: list[str], body: str, language: str | None) -> str | None:
+    """The function *target* with *body* in the place of its old one (issue #201).
+
+    Only where indentation alone holds the body: *body* goes to the level of the old one, whatever level the caller gave
+    it. None where something closes the function, a brace or ``end``: there the merge model places such lines.
+    """
+    from ..data_gen.ast_analyzer import parse_code
+
+    if not language:
+        return None
+    source = "".join(original_lines)
+    waiting = [parse_code(normalize_bare_cr_for_ast(source), language).root_node]
+    old = None
+    while waiting and old is None:  # Level by level: a decorator can hold a lambda, which has a body too.
+        node = waiting.pop(0)
+        if target.line_start - 1 <= node.start_point[0] and node.end_point[0] <= target.line_end:
+            old = node.child_by_field_name("body") or next((c for c in node.children if c.type in ("function_body", "do_block")), None)
+        waiting.extend(c for c in node.children if c.start_point[0] < target.line_end and c.end_point[0] >= target.line_start - 1)
+    if old is None:
+        return None
+    raw = source.encode("utf-8")
+    start = len("".join(original_lines[:target.line_start - 1]).encode("utf-8"))
+    head = raw[start:old.start_byte].decode("utf-8").rstrip()
+    opener = _opener_of(old)
+    if head.endswith(("=", "=>")) or (opener is not None and opener.type in ("=", "=>")):
+        raise ValueError(f"'{target.name}' is one expression without a body of its own. Give the whole function in the snippet.")
+    if opener is not None or (old.next_sibling is not None and "comment" not in old.next_sibling.type):
+        return None
+    inside = original_lines[target.line_start - 1 + len(split_lines(head)):target.line_end]
+    lead = head[:len(head) - len(head.lstrip())]
+    level = next((line for line in inside if line.strip()), lead + ("\t" if "\t" in lead else "    ") + "x\n")
+    new = _align_snippet_to_symbol_indent(body.strip("\r\n") + "\n", level, "".join(inside))
+    return f"{head}\n{new}"
+
+
 def _extract_signature_via_ast(
     source: str,
     language: str | None,
@@ -4103,8 +4158,8 @@ def _extract_signature_via_ast(
     function node) or that have no opener token (Ruby) need no extension:
     the colon is already inside the byte span, and prepending Ruby's
     brace-less signature is correct. A grammar that wraps the opener in an
-    extra named node (Kotlin's ``function_body``) is a known limit — its
-    span still ends before the brace, exactly as before this fix.
+    extra named node (Kotlin's ``function_body``) is asked one level deeper
+    (issue #201).
 
     Falls back to ``fallback_line`` when:
     - language is None or unsupported
@@ -4149,15 +4204,9 @@ def _extract_signature_via_ast(
                 # byte (Python's block starts at the first statement) or an
                 # opener the grammar folds into the signature line (Python's
                 # ``:``, already inside the span) needs no extension.
-                if body.child_count:
-                    first = body.children[0]
-                    if (
-                        first.start_byte == body.start_byte
-                        and not first.is_named
-                        and src_bytes[first.start_byte:first.end_byte]
-                        in (b"{", b"(", b"[")
-                    ):
-                        end_byte = first.end_byte
+                opener = _opener_of(body)
+                if opener is not None and opener.type in ("{", "(", "["):
+                    end_byte = opener.end_byte
                 # B3: the AST node starts at its first TOKEN — the line's
                 # leading whitespace is not part of the node. Extend the
                 # span back over that whitespace so the prepended signature
@@ -4166,8 +4215,8 @@ def _extract_signature_via_ast(
                 # compensates by shifting the WHOLE snippet (signature plus
                 # body) by the missing columns, mis-indenting every line.
                 start_byte = node.start_byte
-                line_start = source.rfind("\n", 0, start_byte) + 1
-                prefix = source[line_start:start_byte]
+                line_start = src_bytes.rfind(b"\n", 0, start_byte) + 1
+                prefix = src_bytes[line_start:start_byte]
                 if prefix and not prefix.strip():
                     start_byte = line_start
                 return src_bytes[start_byte:end_byte].decode(
@@ -5412,6 +5461,7 @@ def chunked_merge(
             # signature span (0 when no prepend happens). Threaded into
             # deterministic_edit so the span can be pinned as fixed context.
             prepend_signature_lines = 0
+            new_function = None
 
             # Auto-preserve signature: when the caller passes replace=<name>
             # and the snippet doesn't contain the target's def/fn/func line,
@@ -5476,7 +5526,18 @@ def chunked_merge(
                     target_node.line_start, target_node.line_end,
                     fallback,
                 )
-                snippet = target_signature_line + snippet
+                if (
+                    target_node.kind in _FUNCTION_KINDS
+                    and (is_indented_body(target_node, head, snippet, file_path, language)
+                         or not _defines_something(target_node, snippet, file_path, language))
+                    and not any(_is_marker_line(line) for line in split_lines(snippet))
+                    and not _body_snippet_restates_original_line(
+                        original_func, target_signature_line + snippet, target_signature_line.count("\n"),
+                    )
+                ):
+                    # No old line and no marker says where these lines go, so they are the new body.
+                    new_function = _with_new_body(target_node, original_lines, snippet, language)
+                snippet = new_function or target_signature_line + snippet
                 prepend_signature_lines = target_signature_line.count("\n")
                 _log.info(
                     "replace='%s': snippet missing signature, auto-prepended "
@@ -5494,7 +5555,7 @@ def chunked_merge(
             # and counting it as a unit beside a column-0 body (`return x`)
             # turned every flat body-only snippet into a "two-unit
             # replacement" and sent it to the model.
-            multi_unit = _multi_unit_replace_snippet(
+            multi_unit = None if new_function is not None else _multi_unit_replace_snippet(
                 "".join(split_lines_keepends(snippet)[prepend_signature_lines:]),
                 target_node, original_func,
                 original_lines[func_start] if func_start < len(original_lines) else "",
@@ -5503,7 +5564,7 @@ def chunked_merge(
             refusals: list[str] = []
             # A class snippet with methods is the whole class (issue #111). The
             # text-match can keep an old method beside the new one.
-            edited = None if multi_unit is not None or whole_class else deterministic_edit(
+            edited = None if multi_unit is not None or whole_class or new_function is not None else deterministic_edit(
                 original_func, snippet,
                 prepend_signature_lines=prepend_signature_lines,
                 refusals=refusals,
@@ -5648,7 +5709,7 @@ def chunked_merge(
             # snippet keeps its partial reading: only the validated model
             # path may place it. A body-only snippet restating NO original
             # line is a new body and keeps the TRDD-8M0MXRJO swap.
-            partial_body_snippet = (
+            partial_body_snippet = new_function is None and (
                 prepend_signature_lines > 0
                 and _body_snippet_restates_original_line(
                     original_func, snippet, prepend_signature_lines,
@@ -5726,6 +5787,7 @@ def chunked_merge(
                         )
                         or _call_snippet_swap
                         or new_name is not None
+                        or new_function is not None
                         # Its methods are members, not further definitions.
                         or whole_class
                     )
