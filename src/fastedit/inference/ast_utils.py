@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from ..split_join import split_lines, split_lines_keepends
 from ..tldr_process import run_tldr, why_no_answer
@@ -208,6 +208,16 @@ def get_ast_map_from_source(
 
     source_bytes = source_code.encode("utf-8")
     root = tree.root_node
+    if language in _PIECES_NEED_THEIR_CONTAINER and root.has_error:
+        # A binding of Nix is no file. Read as one, it would give the names inside of it (issue #198).
+        prefix, suffix = _MEMBER_SNIPPET_CONTAINERS[language]
+        whole = prefix + source_code + suffix
+        if not parse_code(whole, language).root_node.has_error:
+            shift = prefix.count("\n")
+            return [
+                replace(n, line_start=n.line_start - shift, line_end=n.line_end - shift)
+                for n in get_ast_map_from_source(whole, file_path, language) or []
+            ]
 
     # Step D2 stress: the split-lines view the trailing-blank trim below
     # scans (one O(lines) pass, shared by every trimmed symbol span).
@@ -892,7 +902,10 @@ _MEMBER_SNIPPET_CONTAINERS: dict[str, tuple[str, str]] = {
     "javascript": (
         f"class {_MEMBER_SNIPPET_CONTAINER_NAME} {{\n", "}\n",
     ),
+    "nix": ("{\n", "}\n"),
 }
+# Languages where a part of a file that stands alone is always read in its container.
+_PIECES_NEED_THEIR_CONTAINER = frozenset({"nix"})
 
 
 # ---------------------------------------------------------------------------
@@ -1153,6 +1166,11 @@ def _test_record_name(node, language: str, source_bytes: bytes) -> str:
         return ""
     name_node = _first_child_of_type(header, ("name",))
     return _node_text(name_node, source_bytes) if name_node is not None else ""
+
+
+def _nix_binding_name(node, language: str, source_bytes: bytes) -> str:
+    """The whole path of a binding: ``services.nginx`` of ``services.nginx = { ... };``."""
+    return _node_text(node.child_by_field_name("attrpath"), source_bytes)
 
 
 def _hcl_labels(node, source_bytes: bytes) -> list[str]:
@@ -1438,6 +1456,14 @@ _FORMAT_SYMBOL_SPECS: dict[str, _FormatSymbolSpec] = {
         extract=_hcl_block_name,
         definition_line_required=True,
         owner=_hcl_block_owner,
+    ),
+    # The outermost bindings of a Nix file: the attributes of its set, and the names above it in `let` (issue #198).
+    "nix": _FormatSymbolSpec(
+        node_types=("binding",),
+        kind="attribute",
+        extract=_nix_binding_name,
+        definition_line_required=True,
+        alone=("{\n", "}\n"),
     ),
     # G1b: the two census languages whose grammar quirks G1a bounded (cobol
     # wedges its error recovery; test emits a systematic MISSING-at-EOF
