@@ -136,3 +136,23 @@ def test_the_first_definition_of_a_file_gets_a_text(run):
     snippet = '"New."\nalpha() = 2\n'
     assert run("alpha() = 1\n\nbeta() = 1\n", "edit", "--replace", "alpha", "--snippet", snippet)[:2] == (
         0, snippet + "\nbeta() = 1\n")
+
+
+# Valid since Julia 1.8, but the grammar does not know a `const` field and lets the type end with the function below it.
+CONST_FIELD = (
+    "mutable struct S\n    const a::Int\n    @atomic b::Int\nend\n\nfunction g(x::Int=0)\n    1\nend\n\n"
+    "@inline function h(x)\n    2\nend\n\nshort(x) =\n    3\n"
+)
+
+
+def test_a_type_that_the_grammar_misreads_is_refused_by_its_name(run):
+    code, now, said = run(CONST_FIELD, "delete", "S", "--force")
+    assert (code, now) == (1, CONST_FIELD)
+    assert "cannot tell where" in said
+
+
+@pytest.mark.parametrize("name, text", [("h", "@inline function h(x)\n    2\nend\n"), ("short", "short(x) =\n    3\n")])
+def test_the_functions_of_such_a_file_are_still_edited(run, name, text):
+    new = text.replace("2", "20").replace("3", "30")
+    assert run(CONST_FIELD, "edit", "--replace", name, "--snippet", new, "--snippet-is-literal")[:2] == (
+        0, CONST_FIELD.replace(text, new))

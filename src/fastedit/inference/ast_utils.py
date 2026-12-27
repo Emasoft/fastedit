@@ -306,14 +306,16 @@ def get_ast_map_from_source(
     def _is_misread(node, end: int) -> bool:
         """Whether the file has an error and the last line of *node* stands deeper than its first one, or one before it as far left.
 
-        A line that goes on with the first one, as `) {` does, does not count.
+        A line that goes on with the first one, as `) {` does, does not count. A definition by `=` has no closing line, so its
+        last one can stand deeper.
         """
         if not root.has_error:
             return False
-        below = [line for line in source_bytes.split(b"\n")[node.start_point[0] + 1:end] if line.strip()]
-        level = node.start_point[1]
+        first, *below = source_bytes.split(b"\n")[node.start_point[0]:end]
+        below = [line for line in below if line.strip()]
+        level = len(first) - len(first.lstrip())  # not where the node starts: `@inline function f()`
         at_its_level = [len(line) - len(line.lstrip()) <= level and line.lstrip()[:1] not in b"){" for line in below]
-        return bool(below) and (any(at_its_level[:-1]) or not at_its_level[-1])
+        return bool(below) and (any(at_its_level[:-1]) or not (at_its_level[-1] or node.type == "assignment"))
 
     def _line_end(node) -> int:
         """1-indexed last line of ``node`` (B3 end-point rule).
@@ -620,9 +622,10 @@ _FUNCTION_LIKE_NODE_TYPES: dict[str, set[str]] = {
 }
 
 # Languages whose grammar misreads some valid code, so that a definition can end far from its last line: 6 of 31,625 subs in
-# the Perl files of macOS, and 1 of 16,268 symbols in the library of Zig. The error can stand far below the definition. When
-# a file has one and the lines of a symbol look as if it ended elsewhere, it is refused by its name, as one without a known end.
-_MISREADS_VALID_CODE = frozenset({"perl", "zig"})
+# the Perl files of macOS, 1 of 16,268 symbols in the library of Zig, and 2 Julia types with a `const` field. The error can
+# stand far below the definition. When a file has one and the lines of a symbol look as if it ended elsewhere, it is refused
+# by its name, as one without a known end.
+_MISREADS_VALID_CODE = frozenset({"perl", "zig", "julia"})
 
 # Function-like node types that without a body only announce the function: `sub copy;` in Perl. The definition is the symbol.
 _FUNCTION_NODE_TYPES_WITH_BODY: dict[str, set[str]] = {

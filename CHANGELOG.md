@@ -15,7 +15,7 @@ All notable changes to FastEdit are documented in this file. Format: [Keep a Cha
     - Julia: functions, also `f(x) = 1` and `Base.show`, macros (`@m`) and types. The text right above a function goes with it. A new text in the snippet takes its place. Where one name is defined for several types of arguments, the message asks for lines.
     - Make: rules with one target.
     - Svelte: nothing. Only the syntax is checked, because the functions stand in a text of another language.
-  - Some of these grammars misread valid code. A Perl sub, a Zig function or a Make rule whose end is doubtful for that reason is refused by its name, and the message asks for lines. So is a Make rule with a conditional right below it.
+  - Some of these grammars misread valid code. A Perl sub, a Zig function, a Julia type or a Make rule whose end is doubtful for that reason is refused by its name, and the message asks for lines. So is a Make rule with a conditional right below it.
 - **A Markdown heading inside of a list item (#198):** the section reached into the line of the next heading there, and `delete` took that heading too.
 - **Refused writes (#218, #223):** a new character that the encoding of the file lacks, a changed coding line, and a file that another program changed at the same time ended in a Python traceback in `edit`, `batch-edit`, `multi-edit` or `create`. They end in one line that starts with `Error:` now.
   - `multi-edit` wrote the files before the one that cannot be written, and `move-to-file` could stop after the target file, so that the function stood in both files. Both check every file before they write the first one.
