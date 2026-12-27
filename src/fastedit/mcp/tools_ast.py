@@ -37,6 +37,8 @@ def _persist_ast(
         )
     except ConcurrentModificationError:
         return _CONCURRENT_REFUSAL
+    except UnsupportedEncodingError as e:
+        return f"Error: {e}"
     return None
 
 

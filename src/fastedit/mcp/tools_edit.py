@@ -183,6 +183,8 @@ def _persist_merge(
         )
     except ConcurrentModificationError:
         return _concurrent_modification_error()
+    except UnsupportedEncodingError as e:
+        return f"Error: {e}"
     return None
 
 
@@ -618,26 +620,24 @@ async def fast_batch_edit(
             return _rejection_refusal(result, metrics)
 
         if getattr(result, "chunks_rejected", 0) > 0:
-            try:
-                _atomic_write(
-                    path, result.merged_code, backups=backups, encoding=encoding,
-                    expected_stat=read_stat,
-                )
-            except ConcurrentModificationError:
-                return _concurrent_modification_error()
+            error = _persist_merge(
+                path, result.merged_code, backups=backups, encoding=encoding,
+                expected_stat=read_stat,
+            )
+            if error is not None:
+                return error
             return _partial_rejection_warning(result, metrics)
 
         if language and not result.parse_valid and not force:
             return _parse_refusal(file_path, language, metrics)
 
         if language and not result.parse_valid:
-            try:
-                _atomic_write(
-                    path, result.merged_code, backups=backups, encoding=encoding,
-                    expected_stat=read_stat,
-                )
-            except ConcurrentModificationError:
-                return _concurrent_modification_error()
+            error = _persist_merge(
+                path, result.merged_code, backups=backups, encoding=encoding,
+                expected_stat=read_stat,
+            )
+            if error is not None:
+                return error
             return (
                 f"Warning: parse errors after {len(batch)} edits to {file_path}. "
                 f"Wrote to {file_path} anyway. {metrics}"
@@ -645,13 +645,12 @@ async def fast_batch_edit(
 
         if result.merged_code == original_code:
             return no_change_message(file_path)
-        try:
-            _atomic_write(
-                path, result.merged_code, backups=backups, encoding=encoding,
-                expected_stat=read_stat,
-            )
-        except ConcurrentModificationError:
-            return _concurrent_modification_error()
+        error = _persist_merge(
+            path, result.merged_code, backups=backups, encoding=encoding,
+            expected_stat=read_stat,
+        )
+        if error is not None:
+            return error
         return await _maybe_append_update_notice(
             f"Applied {len(batch)} edits to {file_path}. {metrics}{result.note}"
         )
@@ -837,6 +836,10 @@ async def fast_multi_edit(
                         f"{fp}: file changed on disk since it was read; "
                         f"re-read and retry — file unchanged."
                     )
+                    refused_files += 1
+                except UnsupportedEncodingError as e:
+                    # As above: the targets before this one are written already.
+                    results.append(f"{fp}: {e}")
                     refused_files += 1
                 else:
                     written_files += 1

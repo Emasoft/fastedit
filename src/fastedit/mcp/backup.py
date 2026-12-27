@@ -20,7 +20,12 @@ from collections.abc import Iterator
 from pathlib import Path
 
 from ..backup_limits import MAX_BACKUP_AGE_SECS, MAX_BACKUPS_PER_FILE
-from ..io_utils import UnsupportedEncodingError, write_all
+from ..io_utils import (
+    CODING_LINE_BYTES,
+    UnsupportedEncodingError,
+    check_coding_line,
+    write_all,
+)
 
 logger = logging.getLogger("fastedit.backup")
 
@@ -659,6 +664,15 @@ def _resolve_write_target(path: str | Path) -> Path:
     return target
 
 
+def _first_bytes(path: Path) -> bytes | None:
+    """What a coding line can be in. None when there is no such file yet."""
+    try:
+        with open(path, "rb") as file:
+            return file.read(CODING_LINE_BYTES)
+    except FileNotFoundError:
+        return None
+
+
 def _atomic_write(
     path: Path,
     content: str | bytes,
@@ -749,6 +763,7 @@ def _atomic_write(
                 f"{path}: content cannot be encoded with {encoding!r} ({e}); "
                 f"the file was not modified."
             ) from e
+        check_coding_line(path, _first_bytes(path), data, encoding)
     # Sweep site A: remove crashed-run residue for THIS target before
     # creating our own temp. Every call site holds the per-file edit lock,
     # so no legitimate concurrent fastedit can have an in-flight temp for

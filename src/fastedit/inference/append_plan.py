@@ -11,6 +11,7 @@ from io import BytesIO
 from pathlib import Path
 from typing import Literal
 
+from ..io_utils import CODING_LINE_BYTES, declared_encoding
 from ..split_join import split_lines
 
 Operation = Literal["append", "prepend"]
@@ -97,15 +98,19 @@ def _payload(payload: str, limit: int) -> bytes:
     return encoded
 
 
+_HIGH_BYTES = bytes(range(128, 256))
+
+
 def _prologue_end(raw: bytes, encoding: str) -> int:
     """Return byte offset after the source prologue, refusing incomplete headers."""
-    if encoding not in ("utf-8", "utf-8-sig"):
+    if encoding == "latin-1":  # The guess for a file that is not UTF-8 and has no coding line.
         raise AppendPlanError("Cannot safely locate prologue in non-UTF-8 source")
+    codec = "utf-8" if encoding == "utf-8-sig" else encoding
     start = 3 if raw.startswith(b"\xef\xbb\xbf") else 0
     lines = raw[start:].splitlines(keepends=True)
     if not lines:
         return start
-    first = lines[0].decode("utf-8")
+    first = lines[0].decode(codec)
     if first.startswith("---") and first.rstrip("\r\n") == "---":
         offset = start + len(lines[0])
         for line in lines[1:]:
@@ -118,7 +123,7 @@ def _prologue_end(raw: bytes, encoding: str) -> int:
         index = 1
         if len(lines) < 2:
             raise AppendPlanError("Prologue extends beyond bounded context")
-    if len(lines) > index and re.match(r"^\s*#.*coding[:=]", lines[index].decode("utf-8")):
+    if len(lines) > index and re.match(r"^\s*#.*coding[:=]", lines[index].decode(codec)):
         offset = start + (len(lines[0]) if index == 1 else 0)
         if index == 1 and len(lines) < 2:
             raise AppendPlanError("Prologue extends beyond bounded context")
@@ -162,7 +167,7 @@ def _build_plan(
         raise AppendPlanError("Unsupported or invalid bounded source encoding")
     digest = hashlib.sha256()
     decoder = codecs.getincrementaldecoder("utf-8")("strict")
-    valid_utf8 = True
+    valid_utf8 = only_ascii = True
     first = True
     stream.seek(0)
     while True:
@@ -170,6 +175,7 @@ def _build_plan(
         if not block:
             break
         digest.update(block)
+        only_ascii = only_ascii and block.isascii()
         if first:
             first = False
             if b"\x00" in block:
@@ -189,6 +195,14 @@ def _build_plan(
             ) from exc
         valid_utf8 = False
     encoding = "utf-8-sig" if bom else "utf-8" if valid_utf8 else "latin-1"
+    stream.seek(0)
+    declared = None if bom else declared_encoding(stream.read(CODING_LINE_BYTES), "source" + (source_suffix or ""))
+    if declared not in (None, "utf-8") and (only_ascii or not valid_utf8):
+        if len(_HIGH_BYTES.decode(declared, "replace")) == len(_HIGH_BYTES):
+            encoding = declared
+        elif not payload.isascii():
+            # The bounded context can begin or end inside of a character here.
+            raise AppendPlanError(f"Cannot add characters that are not ASCII to {declared} source; use edit --lines")
     stream.seek(0)
     prefix_hash = hashlib.sha256()
     remaining = offset

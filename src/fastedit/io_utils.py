@@ -8,9 +8,11 @@ This module is the single sanctioned read/write pair for source files:
 
 * detection order: BOM sniff (reusing ``filetype``'s BOM table) → binary
   gate (reusing ``filetype.detect_file_type``'s classification) → strict
-  UTF-8 → latin-1;
+  UTF-8 → the coding line of the file (issue #154) → latin-1. A file with
+  only ASCII can be either, so there the coding line comes first;
 * decode is STRICT everywhere — no ``errors=`` argument survives here. A
-  file is either decoded exactly (UTF-8, UTF-8-BOM, latin-1) or refused;
+  file is either decoded exactly (UTF-8, UTF-8-BOM, its coding line,
+  latin-1) or refused;
 * UTF-16/UTF-32 and binary content raise
   :class:`UnsupportedEncodingError` with a message that says the file was
   not modified — a UTF-16 file must never reach tree-sitter as mojibake;
@@ -21,7 +23,9 @@ This module is the single sanctioned read/write pair for source files:
 
 from __future__ import annotations
 
+import codecs
 import os
+import re
 from pathlib import Path
 
 # Reuse filetype.py's BOM table and text/binary classification verbatim --
@@ -30,6 +34,8 @@ from .filetype import _BOM_TEXT_ENCODINGS, detect_file_type
 
 __all__ = [
     "UnsupportedEncodingError",
+    "check_coding_line",
+    "declared_encoding",
     "read_source",
     "write_all",
     "write_source",
@@ -73,6 +79,59 @@ class UnsupportedEncodingError(ValueError):
     """
 
 
+# How the files of a language name their encoding: the comment, and what the first
+# line can be when the comment stands on the second one.
+_PYTHON_CODING = (re.compile(rb"[ \t\f]*#.*?coding[:=][ \t]*([-\w.]+)"), re.compile(rb"[ \t\f]*(#.*)?$"))
+_RUBY_CODING = (re.compile(rb"#.*?\s(?:en)?coding\s*[:=]\s*([-\w.]+)", re.IGNORECASE), re.compile(rb"#!"))
+_CODING_COMMENTS = {
+    ".py": _PYTHON_CODING, ".pyi": _PYTHON_CODING, ".pyw": _PYTHON_CODING,
+    ".rb": _RUBY_CODING, ".rake": _RUBY_CODING, ".gemspec": _RUBY_CODING, ".ru": _RUBY_CODING,
+}
+CODING_LINE_BYTES = 4096
+_ASCII = bytes(range(128))
+
+
+def declared_encoding(data: bytes, path: str | Path) -> str | None:
+    """The codec that the coding line at the top of *data* names, by its name in Python.
+
+    None without such a line, and for a name that is unknown or no encoding for source code (issue #154).
+    """
+    rule = _CODING_COMMENTS.get(Path(path).suffix.lower())
+    if rule is None:
+        return None
+    coding, before = rule
+    lines = re.split(rb"\r\n|\r|\n", data[:CODING_LINE_BYTES].removeprefix(codecs.BOM_UTF8), maxsplit=2)
+    found = coding.match(lines[0])
+    if not found and len(lines) > 1 and before.match(lines[0]):
+        found = coding.match(lines[1])
+    if not found:
+        return None
+    try:
+        name = codecs.lookup(found[1].decode("ascii")).name
+        return name if _ASCII.decode(name) == _ASCII.decode("ascii") else None
+    except (LookupError, UnicodeError):
+        return None
+
+
+def check_coding_line(path: str | Path, old: bytes | None, new: bytes, encoding: str) -> None:
+    """Refuse *new*, written in *encoding*, when its own coding line says that it is something else.
+
+    An edit can change or remove that line. *old* is the start of the file as it is. With the same line as before,
+    nothing changed: a file whose bytes never fitted its line stays editable.
+    """
+    if new.isascii():
+        return
+    declared = declared_encoding(new, path)
+    if declared == (declared_encoding(old, path) if old is not None else None):
+        return
+    if codecs.lookup(encoding.removesuffix("-sig")).name != (declared or "utf-8"):
+        raise UnsupportedEncodingError(
+            f"{path}: the text would be written as {encoding}, but "
+            + (f"its coding line says {declared}" if declared else "without its coding line it is read as utf-8")
+            + ". Nothing was written. Convert the file with another tool, or keep the coding line."
+        )
+
+
 def read_source(
     path: str | Path, return_stat: bool = False,
 ) -> tuple[str, str] | tuple[str, str, os.stat_result]:
@@ -96,8 +155,14 @@ def read_source(
     3. binary gate: ``filetype.detect_file_type`` must classify the content
        as text. This catches no-BOM UTF-16 (dense with NUL bytes, per
        filetype's heuristic) and true binary before any codec is chosen;
-    4. strict UTF-8;
-    5. latin-1 — filetype's remaining text class ("decodable as latin-1
+    4. strict UTF-8. With other characters than ASCII that is no accident,
+       so a file with an outdated coding line stays what it is. With only
+       ASCII, step 5 comes first;
+    5. the coding line of a Python or Ruby file. The answer is then the name
+       that Python has for the codec (``iso8859-1``), so ``latin-1`` always
+       means the guess of step 6. Bytes that do not fit the line go on as if
+       there was none;
+    6. latin-1 — filetype's remaining text class ("decodable as latin-1
        with a low control-byte ratio"). latin-1 maps every byte to the same
        codepoint, so the decode is total and re-encoding is byte-exact.
        (cp1252 is deliberately NOT used: it has five undefined code points
@@ -115,6 +180,14 @@ def read_source(
     if return_stat:
         return text, encoding, st
     return text, encoding
+
+
+def _is_utf8(data: bytes) -> bool:
+    try:
+        data.decode("utf-8")
+    except UnicodeDecodeError:
+        return False
+    return True
 
 
 def _decode_source_bytes(data: bytes, path: str | Path) -> tuple[str, str]:
@@ -150,6 +223,20 @@ def _decode_source_bytes(data: bytes, path: str | Path) -> tuple[str, str]:
             f"{path}: not editable text ({detection.reason}). The file was "
             f"not modified."
         )
+
+    declared = declared_encoding(data, path)
+    if declared not in (None, "utf-8") and (data.isascii() or not _is_utf8(data)):
+        try:
+            text = data.decode(declared)
+        except UnicodeError:
+            pass
+        else:
+            if text.encode(declared) != data:  # cp932 has two codes for some characters.
+                raise UnsupportedEncodingError(
+                    f"{path}: {declared}, which its coding line names, does not give its bytes back when they are "
+                    f"written again. Convert the file to UTF-8 first. The file was not modified."
+                )
+            return text, declared
 
     try:
         return data.decode("utf-8"), "utf-8"

@@ -369,14 +369,6 @@ def _run_tldr_references(
                 os.unlink(tmp_path)
 
 
-def _is_utf8(data: bytes) -> bool:
-    try:
-        data.decode("utf-8")
-    except UnicodeDecodeError:
-        return False
-    return True
-
-
 # Folders that `tldr references` skips in every project (DEFAULT_EXCLUDE_DIRS in its walker.rs), beside hidden
 # ones. It also skips build, dist, out, bin and obj, but not in a project that is mostly JavaScript. They are
 # searched here: a use too many asks for --force, a use too few deletes a function that is still called.
@@ -449,7 +441,12 @@ def with_files_tldr_misreads(
     be read go into *unreadable* instead, when it is given. A UTF-16 file with the name counts as one of them;
     a binary file is left out.
     """
-    from ..io_utils import UnsupportedEncodingError, _decode_source_bytes
+    from ..io_utils import (
+        UnsupportedEncodingError,
+        _decode_source_bytes,
+        _is_utf8,
+        declared_encoding,
+    )
 
     def not_read(path: Path, reason: object) -> None:
         if unreadable is not None:
@@ -471,7 +468,8 @@ def with_files_tldr_misreads(
                 not_read(path, "it is UTF-16 text")
             continue
         misread = not _is_utf8(data) or re.search(rb"\r(?!\n)", data)
-        if not misread or (name.encode("latin-1", "replace") not in data and name.encode() not in data):
+        spelled = {name.encode(codec, "replace") for codec in ("latin-1", "utf-8", declared_encoding(data, path) or "utf-8")}
+        if not misread or not any(spelling in data for spelling in spelled):
             continue
         try:
             text, encoding = _decode_source_bytes(data, path)
@@ -755,12 +753,24 @@ def _read_with_bom(path: Path) -> tuple[str, str, os.stat_result]:
 
 
 def _check_that_it_fits(new_name: str, encoding: str, path: Path) -> None:
-    """Latin-1 is only the guess for a file that is not UTF-8, so only ASCII is sure to be right in it."""
-    if not encoding.startswith("utf-8") and not new_name.isascii():
+    """Refuse a name that the file cannot hold, while no file of the rename is written yet.
+
+    Latin-1 is only the guess for a file that is not UTF-8, so only ASCII is sure to be right in it. A codec that the
+    coding line of the file names has another name.
+    """
+    if new_name.isascii():
+        return
+    if encoding == "latin-1":
         raise RenameAnalysisError(
             f"'{new_name}' has characters that are not ASCII, and the encoding of {path} is not known. "
             "Convert the file to UTF-8 first. No file was changed."
         )
+    try:
+        new_name.encode(encoding)
+    except UnicodeEncodeError as error:
+        raise RenameAnalysisError(
+            f"'{new_name}' has characters that {encoding}, the encoding of {path}, does not have. No file was changed."
+        ) from error
 
 
 def do_rename_ast(
