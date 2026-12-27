@@ -119,10 +119,45 @@ def test_an_answer_that_was_cut_off_does_not_remove_the_old_body(language):
     assert result.merged_code == source
 
 
-def test_the_model_sees_the_first_line_below_a_decorator():
+@pytest.mark.parametrize(("language", "value", "new_value"), [("rust", "x", "x + 1"), ("ruby", "@n", "[x]"), ("elixir", "{:ok, x}", ":ok")])
+def test_a_body_without_the_last_value_of_the_old_one_is_no_whole_body(language, value, new_value):
+    """The last expression is what the function returns there."""
+    old, fresh, other = _lines(language)
+    result, source, _want, _seen = _replace(language, [old, value], [fresh, other])
+    assert result.merged_code == source
+    result, _source, want, _seen = _replace(language, [old, value], [fresh, new_value])
+    assert result.merged_code == want
+
+
+@pytest.mark.parametrize("snippet", [
+    "    fresh(x)\n    other(x)\n", "    def i():\n        pass\n    fresh(x)\n",
+], ids=["new lines", "with an inner function"])
+@pytest.mark.parametrize("above", ["@deco\n", "@deco(lambda: 1)\n@other\n"])
+def test_the_model_sees_the_first_line_below_a_decorator(above, snippet):
     """Issue 219: it saw only the decorator."""
-    seen = _replace("python", ["old(x)", "two(x)"], ["fresh(x)", "other(x)"])[3]
-    assert seen[0].startswith("@deco\ndef a(x):\n    fresh(x)\n")
+    seen = []
+
+    def model(_chunk, text, _language):
+        seen.append(text)
+        raise ValueError("seen")
+
+    source = above + "def a(x):\n    old(x)\n    two(x)\n    return x\n"
+    with pytest.raises(ValueError, match="seen"):
+        chunked_merge(source, snippet, "a.py", model, language="python", replace="a")
+    assert seen[0].startswith(above + "def a(x):\n" + snippet)
+
+
+def test_a_line_of_the_old_body_places_the_new_ones_as_without_a_decorator():
+    plain = "def a(x):\n    old(x)\n    two(x)\n    return x\n"
+    one, two = (chunked_merge(above + plain, "    old(x)\n    fresh(x)\n", "a.py", None, language="python", replace="a") for above in ("", "@deco\n"))
+    assert two.merged_code == "@deco\n" + one.merged_code
+    assert two.note == one.note
+
+
+def test_a_marker_in_a_decorated_function_keeps_the_old_lines():
+    source = "@deco\ndef a(x):\n    old(x)\n    two(x)\n"
+    result = chunked_merge(source, "    fresh(x)\n    # ... existing code ...\n", "a.py", None, language="python", replace="a")
+    assert result.merged_code == source.replace("    old(x)\n", "    fresh(x)\n    old(x)\n")
 
 
 def test_the_kotlin_example_of_the_issue_with_batch_edit(tmp_path, monkeypatch):

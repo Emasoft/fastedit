@@ -4131,6 +4131,14 @@ def _defines_something(target, snippet: str, file_path: str, language: str | Non
 
 
 _EXITS = ("return", "raise", "throw")
+# Where the last expression of a function is its value, the nodes that are one for sure. A call can be there for its effect,
+# except in Rust, where a statement ends with a semicolon.
+_LAST_VALUES = {
+    "rust": re.compile(r"(?!.*(?:statement|declaration|item)$)"),
+    **dict.fromkeys(("ruby", "elixir"), re.compile(
+        r".*(?:identifier|variable|literal|string|integer|float|symbol|constant|array|hash|true|false|nil|boolean|atom|tuple|list|map"
+        r"|binary|unary|self|charlist)")),
+}
 _WRAPS_STATEMENTS = frozenset({"statements", "statement_list", "block", "body_statement"})
 
 
@@ -4151,7 +4159,7 @@ def _can_be_the_whole_body(target, original_lines: list[str], composed: str, lan
     """Whether the function *composed* makes sense without the old lines. If not, its lines are meant to be added.
 
     Not one plain statement such as `guard()`, not lines that end with a conditional exit, as a guard does, and not lines
-    without a `return` at their end where the old body has one. The merge model decides about the rest.
+    without a `return` or a value at their end where the old body has one. The merge model decides about the rest.
     """
     from .text_match import _leading_token
 
@@ -4160,6 +4168,10 @@ def _can_be_the_whole_body(target, original_lines: list[str], composed: str, lan
 
     def exits(statement) -> bool:
         return _leading_token(words(statement)) in _EXITS
+
+    def gives_a_value(statement) -> bool:
+        value = _LAST_VALUES.get(language)
+        return exits(statement) or bool(value and value.match(statement.type))
 
     new = ASTNode(
         name=target.name, kind=target.kind, line_start=target.line_start,
@@ -4172,7 +4184,7 @@ def _can_be_the_whole_body(target, original_lines: list[str], composed: str, lan
         return False
     if exits(new_ones[-1]):
         return True
-    if old_ones and exits(old_ones[-1]):
+    if old_ones and gives_a_value(old_ones[-1]) and not gives_a_value(new_ones[-1]):
         return False
     if re.search(rf"\b(?:{'|'.join(_EXITS)})\b", words(new_ones[-1])):
         return False
@@ -4221,13 +4233,12 @@ def _new_parse_error(original: str, merged: str, language: str | None) -> str | 
     return None if acceptable else reason
 
 
-def _with_new_body(target, original_lines: list[str], body: str, language: str | None) -> tuple[str, str, bool] | None:
+def _with_new_body(target, original_lines: list[str], body: str, language: str | None) -> tuple[str, bool] | None:
     """The function *target* with *body* in the place of its old one (issue #201).
 
-    *body* goes to the level of the old one, whatever level the caller gave it. The answer also has the first lines of
-    the function alone, and whether *body* is surely the new body. It is not sure, and the merge model decides, when
-    something closes the function, a brace or ``end``; when it is decorated; or when one line is given for a function
-    whose parameters take several lines. In these last two, lines with the right indentation did not remove the old body
+    *body* goes to the level of the old one, whatever level the caller gave it. The answer also says whether
+    *body* is surely the new body. It is not sure, and the merge model decides, when something closes the function, a
+    brace or ``end``; when it is decorated; or when one line is given for a function whose parameters take several lines. In these last two, lines with the right indentation did not remove the old body
     before, so a guard line meant to stand above it must not do it now.
     """
     from .text_match import _leading_token
@@ -4266,7 +4277,7 @@ def _with_new_body(target, original_lines: list[str], body: str, language: str |
     lead = first[:len(first) - len(first.lstrip())]
     level = next((line for line in inside if line.strip()), lead + ("\t" if "\t" in lead else "    ") + "x\n")
     new = _align_snippet_to_symbol_indent(body.strip("\r\n") + "\n", level, "".join(inside))
-    return f"{head}\n{new}" + (f"{lead}{closing}\n" if closing else ""), f"{head}\n", sure
+    return f"{head}\n{new}" + (f"{lead}{closing}\n" if closing else ""), sure
 
 
 def _extract_signature_via_ast(
@@ -4324,7 +4335,9 @@ def _extract_signature_via_ast(
         if node.start_point[0] == target_row:
             # Most grammars expose the body via a named field called "body"
             # (Python, Rust, Go, JS/TS, Java, C/C++, Ruby, Swift, PHP, C#).
-            body = node.child_by_field_name("body")
+            # A decorated Python function starts at its decorator, and the
+            # `def` below it holds the body (issue #219).
+            body = (node.child_by_field_name("definition") or node).child_by_field_name("body")
             if body is None:
                 # Kotlin uses an unnamed "function_body" child; Elixir parses
                 # `def foo(a) do ... end` as a call with a "do_block" child.
@@ -5762,10 +5775,7 @@ def chunked_merge(
                 ):
                     composed = _with_new_body(target_node, original_lines, snippet, language)
                     if composed is not None:
-                        # Below a decorator the fallback is only its line, and the model did not see the `def`.
-                        composed_function, first_lines, sure = composed
-                        if len(split_lines(first_lines)) > len(split_lines(target_signature_line)):
-                            target_signature_line = first_lines
+                        composed_function, sure = composed
                         if sure:
                             new_function = composed_function
                         elif _can_be_the_whole_body(target_node, original_lines, composed_function, language):
