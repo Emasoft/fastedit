@@ -4577,6 +4577,72 @@ def _is_the_same_function(node, lines: list[str], other, other_lines: list[str],
     return one is not None and one == two
 
 
+_JS_FUNCTIONS = ("function_declaration", "generator_function_declaration")
+
+
+def _names_in_pattern(node) -> list:
+    """The nodes of the names that a JavaScript pattern sets: ``b``, ``d`` and ``e`` in ``{ b, c: d, ...e }``."""
+    if node.type in ("identifier", "shorthand_property_identifier_pattern"):
+        return [node]
+    if node.type == "pair_pattern":
+        return _names_in_pattern(node.child_by_field_name("value"))
+    if node.type in ("assignment_pattern", "object_assignment_pattern"):  # `h = 2`
+        return _names_in_pattern(node.children[0])
+    if node.type in ("object_pattern", "array_pattern", "rest_pattern"):
+        return [name for child in node.named_children for name in _names_in_pattern(child)]
+    return []
+
+
+def _names_that_a_statement_sets(node) -> list:
+    """The nodes of the names that a statement in JavaScript or TypeScript declares or imports.
+
+    Not those of an interface or a type, which may share the name of a value, nor of a namespace, which can add to one.
+    """
+    if node.type == "export_statement":
+        node = node.child_by_field_name("declaration") or node
+    if node.type == "ambient_declaration" and node.named_children:  # `declare const b: number;`
+        node = node.named_children[0]
+    if node.type in ("lexical_declaration", "variable_declaration"):
+        return [name for part in node.named_children if part.type == "variable_declarator"
+                for name in _names_in_pattern(part.child_by_field_name("name"))]
+    if node.type in ("class_declaration", "abstract_class_declaration", "enum_declaration", *_JS_FUNCTIONS):
+        return [node.child_by_field_name("name")]
+    if node.type != "import_statement":
+        return []
+    names, waiting = [], [child for child in node.children if child.type in ("import_clause", "import_require_clause")]
+    while waiting:
+        part = waiting.pop()
+        if part.type == "import_specifier":
+            names.append(part.child_by_field_name("alias") or part.child_by_field_name("name"))
+        elif part.type == "identifier":
+            names.append(part)
+        else:
+            waiting.extend(part.named_children)
+    return names
+
+
+def _names_set_beside(target, lines: list[str], language: str | None) -> dict[str, tuple[int, bool]]:
+    """The names that other statements of the scope of *target* declare or import: the line, and whether a function may have it.
+
+    That is a function, which can be an overload, and `var`, which a script may set beside a function.
+
+    Only in JavaScript and TypeScript, which do not load a file that declares a name twice.
+    """
+    if language not in ("javascript", "typescript", "tsx"):
+        return {}
+    from ..data_gen.ast_analyzer import parse_code
+
+    node = parse_code(normalize_bare_cr_for_ast("".join(lines)), language).root_node
+    first, last = target.line_start - 1, target.line_end - 1
+    while node is not None and not any(c.start_point[0] == first and c.end_point[0] >= last for c in node.named_children):
+        node = next((c for c in node.named_children if c.start_point[0] <= first and c.end_point[0] >= last), None)
+    return {
+        name.text.decode("utf-8", errors="replace"): (name.start_point[0] + 1, name.parent.type in _JS_FUNCTIONS or statement.type == "variable_declaration")
+        for statement in (node.named_children if node is not None else ()) if not first <= statement.start_point[0] <= last
+        for name in _names_that_a_statement_sets(statement) if name is not None
+    }
+
+
 def _refuse_symbol_the_file_has(
     target, nodes, snippet: str, original_lines: list[str], file_path: str, language: str | None,
 ) -> None:
@@ -4596,8 +4662,9 @@ def _refuse_symbol_the_file_has(
     ]
     snippet = _strip_marker_lines(snippet)  # A Markdown marker parses as a heading.
     spec = _FORMAT_SYMBOL_SPECS.get(language or "")
+    set_beside = {name: place for name, place in _names_set_beside(target, original_lines, language).items() if name in snippet}
     # Most snippets name no neighbour: they need no second parse of the file.
-    if not any(n.name in snippet for n in others) and not (spec and snippet.count(target.name) > 1):
+    if not any(n.name in snippet for n in others) and not (spec and snippet.count(target.name) > 1) and not set_beside:
         return
     before, after = original_lines[:target.line_start - 1], original_lines[target.line_end:]
     head = original_lines[target.line_start - 1]
@@ -4652,10 +4719,16 @@ def _refuse_symbol_the_file_has(
 
     if spec is None and own is not None and own.name != target.name:
         twin = next((o for o in others if _is_the_same_function(own, lines, o, original_lines, language)), None)
-        if twin is not None:
+        line, may_share = (twin.line_start, False) if twin is not None else set_beside.get(own.name, (None, False))
+        if may_share and own.kind != "constant":
+            line = None  # Two functions were compared above.
+        # A constant with a plain value in the place of a constant is no line of a body when nothing stands beside it.
+        alone = own.kind == target.kind == "constant" and own.line_start <= top and not "".join(
+            lines[own.line_end:len(lines) - len(after)]).strip()
+        if line is not None and (alone or _holds_function(own.kind, "".join(lines[own.line_start - 1:own.line_end]), language)):
             raise ValueError(
                 f"the snippet replaces '{target.name}' with a {own.kind} '{own.name}', which the file has at line "
-                f"{twin.line_start} already: it would be there twice. To change '{own.name}', name it as the target. To "
+                f"{line} already: it would be there twice. To change '{own.name}', name it as the target. To "
                 f"put the snippet in the place of both, delete one of them first."
             )
     for node in (n for n in held if n is not own):

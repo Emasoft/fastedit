@@ -245,3 +245,19 @@ def test_a_copied_file_keeps_its_bytes(tmp_path):
     done = _fastedit(tmp_path, "create", "a.py", "--content-file", "old.txt")
     assert done.returncode == 0, done.stderr
     assert (tmp_path / "a.py").read_bytes() == data
+
+
+@pytest.mark.parametrize(("source", "content", "encoding"), [
+    ("# coding: latin-1\nx = '\xe9'\n".encode("latin-1"), "x = '\xe9'\n", "iso8859-1"),  # The coding line is gone.
+    ("# coding: latin-1\nx = '\xe9'\n".encode("latin-1"), "# coding: latin-1\nx = '\u20ac'\n", "iso8859-1"),  # The encoding has no such character.
+], ids=["coding line removed", "no such character"])
+def test_a_refused_write_takes_no_place_in_the_undo_history(tmp_path, source, content, encoding):
+    """The backup was saved first, so each refusal pushed an older state out. The review of pull request 213 found it."""
+    from fastedit.mcp.backup import _atomic_write
+
+    path, saved = tmp_path / "a.py", {}
+    path.write_bytes(source)
+    with pytest.raises(UnsupportedEncodingError):
+        _atomic_write(path, content, backups=saved, encoding=encoding)
+    assert saved == {}
+    assert path.read_bytes() == source
