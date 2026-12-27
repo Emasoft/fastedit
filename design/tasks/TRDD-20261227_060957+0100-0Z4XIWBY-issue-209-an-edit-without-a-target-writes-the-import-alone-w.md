@@ -4,7 +4,7 @@ title: Issue 209 an edit without a target writes the import alone when the merge
 column: todo
 status: tasked
 created: 2026-12-27T06:09:57+0100
-updated: 2026-12-27T06:09:57+0100
+updated: 2026-12-27T09:02:31+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix
@@ -30,3 +30,7 @@ GitHub issue Emasoft/fastedit#209. Script that shows it: scripts_dev/fe92/210/im
 ## Approval log
 
 - 2026-12-27T06:09:57+0100 — MANDATE issued by main-agent@fastedit (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
+
+## STATE
+
+- 2026-12-27: this card also completes box 2 of TRDD-6CRUCN0D. On main (efb73bc) a misplaced line of an edit in several chunks is not written, but the import beside it is. The edit is refused as a whole only with this card.
