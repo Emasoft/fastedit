@@ -6294,6 +6294,8 @@ def chunked_merge(
     rejected_chunks = 0
     chunk_regions = []
     all_rejection_categories: set[str] = set()
+    rejected_names: set[str] = set()
+    written_names: set[str] = set()
 
     for rev_pos, chunk in enumerate(reversed(chunks)):
         chunk_pos = len(chunks) - 1 - rev_pos  # index into `chunks` order
@@ -6459,6 +6461,7 @@ def chunked_merge(
                 chunk.start_line, chunk.end_line, attempts, reason,
             )
             rejected_chunks += 1
+            rejected_names.update(chunk.matched_nodes)
             chunk_regions.append((chunk.start_line, chunk.end_line))
             continue
 
@@ -6474,7 +6477,28 @@ def chunked_merge(
             merged_chunk_lines[-1] += line_ending
 
         result_lines[start_idx:end_idx] = merged_chunk_lines
+        written_names.update(chunk.matched_nodes)
         chunk_regions.append((chunk.start_line, chunk.end_line))
+
+    # An edit of several chunks with ANY rejected one is refused as a whole (issue #209): an import without the function
+    # that needs it is half an edit, and in a text file nothing could tell that the text of the rejected chunk is all that is missing.
+    # Every chunk is reported rejected, so the existing MCP/CLI gates refuse the write. Two functions of one name are
+    # another thing: the snippet means one of them, so the other one is rejected and nothing is missing.
+    # A window of text has only a tag, `<...>`, and no name.
+    missing = any(name.startswith("<") or name not in written_names for name in rejected_names)
+    if rejected_chunks and (_is_structureless_language(language) or (missing and rejected_chunks < len(chunks))):
+        _log.error("%d/%d chunk(s) rejected; keeping the original file, because no part of an edit is written alone", rejected_chunks, len(chunks))
+        return ChunkedMergeResult(
+            merged_code=original_code,
+            parse_valid=False,
+            chunks_used=len(chunks),
+            chunk_regions=list(reversed(chunk_regions)),
+            model_tokens=total_tokens,
+            latency_ms=total_latency,
+            chunks_rejected=len(chunks),
+            retries=total_retries,
+            rejection_categories=tuple(sorted(all_rejection_categories)),
+        )
 
     merged_code = "".join(result_lines)
     # Step 14 (B19/B31): the assembled file is funnelled through the central
@@ -6509,35 +6533,7 @@ def chunked_merge(
     # double-spliced chunk, a dropped or duplicated window — while a
     # faithful assembly (byte-exact reverse-order splices of validated
     # windows) passes by construction.
-    #
-    # A merge with ANY rejected window is refused outright, before the
-    # trait arithmetic even runs: the trait view is the only assembly-
-    # level view a structureless file has, and its tolerance policy
-    # (rightly — it must absorb model seam noise) cannot certify that a
-    # missing window's declared payload is the ONLY thing missing. The
-    # D1 whole-file convention is therefore extended here: the original
-    # file is kept as merged_code (never a silently partial text edit),
-    # parse_valid is forced False (the universal "do not persist this"
-    # signal), and every chunk is reported rejected so the existing
-    # MCP/CLI gates refuse the write naturally.
     if _is_structureless_language(language):
-        if rejected_chunks:
-            _log.error(
-                "%d/%d window(s) rejected — the structureless assembly gate "
-                "refuses a partial text edit; keeping the original file",
-                rejected_chunks, len(chunks),
-            )
-            return ChunkedMergeResult(
-                merged_code=original_code,
-                parse_valid=False,
-                chunks_used=len(chunks),
-                chunk_regions=list(reversed(chunk_regions)),
-                model_tokens=total_tokens,
-                latency_ms=total_latency,
-                chunks_rejected=len(chunks),
-                retries=total_retries,
-                rejection_categories=tuple(sorted(all_rejection_categories)),
-            )
         op, layout_slack, removable = _derived_text_op(original_code, snippet)
         ok, trait_reason = validate_text_output(
             original_code, op, merged_code,
