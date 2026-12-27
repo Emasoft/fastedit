@@ -4,7 +4,7 @@ title: Issue 219 the merge model does not see the def line of a decorated Python
 column: dev
 status: tasked
 created: 2026-12-27T10:44:28+0100
-updated: 2026-12-27T10:44:28+0100
+updated: 2026-12-27T11:26:38+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix
@@ -15,6 +15,7 @@ mandated-by: none
 approved: true
 approval-judge: main-agent@fastedit
 approval-datetime: 2026-12-27T10:44:28+0100
+implementation-commits: [0535c72, d22697f]
 ---
 
 # Issue 219 the merge model does not see the def line of a decorated Python function
