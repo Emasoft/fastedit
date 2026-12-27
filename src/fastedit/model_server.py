@@ -20,7 +20,8 @@ their merges to it over a private Unix socket.
 
 When it cannot run (Windows, ``FASTEDIT_SHARED_MODEL=0``, or it fails to
 start), :class:`SharedEngine` loads the model in the calling process under a
-model slot, and unloads it before it gives the slot back.
+model slot, and unloads it before it gives the slot back. An error while it
+unloads gives the slot back too.
 """
 
 from __future__ import annotations
@@ -35,7 +36,6 @@ import socket
 import struct
 import subprocess
 import sys
-import tempfile
 import threading
 import time
 from collections.abc import Callable
@@ -115,16 +115,26 @@ def _run_dir() -> Path:
 
 
 def socket_path() -> Path:
-    """The socket of the shared process, in a directory only this user can enter."""
-    path = _run_dir() / "model.sock"
+    """The socket of the shared process, in a directory only this user can enter.
+
+    The same for every program that uses this hub. It must not depend on how the
+    program names the hub, nor on its ``TMPDIR``: only one process can serve,
+    and a program that looks elsewhere would never reach it (issue #117).
+
+    A hub with a long path has it in ``/tmp``, which all users share. When another
+    user made that folder first, it is refused, and each program loads the model
+    itself. Nothing is sent to a folder of somebody else.
+    """
+    path = _run_dir().resolve() / "model.sock"
     if len(os.fsencode(path)) <= _MAX_SOCKET_PATH:
         return path
     name = hashlib.sha256(os.fsencode(path)).hexdigest()[:16]
-    directory = Path(tempfile.gettempdir()) / f"fastedit-{os.getuid()}"
-    if len(os.fsencode(directory)) + len(name) + 6 > _MAX_SOCKET_PATH:
-        directory = Path("/tmp") / f"fastedit-{os.getuid()}"
-    directory.mkdir(mode=0o700, exist_ok=True)
-    status = directory.lstat()
+    directory = Path("/tmp") / f"fastedit-{os.getuid()}"
+    try:
+        directory.mkdir(mode=0o700, exist_ok=True)
+        status = directory.lstat()
+    except OSError as e:
+        raise ModelServerUnavailable(f"no folder for its socket: {e}") from e
     if directory.is_symlink() or status.st_uid != os.getuid() or status.st_mode & 0o077:
         raise ModelServerUnavailable(f"{directory} is not private to this user")
     return directory / f"{name}.sock"
@@ -538,7 +548,7 @@ class SharedEngine:
             if self._lease is None:  # Still held when the last load failed.
                 # Not reentrant: the last edit on this pool thread can
                 # hold its model, until another thread has unloaded it.
-                self._lease = acquire_slot("model", reentrant=False)
+                self._lease = acquire_slot("model", reentrant=False, before_retry=self._refuse_when_closed)
             self._refuse_when_closed()  # The wait for the slot can be long.
             self._own_engine = self._build_engine(self._model_path)
         return self._own_engine.merge_auto(*args, **kwargs)
@@ -569,11 +579,15 @@ class SharedEngine:
 
     def _unload(self) -> None:
         lease, self._lease = self._lease, None
-        if self._own_engine is not None:
-            self._own_engine = None
-            _free_model_memory()
-        if lease is not None:
-            lease.release()
+        try:
+            if self._own_engine is not None:
+                self._own_engine = None
+                _free_model_memory()
+        finally:
+            # Also after an error, when some memory can still be in use: a slot that
+            # is never given back stops every later edit that needs the model.
+            if lease is not None:
+                lease.release()
 
 
 def _build_mlx_engine(model_path: str):

@@ -152,7 +152,7 @@ def test_a_failed_load_can_be_tried_again(monkeypatch):
         engine.merge_auto("a", "b")
     assert engine.merge_auto("a", "b").merged_code == "ab"
     engine.close()
-    acquire_slot("model").release()
+    acquire_slot("model", reentrant=False).release()  # A plain call shares a slot that this thread still holds.
 
 
 def test_a_call_cancelled_at_every_await_still_unloads_its_model():
@@ -194,7 +194,7 @@ def test_no_merge_starts_while_the_model_is_unloaded(monkeypatch):
     finally:
         go_on.set()
         thread.join()
-    acquire_slot("model").release()
+    acquire_slot("model", reentrant=False).release()
 
 
 def test_an_edit_that_ended_while_it_waited_for_the_slot_loads_nothing(monkeypatch):

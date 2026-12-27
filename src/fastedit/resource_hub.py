@@ -68,7 +68,7 @@ import os
 import sys
 import threading
 import time
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Self
@@ -531,7 +531,10 @@ def _queue_for_slot(kind: str, file: str | None, shared: bool = True) -> Generat
             )
 
 
-def acquire_slot(kind: str, file: str | None = None, *, reentrant: bool = True) -> SlotLease:
+def acquire_slot(
+    kind: str, file: str | None = None, *, reentrant: bool = True,
+    before_retry: Callable[[], object] | None = None,
+) -> SlotLease:
     """Acquire one slot of *kind*, queueing (polling) when all are busy.
 
     Non-blocking first pass over every slot; when all are held, print the
@@ -546,6 +549,9 @@ def acquire_slot(kind: str, file: str | None = None, *, reentrant: bool = True) 
     With ``reentrant=False`` a slot that this thread already holds is not
     shared but waited for. A pool runs unrelated work on the same thread, so
     there the thread does not tell whose slot it is.
+
+    *before_retry* is called before each further look at the slots. What it
+    raises ends the wait, and no slot is held then.
     """
     # Reentrancy belongs to the acquiring thread only. A different thread
     # must acquire another kernel slot (or wait), even in the same process.
@@ -561,6 +567,8 @@ def acquire_slot(kind: str, file: str | None = None, *, reentrant: bool = True) 
         while True:
             next(queue)
             time.sleep(_POLL_INTERVAL_S)
+            if before_retry is not None:
+                before_retry()
     except StopIteration as done:
         return done.value
 
