@@ -5,6 +5,7 @@ All notable changes to FastEdit are documented in this file. Format: [Keep a Cha
 ## Unreleased
 
 ### Fixed
+- **One snippet for functions far apart, without a target (#133):** the merge model was called for each function and every answer was refused. When the snippet had an import too, only the import was written, with a warning. Such an edit is now refused before the model is called; the message names the places and points to `batch-edit`. Functions far apart that share one name still go to the model, because the snippet can mean only one of them.
 - **The shared model: rare waits and a lost slot (#117):**
   - With a long hub path, the socket was in the `TMPDIR` of each program, so a program with another `TMPDIR`, or one that names the hub through a link, never reached the shared process. It waited, then loaded a second model. The socket of such a hub is now in `/tmp/fastedit-<user id>`, which only this user can enter. With such a hub, restart running MCP servers after the update: an old server looks for the socket in the old place. While an old shared process runs, an edit that needs the model waits until that process ends, by default 5 minutes after its last merge, and fails when the wait for the model slot takes too long.
   - The model slot is free again when an error occurs while the memory of the model is freed.

@@ -5877,6 +5877,23 @@ def chunked_merge(
         )
     is_text_anchor_edit = text_window_snippets is not None
 
+    # Issue #133: each of these chunks would get the whole snippet, and its check
+    # would miss the new lines that are meant for the others. The import block, named
+    # `<imports>` or `imports`, gets its own part, and was written alone then. Not
+    # counted, so left to the model: a function that is called `imports`, and a second
+    # function of a name, because the snippet can mean only one of the two.
+    places = {}
+    if not is_text_anchor_edit:
+        for c in chunks:
+            if names := frozenset(c.matched_nodes) - {"<imports>", "imports"}:
+                places.setdefault(names, f"{', '.join(sorted(names))} (lines {c.start_line}:{c.end_line})")
+    apart = [place for names, place in places.items() if not any(names < other for other in places)]
+    if len(apart) > 1:
+        raise ValueError(
+            f"the snippet changes {len(apart)} places that are too far apart for one merge: {'; '.join(apart)}. Send one edit "
+            f"for each place, with `replace`, `after` or `--lines FROM:TO`; `fastedit batch-edit` takes several together."
+        )
+
     # Reject whole-file merge on large files — model will truncate
     _MAX_WHOLE_FILE_LINES = 150
     is_whole_file = (
