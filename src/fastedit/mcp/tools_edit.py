@@ -31,6 +31,7 @@ from ..write_gates import (
     _rejection_refusal,
     no_change_message,
 )
+from .backup import says_what_is_unchecked
 from .server import ConcurrentModificationError, _atomic_write, mcp
 
 # Once-per-server-session flag — attaches the update banner to the first
@@ -231,6 +232,7 @@ def _persist_merge(
         "attempts retry up to FASTEDIT_MAX_RETRIES times (default 8) before refusing."
     ),
 )
+@says_what_is_unchecked
 async def fast_edit(
     file_path: str,
     edit_snippet: str,
@@ -503,6 +505,7 @@ async def fast_edit(
         "always refused and the file is left unchanged."
     ),
 )
+@says_what_is_unchecked
 async def fast_batch_edit(
     file_path: str,
     edits: str,
@@ -672,6 +675,7 @@ async def fast_batch_edit(
         "exactly what was written and what was refused."
     ),
 )
+@says_what_is_unchecked
 async def fast_multi_edit(
     file_edits: str,
     force: Annotated[bool, Field(

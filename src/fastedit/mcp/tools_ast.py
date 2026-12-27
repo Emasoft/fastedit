@@ -13,7 +13,11 @@ from ..inference.chunked_merge import delete_symbol, move_symbol
 from ..inference.rename import RenameAnalysisError, do_rename_ast
 from ..io_utils import UnsupportedEncodingError, read_source
 from ..split_join import split_lines_keepends
-from .backup import last_undo_step_warning, undo_history_exhausted_message
+from .backup import (
+    last_undo_step_warning,
+    says_what_is_unchecked,
+    undo_history_exhausted_message,
+)
 from .server import ConcurrentModificationError, _atomic_write, mcp
 
 _CONCURRENT_REFUSAL = (
@@ -77,6 +81,7 @@ full diff.
         "Use this instead of fast_edit when removing entire symbols. NAME@top is the NAME that is no member of anything."
     ),
 )
+@says_what_is_unchecked
 async def fast_delete(file_path: str, symbol: str, force: bool = False) -> str:
     """Remove a function, method, or class from a file using AST analysis.
     When ``force`` is False (default) the tool first runs `tldr references`
@@ -188,6 +193,7 @@ async def fast_delete(file_path: str, symbol: str, force: bool = False) -> str:
         "deterministic. Use this for code reorganization and refactoring. NAME@top is the NAME that is no member of anything."
     ),
 )
+@says_what_is_unchecked
 async def fast_move(file_path: str, symbol: str, after: str) -> str:
     """Move a symbol to after another symbol using AST analysis."""
     ctx = mcp.get_context()
@@ -265,6 +271,7 @@ async def fast_move(file_path: str, symbol: str, after: str) -> str:
         "Pass dry_run=True to preview without writing."
     ),
 )
+@says_what_is_unchecked
 async def fast_rename(file_path: str, old_name: str, new_name: str, dry_run: bool = False) -> str:
     """Rename all AST-verified references to a symbol in a single file.
 
@@ -359,6 +366,7 @@ async def fast_rename(file_path: str, old_name: str, new_name: str, dry_run: boo
         "model."
     ),
 )
+@says_what_is_unchecked
 async def fast_rename_all(
     root_dir: str,
     old_name: str,
@@ -538,6 +546,7 @@ async def fast_undo(file_path: str) -> str:
         "use fast_move instead. Pass dry_run=True to preview the plan. NAME@top is the NAME that is no member of anything."
     ),
 )
+@says_what_is_unchecked
 async def fast_move_to_file(
     symbol: str,
     from_file: str,

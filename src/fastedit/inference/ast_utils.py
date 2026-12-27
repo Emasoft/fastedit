@@ -304,6 +304,18 @@ def get_ast_map_from_source(
         the end row itself.
         """
         end_row, end_col = node.end_point
+        # A Scala body without braces ends at the first word of the next definition: only blanks stand before its end on that
+        # row. Then the last part that belongs to the node counts, not a comment that stands as far left as the node (issue #198).
+        level = node.start_point[1]
+        while (end_col or not format_spec) and not source_bytes[node.end_byte - end_col:node.end_byte].strip():
+            inner = next((
+                c for c in reversed(node.children)
+                if source_bytes[c.start_byte:c.end_byte].strip() and not ("comment" in c.type and c.start_point[1] <= level)
+            ), None)
+            if inner is None:
+                break
+            node = inner
+            end_row, end_col = node.end_point
         return end_row if end_col == 0 else end_row + 1
 
     func_types = _FUNCTION_LIKE_NODE_TYPES.get(language, set())

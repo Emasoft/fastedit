@@ -8,6 +8,7 @@ without pulling in the `mcp` package.
 from __future__ import annotations
 
 import contextlib
+import functools
 import hashlib
 import logging
 import os
@@ -16,7 +17,8 @@ import stat
 import sys
 import tempfile
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
+from contextvars import ContextVar
 from pathlib import Path
 
 from ..backup_limits import MAX_BACKUP_AGE_SECS, MAX_BACKUPS_PER_FILE
@@ -673,6 +675,52 @@ def _first_bytes(path: Path) -> bytes | None:
         return None
 
 
+# The files that this command or MCP call wrote as text, because their grammar is not installed. None: nobody asks.
+_written_unchecked: ContextVar[list[str] | None] = ContextVar("written_unchecked", default=None)
+
+
+@contextlib.contextmanager
+def noting_unchecked_writes() -> Iterator[Callable[[], str]]:
+    """Gives a function for the note about files that were written without a syntax check; "" when there are none (issue #198)."""
+    files: list[str] = []
+
+    def note() -> str:
+        return (
+            f"note: the syntax of {', '.join(dict.fromkeys(files))} was not checked, because the grammar for this type of file is "
+            "not installed. It is in the extra `all-grammars` of fastedit, which scripts/install-fork.sh installs."
+        ) if files else ""
+
+    token = _written_unchecked.set(files)
+    try:
+        yield note
+    finally:
+        _written_unchecked.reset(token)
+
+
+def says_what_is_unchecked(tool):
+    """For an MCP tool that writes: the note about unchecked files stands below its answer."""
+    @functools.wraps(tool)
+    async def answer(*args, **kwargs) -> str:
+        with noting_unchecked_writes() as unchecked:
+            said = await tool(*args, **kwargs)
+            note = unchecked()
+        return f"{said}\n{note}" if note else said
+
+    return answer
+
+
+def note_if_unchecked(path: Path) -> None:
+    """Called for each file that an edit wrote."""
+    files = _written_unchecked.get()
+    if files is None:
+        return
+    # Here, because it loads the parser, which not every command needs.
+    from ..data_gen.ast_analyzer import lacks_its_grammar
+
+    if lacks_its_grammar(path):
+        files.append(str(path))
+
+
 def encoded_for(path: Path, content: str, encoding: str) -> bytes:
     """The bytes that *content* is written as into *path*. Raises UnsupportedEncodingError when it cannot be written.
 
@@ -831,6 +879,8 @@ def _atomic_write(
             )
         os.replace(tmp, path)  # atomic on POSIX
         _fsync_directory(path.parent)  # B39: durable rename (best-effort)
+        if isinstance(content, str):  # bytes are a copy or an undo, no edit
+            note_if_unchecked(path)
     except BaseException:
         if not closed:
             os.close(fd)

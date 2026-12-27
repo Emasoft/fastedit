@@ -739,14 +739,13 @@ def test_markdown_grammar_is_structurally_lenient():
         assert diags.errors == []
 
 
-def test_default_install_leaves_unwired_extensions_undetected():
-    """Extensions whose grammar is an EXTRA dependency (or has no wheel at
-    all) stay None: detect_language() promises resolution on a DEFAULT
-    install, so it never advertises a language the default install cannot
-    honor. These are honest plain-text paths — the languages still resolve
-    via get_language() when the all-grammars extra is installed."""
-    for filename in ("main.scala", "init.lua", "script.pl", "app.jl",
-                     "main.zig", "page.svelte", "schema.graphql", "infra.hcl",
+def test_extensions_without_known_symbols_stay_undetected():
+    """Extensions of a language whose symbols fastedit does not know (or that
+    has no wheel at all) stay None. These are honest plain-text paths — the
+    languages still resolve via get_language() when the all-grammars extra is
+    installed. Scala, Lua and GraphQL are detected with it (issue #198)."""
+    for filename in ("script.pl", "app.jl",
+                     "main.zig", "page.svelte", "infra.hcl",
                      "Makefile.mk", "default.nix", "notes.tex", "cfg.ini",
                      "app.vue"):
         assert detect_language(filename) is None, filename

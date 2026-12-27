@@ -5,6 +5,8 @@ All notable changes to FastEdit are documented in this file. Format: [Keep a Cha
 ## Unreleased
 
 ### Fixed
+- **Scala, Lua and GraphQL files (#198):** they were edited as text, although their grammars are in the `all-grammars` extra. Replacing a Scala or Lua function with a comment above it wrote the old and the new lines, with exit code 0, and an edit that breaks the syntax was written. With the extra they are edited like the other languages now (`.scala`, `.sc`, `.sbt`, `.lua`, `.graphql`, `.graphqls`, `.gql`). Without it nothing changes, but the answer says that the syntax was not checked and names the extra.
+  - **Also refused now:** an edit that breaks the syntax of such a file. A GraphQL type can be replaced, deleted and moved by its name; it was refused, because its end was not known.
 - **Refused writes (#218, #223):** a new character that the encoding of the file lacks, a changed coding line, and a file that another program changed at the same time ended in a Python traceback in `edit`, `batch-edit`, `multi-edit` or `create`. They end in one line that starts with `Error:` now.
   - `multi-edit` wrote the files before the one that cannot be written, and `move-to-file` could stop after the target file, so that the function stood in both files. Both check every file before they write the first one.
 - **A class or block without a statement (#217):** `move-to-file` took the only method out of a Python class, and the source file did not load any more, with exit code 0. The move is refused now, as `delete` and `move` refuse it.

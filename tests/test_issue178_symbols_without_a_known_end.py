@@ -38,12 +38,12 @@ def run(tmp_path, monkeypatch):
 @needs_tldr
 @pytest.mark.parametrize("command", ["edit", "delete", "move"])
 @pytest.mark.parametrize(("name", "text", "symbol", "other", "line"), [
-    ("a.graphql", GRAPHQL, "A", "B", 1), ("Makefile", MAKE, "all", "b", 1), ("a.ini", INI, "a", "b", 1),
+    ("Makefile", MAKE, "all", "b", 1), ("a.ini", INI, "a", "b", 1),
     ("a.ini", INI, "w", "z", 7), ("a.properties", PROPERTIES, "B", "C", 2),
     ("a.properties", 'A="1\n2"\nC=4\n', "A", "C", 1), ("a.properties", "A='it\n2'\nC=4\n", "A", "C", 1),
     ("a.ini", "[s]\nA = 1\n\n  2\nC = 4\n", "A", "C", 2), ("a.ini", "[s]\nA = 1\n; c\n  2\nC = 4\n", "A", "C", 2),
     ("a.ini", '[s]\nA = """1\n2"""\nC = 4\n', "A", "C", 2),
-], ids=["graphql", "makefile", "ini section", "ini value on two lines", "backslash", "double quote", "single quote", "a blank line in the value", "a comment in the value", "three quotes"])
+], ids=["makefile", "ini section", "ini value on two lines", "backslash", "double quote", "single quote", "a blank line in the value", "a comment in the value", "three quotes"])
 def test_a_symbol_without_a_known_end_is_refused(run, command, name, text, symbol, other, line):
     arguments = {"edit": ["--replace", symbol, "--snippet", f"{symbol} new\n"], "delete": [symbol], "move": [symbol, "--after", other]}
     done, after = run(name, text, command, *arguments[command])
@@ -72,3 +72,14 @@ def test_an_mdx_section_is_a_markdown_section(run):
     assert (done.returncode, after) == (0, text.replace("old", "new")), done.stderr
     done, after = run("a.mdx", text, "delete", "A")
     assert (done.returncode, after) == (0, 'import X from "x"\n\n## B\n\nbee\n'), done.stderr
+
+
+@pytest.mark.parametrize(("command", "arguments", "expected"), [
+    ("edit", ["--replace", "A", "--snippet", "type A {\n  z: Int\n}\n"], GRAPHQL.replace("x: Int", "z: Int")),
+    ("delete", ["A"], "type B {\n  y: Int\n}\n"), ("move", ["A", "--after", "B"], "type B {\n  y: Int\n}\n\ntype A {\n  x: Int\n}\n"),
+])
+def test_a_graphql_type_has_a_known_end_with_its_grammar(run, command, arguments, expected):
+    """It was refused like the types of file above until issue 198."""
+    pytest.importorskip("tree_sitter_graphql")
+    done, after = run("a.graphql", GRAPHQL, command, *arguments)
+    assert (done.returncode, after) == (0, expected), done.stderr

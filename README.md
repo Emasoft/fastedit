@@ -384,7 +384,7 @@ Per-language model accuracy (156-example benchmark):
 
 **Default install** (hard dependencies, wired by file extension): Python, JavaScript, TypeScript/TSX, Rust, Go, Java, C, C++, Ruby, Swift, Kotlin, C#, PHP, Elixir — plus the core formats HTML, XML/SVG/DTD, Markdown, JSON, YAML, CSS, Bash, TOML, SQL, and Dockerfile (26 grammars wired by extension).
 
-**With the `all-grammars` extra** (always installed by `scripts/install-fork.sh`): Scala, Lua, Perl, Julia, Zig, Svelte, GraphQL, HCL/Terraform, Make, Nix, and every language in the bundled tree-sitter pack resolve on explicit `language=` requests (verified against the e2e census in `tests/golden/pack_census.json`).
+**With the `all-grammars` extra** (always installed by `scripts/install-fork.sh`): Scala, Lua and GraphQL files are edited with their grammar like the languages above. Without the extra they are edited as text, and the answer says that the syntax was not checked. Perl, Julia, Zig, Svelte, HCL/Terraform, Make, Nix, and every language in the bundled tree-sitter pack resolve on explicit `language=` requests (verified against the e2e census in `tests/golden/pack_census.json`).
 
 ## Testing
 

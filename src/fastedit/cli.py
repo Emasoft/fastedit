@@ -3647,7 +3647,7 @@ def cmd_create(args):
 
     from .filetype import is_text_file
     from .io_utils import declared_encoding
-    from .mcp.backup import BackupStore, _atomic_write
+    from .mcp.backup import BackupStore, _atomic_write, noting_unchecked_writes
 
     _reset_dash_stdin_latch()
     # Flag-conflict first: it is knowable from argv alone and must not be
@@ -3733,7 +3733,8 @@ def cmd_create(args):
         _atomic_write(path, raw, backups=backups)  # A copy of the bytes, also below an outdated coding line.
     else:
         # A new file with a coding line is written as that line says (issue #154).
-        _atomic_write(path, content, backups=backups, encoding=declared_encoding(raw, path) or "utf-8")
+        with noting_unchecked_writes():  # No note: `create` checks the syntax of no file.
+            _atomic_write(path, content, backups=backups, encoding=declared_encoding(raw, path) or "utf-8")
     # Issue 38: content read from a file keeps bare-CR endings now, and
     # counting LF alone reported such a file as one line.
     total_lines = len(split_lines_keepends(content))
@@ -4380,8 +4381,15 @@ def _indent_columns(value: str) -> int:
 
 def main():
     """Run one command. A write that is refused ends in one line, not in a traceback (issues #218 and #223)."""
+    from .mcp.backup import noting_unchecked_writes
+
     try:
-        _run_command()
+        with noting_unchecked_writes() as unchecked:
+            try:
+                _run_command()
+            finally:
+                if note := unchecked():
+                    print(note, file=sys.stderr)
     except Exception as e:
         from .io_utils import UnsupportedEncodingError
         from .mcp.backup import ConcurrentModificationError

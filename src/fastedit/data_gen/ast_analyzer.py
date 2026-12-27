@@ -190,13 +190,12 @@ _LANGUAGE_PACK_MODULES: tuple[str, ...] = (
 # File extension -> language mapping. Every value MUST be a canonical name
 # resolvable by :func:`get_language` whose grammar is a HARD dependency —
 # detect_language() promises resolution on a DEFAULT install, so B2 wires
-# only the core-format extensions here. Languages served by the optional
-# ``all-grammars`` extra (scala, lua, perl, julia, zig, svelte, graphql,
-# hcl, make, nix, and every pack-only language) deliberately have NO
-# extension mapping: they resolve when requested explicitly
-# (``language="scala"``) and raise the typed GrammarUnavailableError with a
-# pip hint when the extra is absent — never a silent plain-text fallback
-# for a file fastedit claims to understand.
+# only the core-format extensions here. Languages of the optional
+# ``all-grammars`` extra stand in EXTRA_EXTENSION_TO_LANGUAGE when fastedit
+# knows their symbols. The others (perl, julia, zig, svelte, hcl, make, nix,
+# and every pack-only language) have NO extension mapping: they resolve when
+# requested explicitly (``language="perl"``) and raise the typed
+# GrammarUnavailableError with a pip hint when the extra is absent.
 EXTENSION_TO_LANGUAGE: dict[str, str] = {
     ".py": "python",
     ".js": "javascript",
@@ -251,6 +250,17 @@ EXTENSION_TO_LANGUAGE: dict[str, str] = {
     ".toml": "toml",
     ".sql": "sql",
     ".dockerfile": "dockerfile",
+}
+# The languages of the ``all-grammars`` extra whose symbols fastedit knows. detect_language() names them only when their
+# grammar is installed. Without it such a file is edited as text, and the answer to a write says so (issue #198).
+EXTRA_EXTENSION_TO_LANGUAGE: dict[str, str] = {
+    ".scala": "scala",
+    ".sc": "scala",
+    ".sbt": "scala",
+    ".lua": "lua",
+    ".graphql": "graphql",
+    ".graphqls": "graphql",
+    ".gql": "graphql",
 }
 # Files known by their name: ``Dockerfile``, and ``Dockerfile.dev`` by the part before the dot.
 _FILE_NAME_TO_LANGUAGE: dict[str, str] = {"dockerfile": "dockerfile", "containerfile": "dockerfile"}
@@ -703,10 +713,29 @@ def get_parser(lang: str) -> tree_sitter.Parser:
     return parser
 
 
+@functools.cache
+def _has_grammar(language: str) -> bool:
+    try:
+        get_language(language)
+    except GrammarUnavailableError:
+        return False
+    return True
+
+
 def detect_language(file_path: str | Path) -> str | None:
-    """Detect language from the file extension, else from the file name."""
+    """Detect language from the file extension, else from the file name.
+
+    A language of the ``all-grammars`` extra counts only when its grammar is installed.
+    """
     path = Path(file_path)
-    return EXTENSION_TO_LANGUAGE.get(path.suffix.lower()) or _FILE_NAME_TO_LANGUAGE.get(path.name.lower().split(".")[0])
+    language = EXTENSION_TO_LANGUAGE.get(path.suffix.lower()) or _FILE_NAME_TO_LANGUAGE.get(path.name.lower().split(".")[0])
+    extra = EXTRA_EXTENSION_TO_LANGUAGE.get(path.suffix.lower())
+    return language or (extra if extra and _has_grammar(extra) else None)
+
+
+def lacks_its_grammar(file_path: str | Path) -> bool:
+    """Whether fastedit would know the language of the file if the ``all-grammars`` extra was installed."""
+    return Path(file_path).suffix.lower() in EXTRA_EXTENSION_TO_LANGUAGE and detect_language(file_path) is None
 
 
 @dataclass(frozen=True)
