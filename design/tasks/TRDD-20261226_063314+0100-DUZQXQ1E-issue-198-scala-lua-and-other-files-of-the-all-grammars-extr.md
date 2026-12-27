@@ -4,7 +4,7 @@ title: Issue 198 Scala, Lua and other files of the all-grammars extra are edited
 column: todo
 status: tasked
 created: 2026-12-26T06:33:14+0100
-updated: 2026-12-27T21:05:47+0100
+updated: 2026-12-27T21:21:32+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix
@@ -52,3 +52,4 @@ No file extension leads to the languages of the extra. Such a file is edited as 
 - 2026-12-27 — Real files read without an error: Lua 60 of 60, Perl 60 of 60, Zig 57 of 60, Make 28 of 34, Scala 61 of 61, Julia 78 of 80, Svelte 24 of 24, GraphQL 9 of 10, HCL 63 of 63, Nix 147 of 150.
 - 2026-12-27 — With the real command, replacing a commented Scala or Lua function wrote the old and the new line, exit code 0. A GraphQL type was refused, because its end was not known.
 - 2026-12-27 — The decision not to detect these files, and its test in test_grammar_resolver.py, are changed on purpose: they lead to the wrong edits above.
+- 2026-12-27 — Part 1 measured, draft: right without the model Scala 299 of 300 (three seeds), Lua 100, GraphQL 100, Kotlin as yardstick 100. None written wrong. One Scala edit was refused, to keep a lost member. The first try had 5 of 100 valid Scala edits refused, because a function without braces reached into the next definition; the end of a symbol is corrected for that. GraphQL was measured on one schema only.
