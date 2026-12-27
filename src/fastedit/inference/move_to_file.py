@@ -2191,9 +2191,11 @@ def move_to_file(
     # --- Extract span from source (in-memory) ----------------------------
     remaining_src_lines, span, extracted = _extract_span(str(from_path), src_text, symbol)
     symbol = symbol_name(symbol)  # from here on it is searched for and written into imports
-    # Latin-1 is only the guess for a file that is not UTF-8, so its characters are not converted.
-    same_encoding = src_encoding.removesuffix("-sig") == dst_encoding.removesuffix("-sig")
-    if not same_encoding and not "".join(extracted).isascii():
+    # Latin-1 is only the guess for a file that is not UTF-8, so its characters are not converted. A coding line is
+    # no guess, and gives the codec another name than `latin-1` (issue #154).
+    guessed = [encoding == "latin-1" for encoding in (src_encoding, dst_encoding)]
+    same_encoding = codecs.lookup(src_encoding.removesuffix("-sig")) == codecs.lookup(dst_encoding.removesuffix("-sig"))
+    if any(guessed) and not same_encoding and not "".join(extracted).isascii():
         raise ValueError(
             f"'{symbol}' has characters that are not ASCII, and the two files have different encodings: "
             f"{from_file} is read as {src_encoding}, {to_file} as {dst_encoding}. "
@@ -2461,6 +2463,11 @@ def move_to_file(
     if unreadable:
         plan.warnings.append(
             f"imports of '{symbol}' were not looked for in {len(unreadable)} path(s) that cannot be read, such as {unreadable[0]}."
+        )
+    if all(guessed) and not "".join(extracted).isascii():
+        plan.warnings.append(
+            f"'{symbol}' has characters that are not ASCII. {from_path} and {to_path} are not UTF-8 and name no encoding, "
+            "so it was assumed that they have the same one."
         )
     # Issue 39: a source left with nothing but whitespace is almost always
     # dead now; say so instead of leaving an empty file behind silently.

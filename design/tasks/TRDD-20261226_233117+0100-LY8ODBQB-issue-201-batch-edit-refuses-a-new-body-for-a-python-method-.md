@@ -1,10 +1,10 @@
 ---
 trdd-id: LY8ODBQB
 title: Issue 201 batch-edit refuses a new body for a Python method or a Kotlin function with a block
-column: todo
+column: dev
 status: tasked
 created: 2026-12-26T23:31:17+0100
-updated: 2026-12-26T23:31:17+0100
+updated: 2026-12-27T05:22:08+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix
@@ -15,6 +15,7 @@ mandated-by: none
 approved: true
 approval-judge: main-agent@fastedit
 approval-datetime: 2026-12-26T23:31:17+0100
+implementation-commits: [d2fee41, 5e82fb2]
 ---
 
 # Issue 201 batch-edit refuses a new body for a Python method or a Kotlin function with a block
@@ -31,3 +32,8 @@ The library puts the old signature above a new body. In a Python class it leaves
 ## Approval log
 
 - 2026-12-26T23:31:17+0100 — MANDATE issued by main-agent@fastedit (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
+
+## Findings
+
+- 2026-12-27 — The Kotlin example was run with the real model: the block is put above the old body and written. The first box is ticked for that reading. A whole new Kotlin body is refused after the answer of the model; that is part of TRDD-YZYX9IM2.
+- 2026-12-27 — Correction. The first box is not ticked. The entry above used a function with a last line return x that the issue does not have. With the exact example the real model gives the new body and invents other functions, so the answer is refused and the file stays as it was. The braces are no longer lost, but the Kotlin example is not written. Issue 201 stays open for Kotlin; the way there is TRDD-YZYX9IM2.

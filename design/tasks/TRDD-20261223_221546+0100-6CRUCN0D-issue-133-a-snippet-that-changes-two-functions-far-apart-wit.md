@@ -1,10 +1,10 @@
 ---
 trdd-id: 6CRUCN0D
 title: Issue 133 a snippet that changes two functions far apart without a target is refused after calling the model
-column: todo
+column: dev
 status: tasked
 created: 2026-12-23T22:15:46+0100
-updated: 2026-12-23T22:19:28+0100
+updated: 2026-12-27T02:50:40+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix

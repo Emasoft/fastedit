@@ -1,0 +1,32 @@
+---
+trdd-id: 0Z4XIWBY
+title: Issue 209 an edit without a target writes the import alone when the merge of the function is refused
+column: todo
+status: tasked
+created: 2026-12-27T06:09:57+0100
+updated: 2026-12-27T06:09:57+0100
+current-owner: main-agent@fastedit
+created-by: main-agent@fastedit
+task-type: bugfix
+min-approval-requirement: none
+assignee: main-agent@fastedit
+mandate: true
+mandated-by: none
+approved: true
+approval-judge: main-agent@fastedit
+approval-datetime: 2026-12-27T06:09:57+0100
+---
+
+# Issue 209 an edit without a target writes the import alone when the merge of the function is refused
+
+GitHub issue Emasoft/fastedit#209. Script that shows it: scripts_dev/fe92/210/imp2.py (not tracked).
+
+## Acceptance
+
+- [ ] All of the edit is written or the file stays as it was.
+- [ ] A test fails on the code before the change and passes after it.
+- [ ] The full suite is green and the issue is closed by a pull request.
+
+## Approval log
+
+- 2026-12-27T06:09:57+0100 — MANDATE issued by main-agent@fastedit (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.

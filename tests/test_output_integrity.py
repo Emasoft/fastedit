@@ -502,6 +502,14 @@ class TestMLXTokenCapTruncation:
         """Install the shared mlx/mlx_lm module mocks for one test."""
         from test_mlx_engine import _build_mlx_mocks
 
+        # An earlier test file can have imported the engine with the real mlx. It would
+        # then look for a real model.
+        for mod in (
+            "fastedit.inference.mlx_engine",
+            "fastedit.inference.cache_utils",
+            "fastedit.inference.prefix_cache",
+        ):
+            sys.modules.pop(mod, None)
         modules, mocks = _build_mlx_mocks()
         saved = {}
         for name, mod in modules.items():

@@ -207,8 +207,12 @@ def _string_interior_flags(text: str) -> list[bool]:
     Uses the shared :func:`split_join.mask_string_spans` masker. For such a
     line the leading whitespace is string CONTENT (it sits between the
     delimiters), so indent-shifting it would rewrite user data (B7/B30).
+
+    The masker leaves closing quotes and escapes as they are, and a line can
+    begin with them. So each line gets a letter in front, which is masked in a
+    string whatever follows it (issue #205).
     """
-    masked = mask_string_spans(text)
+    masked = mask_string_spans("".join("x" + line for line in split_lines_keepends(text)))
     return [m[:1] == STRING_MASK for m in split_lines(masked)]
 
 

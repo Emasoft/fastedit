@@ -3624,6 +3624,7 @@ def cmd_create(args):
     import os
 
     from .filetype import is_text_file
+    from .io_utils import declared_encoding
     from .mcp.backup import BackupStore, _atomic_write
 
     _reset_dash_stdin_latch()
@@ -3706,7 +3707,11 @@ def cmd_create(args):
         sys.exit(1)
 
     backups = BackupStore()
-    _atomic_write(path, content, backups=backups)
+    if args.content is None and args.content_file is not None:
+        _atomic_write(path, raw, backups=backups)  # A copy of the bytes, also below an outdated coding line.
+    else:
+        # A new file with a coding line is written as that line says (issue #154).
+        _atomic_write(path, content, backups=backups, encoding=declared_encoding(raw, path) or "utf-8")
     # Issue 38: content read from a file keeps bare-CR endings now, and
     # counting LF alone reported such a file as one line.
     total_lines = len(split_lines_keepends(content))
