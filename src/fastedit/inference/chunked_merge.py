@@ -4438,8 +4438,8 @@ def _what_parts_it(node, lines: list[str], language: str | None) -> tuple | None
     """What lets a function of the same name stand beside *node*. Two functions with equal answers are one, twice.
 
     That is the type of a Go receiver, a getter or setter, and `self.` or `String.` before the name. Where functions can
-    be overloaded, also the parameters. None when an attribute allows it, or when it only declares an overload.
-    Visibility, `async` and `export` part nothing.
+    be overloaded, also the parameters, and in Swift the result, `async` and `where`. None when an attribute allows it,
+    or when it only declares an overload. Visibility and `export` part nothing, nor does `async` before the name.
     """
     first = _line_of_the_name(node, lines)
     above = node.line_start - 1

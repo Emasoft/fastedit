@@ -309,6 +309,7 @@ SWIFT = [
     ("b(x: Int, y: Int)", "b(x:Int,y:Int)", False),
     ("b(x: Int)", "b(x: Int) throws", False), ("b(x: Int)", "b(x: Int) async", True),
     ("b(at x: Int)", "b(to x: Int)", True), ("b(_ x: Int)", "b(_ x: String)", True), ("b(_ x: Int)", "b(_ x: inout Int)", True),
+    ("b<T>(_ x: T) where T: Equatable", "b<T>(_ x: T) where T: Hashable", True),
     ("b(_ x: Int) -> Int", "b(_ x: Int) -> String", True), ("b(x: Int)", "b(x: Int, y: Int)", True),
 ]
 
