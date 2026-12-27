@@ -59,3 +59,11 @@ def test_a_name_of_two_types_needs_the_type(run):
 
 def test_a_broken_line_is_refused(run):
     assert run(ZIG, "edit", "--lines", "23:23", "--snippet", "    return (x;")[:2] == (1, ZIG)
+
+
+def test_a_function_that_the_grammar_misreads_is_refused_by_its_name(run):
+    """A call of `await` with four arguments, as in the library of Zig: the function goes on over the one below it."""
+    text = "fn cancel(a: u8) void {\n    await(a, 1, 2, 3);\n}\n\nfn other() u8 {\n    return 2;\n}\n"
+    code, now, said = run(text, "delete", "cancel", "--force")
+    assert (code, now) == (1, text)
+    assert "cannot tell where the function 'cancel' ends" in said

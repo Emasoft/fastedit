@@ -600,7 +600,7 @@ _FUNCTION_LIKE_NODE_TYPES: dict[str, set[str]] = {
 }
 
 # Languages whose grammar misreads some valid code, so that a definition with an error in it can end far below its last
-# line: 3 of 9,512 subs in the Perl files of macOS, and 1 of 16,268 symbols in the library of Zig. When the lines of
+# line: 5 of 30,544 subs in the Perl files of macOS, and 1 of 16,268 symbols in the library of Zig. When the lines of
 # such a symbol also look as if it ended elsewhere, it is refused by its name, as one without a known end.
 _MISREADS_VALID_CODE = frozenset({"perl", "zig"})
 
