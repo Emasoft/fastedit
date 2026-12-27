@@ -5,6 +5,8 @@ All notable changes to FastEdit are documented in this file. Format: [Keep a Cha
 ## Unreleased
 
 ### Fixed
+- **Line edits that break the file (#222):** `edit --insert-after`, `--insert-before` and `--lines FROM:TO --delete` wrote a file that no longer parses, with exit code 0. `lines-edit`, `--replace-literal` and `--lines` with a snippet refused the same change. All of them refuse it now. A file that did not parse before can still be edited.
+  - **Also refused now:** an opening line alone, to be closed by a second command. Give both lines in one `lines-edit`.
 - **Memory of the merge model (#221):** for every request the engine copied its prompt cache after each 128 tokens and kept the copies until the next request, although nothing reads them in the default setting. They grew with the square of the prompt: about 1 GB at 2,000 tokens, more than half of the model itself. No copy is made now. The answers are the same.
 - **A method moved to another file (#214):** without `--after`, `move-to-file` wrote a method with its indentation below the end of the target file, with exit code 0. Python did not load that file, and in other languages the method stood outside of any class. The move is refused now, as inside one file. That holds for a function of an Elixir module and a nested Python class too. Name a method of the class that it should go to. Whether something still calls the method in its old class is not checked.
 - **No half edits (#209):** a snippet without a target that brings an import and changes a function far below was written in part when the merge of the function was refused: the import was there, the function unchanged, and only a warning said so. Nothing is written now, as in text files and in `batch-edit`.
