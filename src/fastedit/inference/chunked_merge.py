@@ -4103,9 +4103,12 @@ def _with_new_body(target, original_lines: list[str], body: str, language: str |
     """The function *target* with *body* in the place of its old one (issue #201).
 
     Only where indentation alone holds the body: *body* goes to the level of the old one, whatever level the caller gave
-    it. None where something closes the function, a brace or ``end``: there the merge model places such lines.
+    it. None where the merge model places such lines: something closes the function, a brace or ``end``; it is decorated;
+    or one line is given for a function whose parameters take several lines. In these last two, lines with the
+    right indentation did not remove the old body before, so a guard line meant to stand above it must not do it now.
     """
     from ..data_gen.ast_analyzer import parse_code
+    from .text_match import _leading_token
 
     if not language:
         return None
@@ -4126,6 +4129,11 @@ def _with_new_body(target, original_lines: list[str], body: str, language: str |
     if head.endswith(("=", "=>")) or (opener is not None and opener.type in ("=", "=>")):
         raise ValueError(f"'{target.name}' is one expression without a body of its own. Give the whole function in the snippet.")
     if opener is not None or (old.next_sibling is not None and "comment" not in old.next_sibling.type):
+        return None
+    if old.parent.start_point[0] > target.line_start - 1:  # A decorator stands above the first line.
+        return None
+    # Below a ``return`` or a ``raise`` no old line would run, so that one line is a whole body.
+    if len(split_lines(head)) > 1 and len(split_lines(body.strip())) == 1 and _leading_token(body.strip()) not in ("return", "raise"):
         return None
     inside = original_lines[target.line_start - 1 + len(split_lines(head)):target.line_end]
     lead = head[:len(head) - len(head.lstrip())]

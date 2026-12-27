@@ -9,7 +9,7 @@ from fastedit.inference.chunked_merge import chunked_merge
 
 HEADS = {
     "function": ("{}", "def a(x):\n", 0), "method": ("class C:\n{}", "def a(self):\n", 4),
-    "long head": ("class C:\n{}", "def a(\n    self,\n    x,\n):\n", 4), "decorated": ("{}", "@cache\n@log(lambda: 1)\ndef a():\n", 0),
+    "long head": ("class C:\n{}", "def a(\n    self,\n    x,\n):\n", 4),
 }
 BODIES = ["fresh()\nother()\n", "if x:\n    fresh()\n", "value = compute()\nreturn value\n", "return x\n"]
 
@@ -35,6 +35,24 @@ def test_a_new_python_body_goes_to_its_level(head, body, depth):
     result = _replace(source, _pad(body, depth))
     assert result.merged_code == want
     assert "2 original lines are not in the snippet" in result.note  # A forgotten keep-marker looks the same.
+
+
+@pytest.mark.parametrize("depth", [0, 4, 8])
+@pytest.mark.parametrize(("first", "body"), [
+    ("def a(\n    self,\n    x,\n):\n", "guard()\n"), ("@cache\n@log(lambda: 1)\ndef a(self, x):\n", "guard()\n"),
+    ("@cache\ndef a(self, x):\n", "if not x:\n    return 0\n"), ("@cache\ndef a(\n    self,\n):\n", "return 5\n"),
+])
+def test_the_model_places_what_did_not_remove_the_old_body(first, body, depth):
+    """Without a word about the old lines such a snippet can be a guard to put above them."""
+    source, seen = "class C:\n" + _pad(first + "    old()\n    two()\n", 4), []
+
+    def model(chunk, snippet, _language):
+        seen.append(chunk)
+        raise ValueError("seen")
+
+    with pytest.raises(ValueError, match="seen"):
+        chunked_merge(source, _pad(body, depth), "a.py", model, language="python", replace="a")
+    assert "old()" in seen[0]
 
 
 @pytest.mark.parametrize("depth", [0, 4, 8])
