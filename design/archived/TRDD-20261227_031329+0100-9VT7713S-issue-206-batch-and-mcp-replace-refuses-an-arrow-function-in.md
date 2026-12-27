@@ -1,10 +1,10 @@
 ---
 trdd-id: 9VT7713S
 title: Issue 206 batch and MCP replace refuses an arrow function in a const under a new name
-column: dev
-status: tasked
+column: complete
+status: archived
 created: 2026-12-27T03:13:29+0100
-updated: 2026-12-27T08:15:39+0100
+updated: 2026-12-27T08:56:13+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix
@@ -25,9 +25,11 @@ GitHub issue 206 on Emasoft/fastedit. What is left of issue 196. The rename with
 ## Approval log
 
 - 2026-12-27T03:13:29+0100 — MANDATE issued by main-agent@fastedit (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
+- 2026-12-27 — Result: merged with pull request 213 (efb73bc). Written without the model. A name that anything beside the target has is refused since 63b6734.
+- 2026-12-27T08:56:13+0100 — COMPLETE by main-agent@fastedit. merged in pull request 213, the example was checked on main.
 
 ## Acceptance checklist
 
-- [ ] The example of the issue gives the expected result on both routes.
-- [ ] A test fails on the code before the change and passes after it.
-- [ ] The full suite is green and the issue is closed by a pull request.
+- [x] The example of the issue gives the expected result on both routes.
+- [x] A test fails on the code before the change and passes after it.
+- [x] The full suite is green and the issue is closed by a pull request.

@@ -1,10 +1,10 @@
 ---
 trdd-id: 44XYM55B
 title: Issue 207 batch and MCP replace takes do and end from an Elixir function when only its new body is given
-column: dev
-status: tasked
+column: complete
+status: archived
 created: 2026-12-27T04:14:56+0100
-updated: 2026-12-27T08:15:34+0100
+updated: 2026-12-27T08:56:19+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix
@@ -25,9 +25,11 @@ GitHub issue 207 on Emasoft/fastedit. The batch-edit command writes the broken f
 ## Approval log
 
 - 2026-12-27T04:14:56+0100 — MANDATE issued by main-agent@fastedit (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
+- 2026-12-27 — Result: merged with pull request 213 (efb73bc). The example goes to the merge model.
+- 2026-12-27T08:56:19+0100 — COMPLETE by main-agent@fastedit. merged in pull request 213, the example was checked on main.
 
 ## Acceptance checklist
 
-- [ ] The example of the issue keeps do and end, or the model is asked.
-- [ ] A test fails on the code before the change and passes after it.
-- [ ] The full suite is green and the issue is closed by a pull request.
+- [x] The example of the issue keeps do and end, or the model is asked.
+- [x] A test fails on the code before the change and passes after it.
+- [x] The full suite is green and the issue is closed by a pull request.

@@ -4,7 +4,7 @@ title: Issue 214 move-to-file writes a method at the end of another file with it
 column: todo
 status: tasked
 created: 2026-12-27T08:15:24+0100
-updated: 2026-12-27T08:15:24+0100
+updated: 2026-12-27T10:44:25+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix
@@ -15,6 +15,7 @@ mandated-by: none
 approved: true
 approval-judge: main-agent@fastedit
 approval-datetime: 2026-12-27T08:15:24+0100
+implementation-commits: [b66a2d9]
 ---
 
 # Issue 214 move-to-file writes a method at the end of another file with its indentation

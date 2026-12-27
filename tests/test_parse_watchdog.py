@@ -24,13 +24,14 @@ Two mechanisms, both born from the Phase F 175-language census:
    a .test file still rejects the merge.
 
 The wedge tests use the REAL hang — the only honest test — bounded by the
-subprocess's own timeout (no pytest-timeout involvement).
+subprocess's own timeout (no pytest-timeout involvement). They check that this
+timeout ended the parse. None limits the total time: that depends on how busy
+the machine is (issue #211), and a wedge without a timeout never returns.
 """
 
 from __future__ import annotations
 
 import importlib.util
-import time
 
 import pytest
 
@@ -95,14 +96,11 @@ def test_declarative_tables_pin_the_founding_members():
 
 @requires_pack
 def test_guarded_grammar_healthy_input_returns_real_diagnostics():
-    t0 = time.perf_counter()
     diags = parse_diagnostics(HEALTHY_COBOL, "cobol")
-    elapsed = time.perf_counter() - t0
     assert diags.errors == []
     assert diags.is_valid is True
     assert diags.grammar_artifacts == ()
     assert diags.source == HEALTHY_COBOL
-    assert elapsed < 15.0, "healthy guarded parse must stay inside the bound"
 
 
 @requires_pack
@@ -136,25 +134,18 @@ def test_guarded_grammar_routes_through_the_watchdog(monkeypatch):
 def test_guarded_grammar_pathological_input_raises_typed_timeout():
     # The REAL hang (grammar error recovery loops on `x`), bounded by the
     # shipped default deadline — the only honest wedge test.
-    t0 = time.perf_counter()
     with pytest.raises(ParseWatchdogTimeout) as excinfo:
         parse_diagnostics(PATHOLOGICAL_COBOL, "cobol")
-    elapsed = time.perf_counter() - t0
     assert excinfo.value.language == "cobol"
     assert excinfo.value.timeout_seconds == PARSE_WATCHDOG_TIMEOUT_SECONDS
     assert "cobol" in str(excinfo.value)
-    # Killed at the deadline, never unbounded.
-    assert elapsed < PARSE_WATCHDOG_TIMEOUT_SECONDS + 5.0
 
 
 @requires_pack
 def test_bounded_helper_honors_a_custom_deadline():
-    t0 = time.perf_counter()
     with pytest.raises(ParseWatchdogTimeout) as excinfo:
         bounded_parse_diagnostics(PATHOLOGICAL_COBOL, "cobol", timeout_seconds=2.0)
-    elapsed = time.perf_counter() - t0
     assert excinfo.value.timeout_seconds == 2.0
-    assert elapsed < 12.0
 
 
 def test_validate_parse_routes_guarded_grammar_through_the_watchdog(
@@ -214,28 +205,35 @@ def test_ast_map_guarded_healthy_probes_then_parses(monkeypatch):
     real_bounded = ast_analyzer.bounded_parse_diagnostics
 
     def recording_bounded(source, language, timeout_seconds=None):
+        diagnostics = real_bounded(source, language, timeout_seconds)
         probes.append(language)
-        return real_bounded(source, language, timeout_seconds)
+        return diagnostics
 
     monkeypatch.setattr(
         ast_analyzer, "bounded_parse_diagnostics", recording_bounded,
     )
-    t0 = time.perf_counter()
     nodes = get_ast_map_from_source(HEALTHY_COBOL, "hello.cob", "cobol")
-    elapsed = time.perf_counter() - t0
-    assert probes == ["cobol"]  # the guarded probe ran exactly once
+    assert probes == ["cobol"]  # the guarded probe ran exactly once, and no watchdog ended it
     assert isinstance(nodes, list)  # real map path, never a hang
-    assert elapsed < 15.0
 
 
 @requires_pack
-def test_ast_map_guarded_pathological_returns_empty_map_within_bound():
-    # End-to-end with the REAL wedge: the empty map, never a hang.
-    t0 = time.perf_counter()
-    nodes = get_ast_map_from_source(PATHOLOGICAL_COBOL, "bad.cob", "cobol")
-    elapsed = time.perf_counter() - t0
-    assert nodes == []
-    assert elapsed < PARSE_WATCHDOG_TIMEOUT_SECONDS + 5.0
+def test_ast_map_guarded_pathological_returns_empty_map(monkeypatch):
+    # End-to-end with the REAL wedge: the empty map, because the watchdog
+    # ended the parse, and not because the grammar was missing.
+    ended = []
+    real_bounded = ast_analyzer.bounded_parse_diagnostics
+
+    def recording_bounded(*args, **kwargs):
+        try:
+            return real_bounded(*args, **kwargs)
+        except ParseWatchdogTimeout as exc:
+            ended.append(exc.timeout_seconds)
+            raise
+
+    monkeypatch.setattr(ast_analyzer, "bounded_parse_diagnostics", recording_bounded)
+    assert get_ast_map_from_source(PATHOLOGICAL_COBOL, "bad.cob", "cobol") == []
+    assert ended == [PARSE_WATCHDOG_TIMEOUT_SECONDS]
 
 
 # ---------------------------------------------------------------------------

@@ -43,9 +43,11 @@ use ``fast_move`` / the ``move`` CLI subcommand.
 
 from __future__ import annotations
 
+import ast
 import codecs
 import os
 import re
+import warnings
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -67,6 +69,7 @@ from .ast_utils import (
     symbol_not_found,
 )
 from .file_named_imports import (
+    block_around_the_file,
     end_of_guard,
     find_import_of_target,
     leads_to,
@@ -75,6 +78,7 @@ from .file_named_imports import (
     nothing_is_left,
     path_for,
 )
+from .missing_names import missing_name_warnings
 from .rename import (
     _run_tldr_references,
     with_files_tldr_misreads,
@@ -1781,6 +1785,41 @@ def _find_symbol(symbol: str, file_path: str, text: str) -> tuple[ASTNode | None
     return found, nodes
 
 
+def _python_loads(text: str) -> bool:
+    """Whether Python can parse *text*. The grammar of fastedit accepts a definition that is indented too far."""
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        try:
+            ast.parse(text.removeprefix("\ufeff"))
+        except (SyntaxError, ValueError, RecursionError):
+            return False
+    return True
+
+
+def _refuse_a_lost_class(symbol: str, source: str, span: tuple[int, int], path: Path, after: str, line: int) -> None:
+    """Refuse a method that would belong to nothing in the target, as the move inside one file does (issue #214).
+
+    *span* is the first and last line of the symbol in *source*, *line* the 0-based line at which it was put into *after*. A Python file with an indented method below its
+    end does not load, and in Kotlin or Ruby the method would be another function. A nested class may stand alone.
+    A method that the parser of fastedit does not find in the new text is not checked.
+    """
+    found = next((
+        node for node in get_ast_map_from_source(normalize_bare_cr_for_ast(source), str(path)) or []
+        if node.name == symbol.rsplit(".", 1)[-1] and span[0] <= node.line_start <= node.line_end <= span[1]
+    ), None)
+    if found is None or found.kind != "method" or not found.parent:
+        return
+    nodes = get_ast_map_from_source(normalize_bare_cr_for_ast(after), str(path)) or []
+    moved = next((node for node in nodes if node.name == found.name and node.line_end > line), None)
+    if moved is not None and not moved.parent:
+        raise ValueError(
+            f"'{symbol}' is a method of '{found.parent}', and in {path} it would stand outside of any class. No file was "
+            f"changed. Name a method of the class that it should go to, with --after CLASS.METHOD. When it has none, "
+            f"write the first line of the class and the method below it with `fastedit edit <file> --lines FROM:TO --snippet '...'`, "
+            f"and take the method out of its old class afterwards"
+        )
+
+
 def _refuse_a_broken_file(symbol: str, source: str, path: Path, before: str, after: str) -> None:
     """A part of a declaration, such as one type of a Go ``type ( ... )`` group, is no code in another file."""
     from ..data_gen.ast_analyzer import detect_language, parse_diagnostics
@@ -1793,6 +1832,9 @@ def _refuse_a_broken_file(symbol: str, source: str, path: Path, before: str, aft
         acceptable, _reason = merged_is_acceptable(parse_diagnostics(before, language), parse_diagnostics(after, language))
     except (ValueError, RuntimeError, ImportError):  # no parser for this language
         return
+
+    if language == "python" and _python_loads(before) and not _python_loads(after):
+        acceptable = False
 
     def with_its_name(text: str) -> int:
         nodes = get_ast_map_from_source(normalize_bare_cr_for_ast(text), str(path), language) or []
@@ -2075,7 +2117,7 @@ def _insert_into_destination(
 
     # Issue 165: below the #endif of its include guard, a header would define the symbol twice.
     is_c = to_path.suffix.lower() in _C_EXTS | _CPP_EXTS
-    insert_at = end_of_guard(dst_lines) if after is None and is_c else None
+    insert_at = end_of_guard(dst_lines, to_path.name) if after is None and is_c else None
 
     if after is None and insert_at is None:
         prefix = [line for line in dst_lines if line]  # Issue 39: drop "" lines
@@ -2211,7 +2253,7 @@ def move_to_file(
     # Imports that name the file are found without tldr, by _scan_file_named_imports. But when something is
     # left in the source, only tldr knows which files use the moved symbol (issue #159).
     file_named = family in _FILE_NAMED_IMPORT_FAMILIES
-    something_left = file_named and not nothing_is_left(family, remaining_src_lines, _is_import_line_for)
+    something_left = file_named and not nothing_is_left(family, remaining_src_lines, _is_import_line_for, from_path.name)
     same_folder = from_path.resolve().parent == to_path.resolve().parent
     if family == "go" and not same_folder:  # the calls name the package, whose other files can still be in use
         something_left = True
@@ -2334,6 +2376,7 @@ def move_to_file(
     unchanged: list[str] = []
     # Every write is staged, so a dry-run is a no-op: content, encoding and stat of the read.
     # The target comes first and the source last: whatever stops the writes, the symbol is never lost.
+    _refuse_a_lost_class(symbol, src_text, span, to_path, new_to_content, insertion_line)
     _refuse_a_broken_file(symbol, src_text, to_path, dst_text, new_to_content)
     staged_writes: list[tuple[Path, str, str, os.stat_result]] = [(to_path, new_to_content, dst_encoding, dst_stat)]
 
@@ -2469,6 +2512,16 @@ def move_to_file(
             f"'{symbol}' has characters that are not ASCII. {from_path} and {to_path} are not UTF-8 and name no encoding, "
             "so it was assumed that they have the same one."
         )
+    is_c = to_path.suffix.lower() in _C_EXTS | _CPP_EXTS
+    if after is None and is_c and (block := block_around_the_file(split_lines(dst_text), to_path.name)):
+        plan.warnings.append(
+            f"'{symbol}' stands below the #endif of `{block}` in {to_path}. If that is an include guard, move the "
+            "function above it, or a second #include defines it twice."
+        )
+    plan.warnings.extend(missing_name_warnings(
+        family, from_path, to_path, before=src_text, moved="".join(extracted),
+        source="".join(remaining_src_lines), target=new_to_content,
+    ))
     # Issue 39: a source left with nothing but whitespace is almost always
     # dead now; say so instead of leaving an empty file behind silently.
     if not "".join(remaining_src_lines).strip():

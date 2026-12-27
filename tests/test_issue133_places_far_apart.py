@@ -75,8 +75,47 @@ def test_two_functions_of_one_name_are_one_place(changed):
 
 
 def test_a_line_in_the_wrong_place_is_not_written_beside_an_import():
-    """Of an edit in two chunks, as the review of pull request 76 asked. The import is right, and is written with a warning."""
+    """Of an edit in two chunks, as the review of pull request 76 asked. The import alone would be half an edit (issue 209)."""
     result, _calls = _edit(
         IMPORTS + _add(30), lambda text: _logged(text, 30, after=5).replace("import sys\n", "import sys\nimport os\n"))
-    assert result.merged_code == SOURCE.replace("import sys\n", "import sys\nimport os\n")
-    assert (result.chunks_rejected, result.chunks_used) == (1, 2)
+    assert result.merged_code == SOURCE
+    assert (result.chunks_rejected, result.chunks_used, result.parse_valid) == (2, 2, False)
+
+
+def test_the_command_writes_nothing_of_a_half_refused_edit(tmp_path, monkeypatch, capsys):
+    from types import SimpleNamespace
+
+    from fastedit import cli
+
+    path = tmp_path / "a.py"
+    path.write_text(SOURCE)
+
+    def model(chunk, _snippet, _language):
+        right = "import sys" in chunk
+        return MergeResult(chunk.replace("import sys\n", "import sys\nimport os\n") if right else "def broken(:\n", right, 1, 1.0, 1.0)
+
+    monkeypatch.setenv("FASTEDIT_BACKUP_DIR", str(tmp_path / "backups"))
+    monkeypatch.setattr(cli, "_make_backend_with_overrides", lambda *_a, **_k: ("mlx", SimpleNamespace(merge_auto=model)))
+    monkeypatch.setattr("sys.argv", ["fastedit", "edit", str(path), "--snippet", IMPORTS + _add(30)])
+    with pytest.raises(SystemExit) as stopped:
+        cli.main()
+    assert stopped.value.code
+    assert path.read_text() == SOURCE
+    assert "File unchanged" in "".join(capsys.readouterr())
+
+
+def test_one_of_two_text_windows_in_a_markdown_file_is_not_written_alone():
+    lines = [f"Note {i:04d}: some text." for i in range(3000)]
+    source, marker = "\n".join(lines) + "\n", "<!-- ... existing code ... -->"
+    snippet = "\n".join([lines[500], "new A", lines[501], marker, lines[2500], "new B", lines[2501]]) + "\n"
+    calls = []
+
+    def model(chunk, _snippet, _language):
+        calls.append(chunk)
+        right = lines[500] in chunk
+        return MergeResult(chunk.replace(lines[500] + "\n", lines[500] + "\nnew A\n") if right else "broken", True, 1, 1.0, 1.0)
+
+    result = chunked_merge(source, snippet, "a.md", model, language="markdown")
+    assert len({lines[500] in chunk for chunk in calls}) == 2  # Both windows were asked.
+    assert result.merged_code == source
+    assert result.chunks_rejected == result.chunks_used == 2

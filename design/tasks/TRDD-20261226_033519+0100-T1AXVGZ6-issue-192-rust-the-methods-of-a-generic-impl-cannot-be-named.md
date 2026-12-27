@@ -4,7 +4,7 @@ title: Issue 192 Rust the methods of a generic impl cannot be named by their typ
 column: todo
 status: tasked
 created: 2026-12-26T03:35:19+0100
-updated: 2026-12-26T03:35:19+0100
+updated: 2026-12-27T10:44:21+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix
@@ -15,6 +15,7 @@ mandated-by: none
 approved: true
 approval-judge: main-agent@fastedit
 approval-datetime: 2026-12-26T03:35:19+0100
+implementation-commits: [426919d]
 ---
 
 # Issue 192 Rust the methods of a generic impl cannot be named by their type

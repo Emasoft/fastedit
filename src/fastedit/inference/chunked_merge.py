@@ -4130,13 +4130,123 @@ def _defines_something(target, snippet: str, file_path: str, language: str | Non
     return any(n.kind in _SNIPPET_HEAD_KINDS for n in found) or bool(_functions_defined_in(snippet, file_path, language)[1])
 
 
-def _with_new_body(target, original_lines: list[str], body: str, language: str | None) -> str | None:
+_EXITS = ("return", "raise", "throw")
+# Ruby can put a condition behind its statement: `return nil if x.nil?`.
+_CONDITIONS_BEHIND = frozenset({"if", "unless", "while", "until", "rescue"})
+# Where the last expression of a function is its value, the nodes that are one for sure. A call can be there for its effect,
+# except in Rust, where a statement ends with a semicolon.
+_LAST_VALUES = {
+    "rust": re.compile(r"(?!.*(?:statement|declaration|item)$)"),
+    **dict.fromkeys(("ruby", "elixir"), re.compile(
+        r".*(?:identifier|variable|literal|string|integer|float|symbol|constant|array|hash|true|false|nil|boolean|atom|tuple|list|map"
+        r"|binary|unary|self|charlist)")),
+}
+_WRAPS_STATEMENTS = frozenset({"statements", "statement_list", "block", "body_statement"})
+
+
+def _statements_of(target, source: str, language: str) -> list:
+    """The syntax nodes of the statements of the function *target*, without comments."""
+    body = _body_of(target, source, language)
+    if body is None:
+        return []
+    opener = _opener_of(body)
+    while True:
+        held = [c for c in (opener.parent if opener is not None else body).named_children if "comment" not in c.type]
+        if len(held) != 1 or held[0].type not in _WRAPS_STATEMENTS:
+            return held
+        body, opener = held[0], None
+
+
+def _can_be_the_whole_body(target, original_lines: list[str], composed: str, language: str) -> bool:
+    """Whether the function *composed* makes sense without the old lines. If not, its lines are meant to be added.
+
+    Not one plain statement such as `guard()`, not lines that end with a conditional exit, as a guard does, and not lines
+    without a `return` or a value at their end where the old body has one. The merge model decides about the rest.
+    """
+    from .text_match import _leading_token
+
+    def words(node) -> str:
+        return node.text.decode("utf-8", errors="replace")
+
+    def starts_as_an_exit(statement) -> bool:
+        return _leading_token(words(statement)) in _EXITS
+
+    def has_a_condition_behind(statement) -> bool:
+        # Not Python's `return a if c else b`: that `if` belongs to the value, not to the statement.
+        return any(child.type in _CONDITIONS_BEHIND for child in statement.children[1:])
+
+    def is_a_value(statement) -> bool:
+        value = _LAST_VALUES.get(language)
+        return bool(value and value.match(statement.type))
+
+    new = ASTNode(
+        name=target.name, kind=target.kind, line_start=target.line_start,
+        line_end=target.line_start + len(split_lines(composed)) - 1, signature="", parent=target.parent,
+    )
+    source = "".join([*original_lines[:target.line_start - 1], composed, *original_lines[target.line_end:]])
+    old_ones = _statements_of(target, "".join(original_lines), language)
+    new_ones = _statements_of(new, source, language)
+    if not new_ones:
+        return False
+    last = new_ones[-1]
+    if starts_as_an_exit(last) and not has_a_condition_behind(last):
+        return True
+    if old_ones and (starts_as_an_exit(old_ones[-1]) or is_a_value(old_ones[-1])) and not is_a_value(last):
+        return False
+    if re.search(rf"\b(?:{'|'.join(_EXITS)})\b", words(last)):
+        return False
+    waiting = list(new_ones[0].children)
+    while len(new_ones) == 1 and waiting:  # One statement is a body only when it holds others: `if`, a loop, `case`.
+        node = waiting.pop()
+        if re.search("body|block|statement|clause", node.type):
+            return True
+        waiting.extend(node.children)
+    return len(new_ones) > 1
+
+
+def _is_the_new_body(composed: str, answer: str) -> bool:
+    """Whether the merge model read the lines as the whole new body: its *answer* has the function *composed*, line for line.
+
+    What else is in the answer does not matter, because *composed* is written. But the function has to end there: nothing
+    closes a Python function, and deeper lines below are old ones, which the model kept.
+    """
+    wanted = [line.strip() for line in split_lines(composed) if line.strip()]
+    lines = [line for line in split_lines(answer) if line.strip()]
+    given = [line.strip() for line in lines]
+    for at in range(len(given) - len(wanted) + 1):
+        if given[at:at + len(wanted)] == wanted:
+            below = lines[at + len(wanted):][:1]
+            return not below or _indent_width(below[0]) <= _indent_width(lines[at])
+    return False
+
+
+def _put_new_body(
+    new_body: tuple[ASTNode, str], original_lines: list[str], name: str, start: int, end: int,
+) -> tuple[str, str]:
+    """The lines *start* to *end* of the file with the function of *new_body* in its place, and the note about what is gone."""
+    target, function = new_body
+    first, last = target.line_start - 1, target.line_end
+    note = _removed_lines_note(name, target.kind, "".join(original_lines[first:last]), function)
+    return "".join([*original_lines[start:first], function, *original_lines[last:end]]), note
+
+
+def _new_parse_error(original: str, merged: str, language: str | None) -> str | None:
+    """Why *merged* does not parse although *original* does, or None."""
+    from ..data_gen.ast_analyzer import parse_diagnostics
+
+    if not language:
+        return None
+    acceptable, reason = merged_is_acceptable(parse_diagnostics(original, language), parse_diagnostics(merged, language))
+    return None if acceptable else reason
+
+
+def _with_new_body(target, original_lines: list[str], body: str, language: str | None) -> tuple[str, bool] | None:
     """The function *target* with *body* in the place of its old one (issue #201).
 
-    Only where indentation alone holds the body: *body* goes to the level of the old one, whatever level the caller gave
-    it. None where the merge model places such lines: something closes the function, a brace or ``end``; it is decorated;
-    or one line is given for a function whose parameters take several lines. In these last two, lines with the
-    right indentation did not remove the old body before, so a guard line meant to stand above it must not do it now.
+    *body* goes to the level of the old one, whatever level the caller gave it. The answer also says whether
+    *body* is surely the new body. It is not sure, and the merge model decides, when something closes the function, a
+    brace or ``end``; when it is decorated; or when one line is given for a function whose parameters take several lines. In these last two, lines with the right indentation did not remove the old body
+    before, so a guard line meant to stand above it must not do it now.
     """
     from .text_match import _leading_token
 
@@ -4152,18 +4262,29 @@ def _with_new_body(target, original_lines: list[str], body: str, language: str |
     opener = _opener_of(old)
     if head.endswith(("=", "=>")) or (opener is not None and opener.type in ("=", "=>")):
         raise ValueError(f"'{target.name}' is one expression without a body of its own. Give the whole function in the snippet.")
-    if opener is not None or (old.next_sibling is not None and "comment" not in old.next_sibling.type):
-        return None
-    if old.parent.start_point[0] > target.line_start - 1:  # A decorator stands above the first line.
-        return None
+    closing = ""
+    if opener is not None:
+        if opener.type not in ("{", "do"):
+            return None
+        end = next(c for c in reversed(opener.parent.children) if not c.is_named)
+        beside = opener.next_sibling  # The comment on the line of the brace is about the head.
+        commented = "comment" in beside.type and beside.start_point[0] == opener.end_point[0]
+        head = raw[start:beside.end_byte if commented else opener.end_byte].decode("utf-8").rstrip()
+    else:
+        end = old.next_sibling
+        end = end if end is not None and "comment" not in end.type else None
+    if end is not None:
+        closing = raw[end.start_byte:len("".join(original_lines[:target.line_end]).encode("utf-8"))].decode("utf-8").strip()
     # Below a ``return`` or a ``raise`` no old line would run, so that one line is a whole body.
-    if len(split_lines(head)) > 1 and len(split_lines(body.strip())) == 1 and _leading_token(body.strip()) not in ("return", "raise"):
-        return None
-    inside = original_lines[target.line_start - 1 + len(split_lines(head)):target.line_end]
-    lead = head[:len(head) - len(head.lstrip())]
+    one_line = len(split_lines(body.strip())) == 1 and _leading_token(body.strip()) not in ("return", "raise")
+    decorated = old.parent.start_point[0] > target.line_start - 1  # A decorator stands above the first line.
+    sure = end is None and not decorated and not (len(split_lines(head)) > 1 and one_line)
+    inside = original_lines[target.line_start - 1 + len(split_lines(head)):target.line_end - (1 if closing else 0)]
+    first = split_lines(head)[0]
+    lead = first[:len(first) - len(first.lstrip())]
     level = next((line for line in inside if line.strip()), lead + ("\t" if "\t" in lead else "    ") + "x\n")
     new = _align_snippet_to_symbol_indent(body.strip("\r\n") + "\n", level, "".join(inside))
-    return f"{head}\n{new}"
+    return f"{head}\n{new}" + (f"{lead}{closing}\n" if closing else ""), sure
 
 
 def _extract_signature_via_ast(
@@ -4221,7 +4342,9 @@ def _extract_signature_via_ast(
         if node.start_point[0] == target_row:
             # Most grammars expose the body via a named field called "body"
             # (Python, Rust, Go, JS/TS, Java, C/C++, Ruby, Swift, PHP, C#).
-            body = node.child_by_field_name("body")
+            # A decorated Python function starts at its decorator, and the
+            # `def` below it holds the body (issue #219).
+            body = (node.child_by_field_name("definition") or node).child_by_field_name("body")
             if body is None:
                 # Kotlin uses an unnamed "function_body" child; Elixir parses
                 # `def foo(a) do ... end` as a call with a "do_block" child.
@@ -5077,6 +5200,9 @@ def chunked_merge(
         ChunkedMergeResult with the fully merged file. ``retries`` counts
         the validation-retry attempts consumed across all sites.
     """
+    # Lines that may be the whole new body: the target, and the function with them (issue #201).
+    new_body: tuple[ASTNode, str] | None = None
+    body_note = ""
     # preserve_siblings is only meaningful on a `replace=` edit. Fail
     # early and loudly so callers don't silently no-op.
     if preserve_siblings and not replace:
@@ -5654,7 +5780,13 @@ def chunked_merge(
                     is_indented_body(target_node, head, snippet, file_path, language)
                     or not _defines_something(target_node, snippet, file_path, language)
                 ):
-                    new_function = _with_new_body(target_node, original_lines, snippet, language)
+                    composed = _with_new_body(target_node, original_lines, snippet, language)
+                    if composed is not None:
+                        composed_function, sure = composed
+                        if sure:
+                            new_function = composed_function
+                        elif _can_be_the_whole_body(target_node, original_lines, composed_function, language):
+                            new_body = (target_node, composed_function)
                 model_reads_end = target_node.kind in _FUNCTION_KINDS and _model_reads_the_end(
                     target_node, original_code, original_func, snippet, language,
                 )
@@ -6202,6 +6334,14 @@ def chunked_merge(
                 getattr(result, "truncated", False),
                 fmt=attribute_format,
             )
+            if (
+                reason is not None and new_body is not None and not getattr(result, "truncated", False)
+                and _is_the_new_body(new_body[1], merged)
+            ):
+                merged, note = _put_new_body(new_body, original_lines, replace, 0, len(original_lines))
+                merged = _normalize_merged_eol(merged, original_code)
+                reason = _new_parse_error(original_code, merged, language)
+                body_note = note if reason is None else ""
             if reason is None:
                 break
             _log.warning(
@@ -6269,6 +6409,7 @@ def chunked_merge(
             latency_ms=whole_latency,
             chunks_rejected=0,
             retries=attempts - 1,
+            note=body_note,
         )
 
     # For multi-chunk edits, split the snippet so each chunk only sees
@@ -6294,6 +6435,8 @@ def chunked_merge(
     rejected_chunks = 0
     chunk_regions = []
     all_rejection_categories: set[str] = set()
+    rejected_names: set[str] = set()
+    written_names: set[str] = set()
 
     for rev_pos, chunk in enumerate(reversed(chunks)):
         chunk_pos = len(chunks) - 1 - rev_pos  # index into `chunks` order
@@ -6420,6 +6563,13 @@ def chunked_merge(
             if reason is None:
                 merged_chunk_code = candidate
                 break
+            if (
+                new_body is not None and not getattr(result, "truncated", False)
+                and start_idx < new_body[0].line_start and new_body[0].line_end <= end_idx
+                and _is_the_new_body(new_body[1], candidate)
+            ):
+                merged_chunk_code, body_note = _put_new_body(new_body, original_lines, replace, start_idx, end_idx)
+                break
             _log.warning(
                 "Chunk %d-%d attempt %d/%d rejected: %s",
                 chunk.start_line, chunk.end_line,
@@ -6459,6 +6609,7 @@ def chunked_merge(
                 chunk.start_line, chunk.end_line, attempts, reason,
             )
             rejected_chunks += 1
+            rejected_names.update(chunk.matched_nodes)
             chunk_regions.append((chunk.start_line, chunk.end_line))
             continue
 
@@ -6474,7 +6625,28 @@ def chunked_merge(
             merged_chunk_lines[-1] += line_ending
 
         result_lines[start_idx:end_idx] = merged_chunk_lines
+        written_names.update(chunk.matched_nodes)
         chunk_regions.append((chunk.start_line, chunk.end_line))
+
+    # An edit of several chunks with ANY rejected one is refused as a whole (issue #209): an import without the function
+    # that needs it is half an edit, and in a text file nothing could tell that the text of the rejected chunk is all that is missing.
+    # Every chunk is reported rejected, so the existing MCP/CLI gates refuse the write. Two functions of one name are
+    # another thing: the snippet means one of them, so the other one is rejected and nothing is missing.
+    # A window of text has only a tag, `<...>`, and no name.
+    missing = any(name.startswith("<") or name not in written_names for name in rejected_names)
+    if rejected_chunks and (_is_structureless_language(language) or (missing and rejected_chunks < len(chunks))):
+        _log.error("%d/%d chunk(s) rejected; keeping the original file, because no part of an edit is written alone", rejected_chunks, len(chunks))
+        return ChunkedMergeResult(
+            merged_code=original_code,
+            parse_valid=False,
+            chunks_used=len(chunks),
+            chunk_regions=list(reversed(chunk_regions)),
+            model_tokens=total_tokens,
+            latency_ms=total_latency,
+            chunks_rejected=len(chunks),
+            retries=total_retries,
+            rejection_categories=tuple(sorted(all_rejection_categories)),
+        )
 
     merged_code = "".join(result_lines)
     # Step 14 (B19/B31): the assembled file is funnelled through the central
@@ -6509,35 +6681,7 @@ def chunked_merge(
     # double-spliced chunk, a dropped or duplicated window — while a
     # faithful assembly (byte-exact reverse-order splices of validated
     # windows) passes by construction.
-    #
-    # A merge with ANY rejected window is refused outright, before the
-    # trait arithmetic even runs: the trait view is the only assembly-
-    # level view a structureless file has, and its tolerance policy
-    # (rightly — it must absorb model seam noise) cannot certify that a
-    # missing window's declared payload is the ONLY thing missing. The
-    # D1 whole-file convention is therefore extended here: the original
-    # file is kept as merged_code (never a silently partial text edit),
-    # parse_valid is forced False (the universal "do not persist this"
-    # signal), and every chunk is reported rejected so the existing
-    # MCP/CLI gates refuse the write naturally.
     if _is_structureless_language(language):
-        if rejected_chunks:
-            _log.error(
-                "%d/%d window(s) rejected — the structureless assembly gate "
-                "refuses a partial text edit; keeping the original file",
-                rejected_chunks, len(chunks),
-            )
-            return ChunkedMergeResult(
-                merged_code=original_code,
-                parse_valid=False,
-                chunks_used=len(chunks),
-                chunk_regions=list(reversed(chunk_regions)),
-                model_tokens=total_tokens,
-                latency_ms=total_latency,
-                chunks_rejected=len(chunks),
-                retries=total_retries,
-                rejection_categories=tuple(sorted(all_rejection_categories)),
-            )
         op, layout_slack, removable = _derived_text_op(original_code, snippet)
         ok, trait_reason = validate_text_output(
             original_code, op, merged_code,
@@ -6605,6 +6749,7 @@ def chunked_merge(
         latency_ms=total_latency,
         chunks_rejected=rejected_chunks,
         retries=total_retries,
+        note=body_note,
         # Issue #24 (defect C): when the run fully lands, rejected_pieces
         # carry their own categories; an all-rejected run surfaces them so
         # the refusal can branch its advice. A clean run stays empty.
