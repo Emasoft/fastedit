@@ -71,6 +71,7 @@ from .chunk_locator import (  # noqa: F401
     _text_window_snippets,
     locate_chunks,
 )
+from .doc_prefix import attribute_rows_above
 from .indent import (
     _align_snippet_indent,
     _align_snippet_to_symbol_indent,
@@ -1643,6 +1644,7 @@ def _strip_leading_doc_duplicate(
     snippet: str,
     original_lines: list[str],
     span_start: int,
+    language: str | None = None,
 ) -> tuple[str, int]:
     """Strip a snippet-restated doc comment above the replaced span (#3).
 
@@ -1678,18 +1680,11 @@ def _strip_leading_doc_duplicate(
     # The content lines directly above the span, top-down (blank lines
     # skipped; bounded scan).
     _DOC_SCAN_WINDOW = 20
-    above: list[str] = []
-    p = span_start - 1
-    scanned = 0
-    while p >= 0 and scanned < _DOC_SCAN_WINDOW:
-        line = original_lines[p]
-        if line.strip():
-            above.append(line.strip())
-            scanned += 1
-        p -= 1
-    above.reverse()  # the scan walks upward; the block reads top-down
-    if not above:
-        return snippet, 0
+
+    def content_above(without: range) -> list[str]:
+        filled = (p for p in range(span_start - 1, -1, -1) if p not in without and original_lines[p].strip())
+        rows = list(itertools.islice(filled, _DOC_SCAN_WINDOW))
+        return [original_lines[p].strip() for p in reversed(rows)]
 
     # The snippet's leading non-blank lines restate a SUFFIX of the block
     # above — the k lines closest to the span. Largest k wins (the most
@@ -1699,11 +1694,19 @@ def _strip_leading_doc_duplicate(
         (si, ln.strip()) for si, ln in enumerate(snippet_lines[:-1])
         if ln.strip()
     ]
-    best_k = 0
-    for k in range(min(len(above), len(snippet_nonblank)), 0, -1):
-        if [s for _si, s in snippet_nonblank[:k]] == above[-k:]:
-            best_k = k
-            break
+
+    def restated(above: list[str]) -> int:
+        return next((
+            k for k in range(min(len(above), len(snippet_nonblank)), 0, -1)
+            if [s for _si, s in snippet_nonblank[:k]] == above[-k:]
+        ), 0)
+
+    above = content_above(range(0))
+    best_k = restated(above)
+    if best_k == 0 and snippet_nonblank and snippet_nonblank[0][1] in above:
+        # ``#[inline]`` or ``//go:noinline`` stands between the comment and the definition, and the snippet left it out.
+        # Only now is the file parsed: most snippets repeat nothing.
+        best_k = restated(content_above(attribute_rows_above("".join(original_lines), language, span_start + 1)))
     if best_k == 0:
         return snippet, 0
     consumed = snippet_nonblank[best_k - 1][0] + 1
@@ -5376,7 +5379,7 @@ def chunked_merge(
             # copy was spliced in). Strip the restated head before the
             # classifier or the signature prepend sees it.
             snippet, _stripped_doc_lines = _strip_leading_doc_duplicate(
-                snippet, original_lines, func_start,
+                snippet, original_lines, func_start, language,
             )
             snippet = _strip_comments_of_the_next(
                 snippet, original_code, original_lines, target_node.line_end, ast_nodes or [], language,

@@ -793,7 +793,7 @@ def _try_deterministic_replace(path, original_code, original_lines, snippet, rep
         _strip_leading_doc_duplicate,
     )
     snippet, _stripped_doc_lines = _strip_leading_doc_duplicate(
-        snippet, original_lines, func_start,
+        snippet, original_lines, func_start, language,
     )
     snippet = _strip_comments_of_the_next(snippet, original_code, original_lines, func_end, ast_nodes, language)
 
