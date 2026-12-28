@@ -1728,8 +1728,13 @@ def get_ast_map(file_path: str, total_lines: int = 0, source: str | None = None)
             copy = Path(folder.name, Path(file_path).name)  # its name can say the type of the file, as `Makefile` does
             copy.write_bytes(re.sub(rb"\r(?!\n)", b"\n", raw))
             query_path = str(copy)
-    except OSError:
-        pass
+    except OSError as exc:
+        if source is not None:  # the file on the disk can be another text
+            if folder is not None:
+                folder.cleanup()
+            nodes = SymbolMap()
+            nodes.failure = f"the copy of the text for it could not be written ({exc})"
+            return nodes
 
     try:
         nodes = _get_ast_via_structure(query_path)
@@ -1799,7 +1804,7 @@ def _leading_width(line: str) -> int:
 
 
 _COMMENT_LINE_RE = re.compile(r"\s*(?:/|\*|#|--|\(\*)")
-_CLOSING_LINE_RE = re.compile(r"\s*(?:[])}|;]|\[@|end\b)")
+_CLOSING_LINE_RE = re.compile(r"\s*(?:[])}|;]|\[@|\"{3}|'{3}|end\b)")
 
 
 def _can_end_there(defn: dict, lines: list[str]) -> bool:

@@ -2,7 +2,9 @@
 import asyncio
 import json
 import shutil
+import tempfile
 from collections import defaultdict
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -75,6 +77,20 @@ def test_the_text_counts_and_not_the_file(tmp_path):
     path.write_text("let other = 1\n")
     merged = chunked_merge(OCAML, NEW, str(path), None, language=None, after="z").merged_code
     assert merged == OCAML.replace("let w", NEW + "\nlet w")
+
+
+@pytest.mark.parametrize("fails", ["TemporaryDirectory", "write_bytes"])
+def test_the_file_is_not_read_when_the_copy_cannot_be_written(tmp_path, monkeypatch, fails):
+    """The lines of the file can differ from those of the text, and the edit would go to the wrong place."""
+    path = tmp_path / "a.ml"
+    path.write_text("let other = 1\n\n" + OCAML)
+
+    def full(*_args, **_options):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(tempfile if fails == "TemporaryDirectory" else Path, fails, full)
+    with pytest.raises(ValueError, match="could not be written .*No space left"):
+        chunked_merge(OCAML, NEW, str(path), None, language=None, after="z")
 
 
 def test_the_tool_of_the_server(tmp_path, monkeypatch):

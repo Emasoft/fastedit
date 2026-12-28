@@ -59,6 +59,7 @@ def test_the_other_functions_are_still_edited(run):
     ("-- one\nfunction one()\n  x()\nendless = 1\n", False),
     ("let one = function\n| 1 -> 2\n| _ -> 3\n", True),
     ("type one =\n  | A\n[@@deriving sexp]\n", True),
+    ('one = """\\\n  text\n"""\n', True),
 ])
 def test_which_last_line_can_be_right(text, right):
     lines = text.splitlines()
