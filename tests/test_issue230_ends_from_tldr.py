@@ -35,7 +35,7 @@ needs_tldr = pytest.mark.skipif(shutil.which("tldr") is None, reason="tldr gives
 @needs_tldr
 @pytest.mark.parametrize("arguments", [
     ("delete", "one", "--force"), ("edit", "--replace", "one", "--snippet", "  def one(s: String): Int =\n    1"),
-    ("move", "one", "--after", "two"),
+    ("edit", "--after", "one", "--snippet", "  def four = 4"), ("move", "one", "--after", "two"),
 ], ids=lambda value: " ".join(value[:2]))
 def test_an_end_in_the_next_definition_is_not_used(run, arguments):
     code, now, said = run(*arguments)

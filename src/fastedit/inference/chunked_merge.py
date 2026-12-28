@@ -5318,14 +5318,13 @@ def chunked_merge(
         # `get_ast_map_from_source` for rationale. B3: the caller's
         # `language` rides along as an explicit hint so extension-unwired
         # languages (all-grammars extras) still get symbol anchoring.
-        ast_nodes = get_ast_map_from_source(original_code, file_path, language)
-        anchor_node = _resolve_symbol(after, ast_nodes or [])
+        # Without a grammar the symbols come from `tldr`, as for delete, move and replace (issue #228).
+        ast_nodes = get_ast_map_from_source(original_code, file_path, language) or get_ast_map(
+            file_path, len(original_lines), source=original_code,
+        )
+        anchor_node = _resolve_symbol(after, ast_nodes)
         if anchor_node is None:
-            available = _qualified_symbol_names(ast_nodes or [])
-            raise ValueError(
-                f"Symbol '{after}' not found in {file_path}. "
-                f"Available: {available}"
-            )
+            raise ValueError(symbol_not_found(after, file_path, ast_nodes))
 
         # Insert after the anchor's last line — UNLESS the anchor is a
         # format symbol whose FIRST line is its naming line

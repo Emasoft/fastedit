@@ -1688,7 +1688,7 @@ def symbol_not_found(symbol: str, file_path, nodes: list[ASTNode], what: str = "
     return f"{what} '{symbol}' not found in {file_path}. Available: {_qualified_symbol_names(nodes)}"
 
 
-def get_ast_map(file_path: str, total_lines: int = 0) -> SymbolMap:
+def get_ast_map(file_path: str, total_lines: int = 0, source: str | None = None) -> SymbolMap:
     """Get AST definitions with line ranges and parent class info.
 
     Primary: tldr structure (has line_start + line_end for most languages),
@@ -1700,15 +1700,13 @@ def get_ast_map(file_path: str, total_lines: int = 0) -> SymbolMap:
        has a well-known file-watcher invalidation race. For callers that
        already hold the source text, prefer get_ast_map_from_source
        -- it parses in-memory and is race-free.
+
+    With *source*, tldr reads that text and not the file on the disk, which the earlier edits of a batch can have left behind.
     """
-    import contextlib
     import logging
-    import os
     import re
     import tempfile
     from pathlib import Path
-
-    from ..io_utils import write_all
 
     _log = logging.getLogger("fastedit.chunked_merge")
 
@@ -1722,15 +1720,14 @@ def get_ast_map(file_path: str, total_lines: int = 0) -> SymbolMap:
     # the real file's own line list -- callers always slice their own
     # in-memory original_lines, never this temp file's content.
     query_path = file_path
-    tmp_path = None
+    folder = None
     try:
-        raw = Path(file_path).read_bytes()
-        if re.search(rb"\r(?!\n)", raw):
-            normalized = re.sub(rb"\r(?!\n)", b"\n", raw)
-            fd, tmp_path = tempfile.mkstemp(suffix=Path(file_path).suffix)
-            write_all(fd, normalized)
-            os.close(fd)
-            query_path = tmp_path
+        raw = Path(file_path).read_bytes() if source is None else source.encode("utf-8", "surrogateescape")
+        if source is not None or re.search(rb"\r(?!\n)", raw):
+            folder = tempfile.TemporaryDirectory(prefix="fastedit-")
+            copy = Path(folder.name, Path(file_path).name)  # its name can say the type of the file, as `Makefile` does
+            copy.write_bytes(re.sub(rb"\r(?!\n)", b"\n", raw))
+            query_path = str(copy)
     except OSError:
         pass
 
@@ -1747,9 +1744,8 @@ def get_ast_map(file_path: str, total_lines: int = 0) -> SymbolMap:
         _log.info("get_ast_map: %d nodes via extract for %s", len(nodes), file_path)
         return nodes
     finally:
-        if tmp_path is not None:
-            with contextlib.suppress(OSError):
-                os.unlink(tmp_path)
+        if folder is not None:
+            folder.cleanup()
 
 
 def _enrich_parents_from_extract(nodes: SymbolMap, file_path: str) -> None:
