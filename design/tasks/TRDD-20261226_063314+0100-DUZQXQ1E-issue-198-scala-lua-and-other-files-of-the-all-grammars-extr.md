@@ -4,7 +4,7 @@ title: Issue 198 Scala, Lua and other files of the all-grammars extra are edited
 column: todo
 status: tasked
 created: 2026-12-26T06:33:14+0100
-updated: 2026-12-28T00:44:40+0100
+updated: 2026-12-28T01:38:44+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix
@@ -15,7 +15,7 @@ mandated-by: none
 approved: true
 approval-judge: main-agent@fastedit
 approval-datetime: 2026-12-26T06:33:14+0100
-implementation-commits: [b741412, 4d4dc8d, 2016330, 955fb2d, 07c13fb, 41eaa0e, a443c46, e058de6, 9c0acaf, 34089c0, 4666a9f, 4849517]
+implementation-commits: [b741412, 4d4dc8d, 2016330, 955fb2d, 07c13fb, 41eaa0e, a443c46, e058de6, 9c0acaf, 34089c0, 4666a9f, 4849517, d21a45e]
 ---
 
 # Issue 198 Scala, Lua and other files of the all-grammars extra are edited without their grammar
@@ -65,6 +65,7 @@ No file extension leads to the languages of the extra. Such a file is edited as 
 - 2026-12-28 — Left out: Julia modules, callable objects and generated names, Make rules with several targets, variables and define, the functions of a Svelte file.
 - 2026-12-28 — The Nix grammar misreads 63 of 765 files of nixos-hardware, and the Make grammar 18 of 99. fastedit does not check the syntax there, as for each file that had an error before.
 - 2026-12-28 — Replaces the entry about ten languages: nine were measured. In a Svelte file only the syntax is checked; --replace and delete find no function there and change nothing.
-- 2026-12-28 — Replaces the entry about wrong ends in Make: 1,540 rules where the parser and the tabs agree, 53 where they disagree and that are refused. All 53 were read. The tabs are a judge of my own; make was not run, because it would run the shell calls of downloaded files. 7 edits that the grammar calls invalid were left out of the 213; those read again are legal for make but expand to nothing, and are refused.
+- 2026-12-28 — Replaces the entry about wrong ends in Make: 1,540 rules where the parser and the tabs agree, 53 where they disagree and that are refused. A script sorted them by their full text: in 50 a conditional stands first below the end by tabs, and the parser takes it into the rule. The other 3 were read: 2 end too early, and 1 differs by a line that holds only a tab, so its end was right. The tabs are a judge of my own; make was not run, because it would run the shell calls of downloaded files. 7 edits that the grammar calls invalid were left out of the 213; those read again are legal for make but expand to nothing, and are refused.
 - 2026-12-28 — Two faults found in Julia and corrected. 4666a9f: a new documentation text was refused or stood beside the old one; 200 of 200 are right now. 4849517: a type with a const field reached over the functions below it, 551 lines in one case, and delete took them; such a type is refused now. The first look at the later ends had listed only 20 of 182, which is why it was missed.
 - 2026-12-28 — All later ends were judged again: Julia 182, 2 of them wrong and refused; Nix 83, Scala 12, Lua 3 and Terraform 1, none wrong. Julia measured again on 4849517: 200 of 200 replacements right. Of 400 deletions 286 are right, 109 are refused because the name occurs more than once, 3 were the only symbol of the file, and 2 differ from the judge, which stops at a signature over several lines; those 2 are right on reading.
+- 2026-12-28 — The full suite on 53c0568 had 1 failure of 6,480 tests: test_issue179 took a Makefile as the example of an unknown file name. Changed on purpose in d21a45e. Only the tests of this issue had been run before 34089c0.
