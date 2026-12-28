@@ -4,7 +4,7 @@ title: Issue 232 Terraform a resource looks ambiguous beside a variable of its n
 column: todo
 status: tasked
 created: 2026-12-28T02:29:41+0100
-updated: 2026-12-28T02:29:48+0100
+updated: 2026-12-28T02:44:42+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix
@@ -15,7 +15,7 @@ mandated-by: none
 approved: true
 approval-judge: main-agent@fastedit
 approval-datetime: 2026-12-28T02:29:41+0100
-implementation-commits: [923801a]
+implementation-commits: [923801a, 9661859]
 ---
 
 # Issue 232 Terraform a resource looks ambiguous beside a variable of its name
@@ -30,6 +30,8 @@ GitHub issue Emasoft/fastedit#232. Found by the review of pull request 231.
 ## Findings
 
 - 2026-12-28 — 923801a: a parent counts only when it stands around the block. The test fails on the code before.
+- 2026-12-28 — Replaces the entry about 923801a: that rule changed the lookup in all languages, and in a Rust file with impl C and impl C<u16> the name C.a found one of two methods. 9661859 limits it to a parent that is a label, as in Terraform. The review found it; no version with it was pushed.
+- 2026-12-28 — main does not have this fault, because it has no grammar for Terraform. It came with issue 198.
 
 ## Approval log
 

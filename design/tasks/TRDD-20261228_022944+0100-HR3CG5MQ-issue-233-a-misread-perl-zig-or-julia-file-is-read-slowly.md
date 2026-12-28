@@ -4,7 +4,7 @@ title: Issue 233 a misread Perl, Zig or Julia file is read slowly
 column: todo
 status: tasked
 created: 2026-12-28T02:29:44+0100
-updated: 2026-12-28T02:29:52+0100
+updated: 2026-12-28T02:44:36+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix
@@ -30,6 +30,7 @@ GitHub issue Emasoft/fastedit#233. Found by the review of pull request 231.
 ## Findings
 
 - 2026-12-28 — 923801a: 4,000 Julia functions took 13.1 seconds before and 0.7 to 1.4 after, on a busy machine. 8,000 take 1.2 seconds, so the time grows with the size of the file and not with its square.
+- 2026-12-28 — main does not have this fault: the check for misread code came with issue 198.
 
 ## Approval log
 
