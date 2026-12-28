@@ -4,7 +4,7 @@ title: Issue 228 edit --after finds no symbol in a file without a grammar
 column: todo
 status: tasked
 created: 2026-12-28T01:16:27+0100
-updated: 2026-12-28T01:38:48+0100
+updated: 2026-12-28T01:48:27+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix
@@ -15,7 +15,7 @@ mandated-by: none
 approved: true
 approval-judge: main-agent@fastedit
 approval-datetime: 2026-12-28T01:16:27+0100
-implementation-commits: [db45e15]
+implementation-commits: [db45e15, 3cb256d]
 ---
 
 # Issue 228 edit --after finds no symbol in a file without a grammar
@@ -38,3 +38,4 @@ GitHub issue Emasoft/fastedit#228, https://github.com/Emasoft/fastedit/issues/22
 ## Findings
 
 - 2026-12-28 — db45e15. Tried with the command: OCaml works; an INI section and an R function get the message of delete; Haskell and Dart still answer that the name does not exist, because tldr gives no names there. The batch command and the MCP tool go through the same code. The replace of batch-edit in an OCaml file goes to the merge model, as before.
+- 2026-12-28 — 3cb256d: when the copy of the text cannot be written, the edit is refused. Before, tldr read the file on the disk instead. Haskell and Dart were tried again on that code: the name does not exist, file unchanged.
