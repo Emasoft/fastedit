@@ -1802,6 +1802,27 @@ def _leading_width(line: str) -> int:
     return len(line) - len(line.lstrip())
 
 
+_COMMENT_LINE_RE = re.compile(r"\s*(?:/|\*|#|--|\(\*)")
+_CLOSING_LINE_RE = re.compile(r"\s*(?:[])}|;]|\[@|end\b)")
+
+
+def _can_end_there(defn: dict, lines: list[str]) -> bool:
+    """Whether the last line that `tldr` gives for a definition can be its own (issue #230).
+
+    It ends a Scala function without braces in the line of the next definition. A last line that stands further left than
+    the line with the name is not its own, and one as far left only when it closes something. Above the name there can be
+    comments and annotations.
+    """
+    start, end = defn["line_start"], defn["line_end"]
+    if not start <= end <= len(lines):
+        return False
+    name = re.compile(rf"(?<!\w){re.escape(defn['name'].rsplit('.', 1)[-1])}(?!\w)")
+    named = (k for k in range(start, end + 1) if name.search(lines[k - 1]) and not _COMMENT_LINE_RE.match(lines[k - 1]))
+    head = next(named, start)
+    deeper = _leading_width(lines[end - 1]) - _leading_width(lines[head - 1])
+    return end == head or deeper > 0 or (deeper == 0 and _CLOSING_LINE_RE.match(lines[end - 1]) is not None)
+
+
 def _get_ast_via_structure(file_path: str) -> SymbolMap:
     """Primary: tldr structure --format compact → definitions with line ranges.
 
@@ -1813,13 +1834,12 @@ def _get_ast_via_structure(file_path: str) -> SymbolMap:
     files = (data or {}).get("files", [])
     if not files:
         return nodes
-    text_lines = None
-    if data.get("language") == "text":
-        try:
-            with open(file_path, encoding="utf-8", errors="replace") as handle:
-                text_lines = split_lines(handle.read())
-        except FileNotFoundError:
-            return nodes
+    try:
+        with open(file_path, encoding="utf-8", errors="replace") as handle:
+            lines = split_lines(handle.read())
+    except FileNotFoundError:
+        return nodes
+    end_is_known = _is_one_line_key if data.get("language") == "text" else _can_end_there
     for defn in files[0].get("definitions", []):
         if defn.get("line_start") and defn.get("line_end"):
             nodes.append(ASTNode(
@@ -1828,7 +1848,7 @@ def _get_ast_via_structure(file_path: str) -> SymbolMap:
                 line_start=defn["line_start"],
                 line_end=defn["line_end"],
                 signature=defn.get("signature", ""),
-                end_known=text_lines is None or _is_one_line_key(defn, text_lines),
+                end_known=end_is_known(defn, lines),
             ))
     return nodes
 
