@@ -2,6 +2,8 @@
 
 ``tldr`` puts its commands in a queue of the whole machine. After 90 seconds in it a command gives up with exit
 code 75. A time limit here gave up even earlier, and the caller then took "no answer" for "nothing found".
+
+Every command that fastedit gives to ``tldr`` only reads, so it can be given again.
 """
 
 from __future__ import annotations
@@ -17,6 +19,10 @@ from .split_join import split_lines
 
 _BUSY = 75
 _UNKNOWN_FILE_TYPE = 11
+# A busy machine can make the supervisor of `tldr` fail once (issue #229). A system that forbids its signals makes it fail
+# each time, so this is not repeated without an end, as "busy" is.
+_NOT_SUPERVISED = "tldr: governor failed to supervise the job"
+_MORE_TRIES = 3
 _PAUSE_SECONDS = 1.0
 _SILENT_SECONDS = 10.0
 
@@ -83,12 +89,15 @@ def run_tldr(*arguments: str) -> subprocess.CompletedProcess:
     notice.daemon = True
     notice.start()
     try:
+        more_tries = _MORE_TRIES
         while True:
             result = _finish(["tldr", *arguments])
             if _waits.get().stopped.is_set():
                 raise WaitStopped("the wait for tldr was stopped")
             if result.returncode != _BUSY:
-                return result
+                if not more_tries or result.returncode == 0 or _NOT_SUPERVISED not in (result.stderr or ""):
+                    return result
+                more_tries -= 1
             _waits.get().stopped.wait(_PAUSE_SECONDS)  # it can also say so at once, when the system has no process to give
     except KeyboardInterrupt:
         print("fastedit: stopped while it waited for tldr", file=sys.stderr)
