@@ -36,6 +36,8 @@ class ASTNode:
     # What a definition without a *parent* belongs to: the type of a Go method, ``N.K`` of ``void N::K::go()``, a Rust
     # module, a namespace. "?" when that has no name. None for one at the top of the file (issues #143, #188).
     owner: str | None = None
+    # *parent* is no symbol but a word before the name, as in Terraform: ``aws_vpc`` of ``resource "aws_vpc" "main"``.
+    parent_is_label: bool = False
 
 
 @dataclass
@@ -284,7 +286,7 @@ def get_ast_map_from_source(
 
     def _add(
         name: str, kind: str, start: int, end: int, parent: str | None, node=None,
-        definition: tuple[str, int | None] = ("", None), doubtful: bool = False,
+        definition: tuple[str, int | None] = ("", None), doubtful: bool = False, labelled: bool = False,
     ) -> None:
         if not name or name == "<anonymous>":
             return
@@ -301,6 +303,7 @@ def get_ast_map_from_source(
             word=definition[0],
             name_line=definition[1],
             owner=_owner_of(node) if parent is None and node is not None else None,
+            parent_is_label=labelled,
             end_known=not doubtful and (node is None or language not in _MISREADS_VALID_CODE or not _is_misread(node, end)),
         ))
 
@@ -396,7 +399,7 @@ def get_ast_map_from_source(
                 name,
                 format_spec.kind_by_node.get(nt, format_spec.kind),
                 start, end, format_spec.owner(node, source_bytes) if format_spec.owner else parent_class,
-                doubtful=by_text is not None and by_text != end,
+                doubtful=by_text is not None and by_text != end, labelled=format_spec.owner is not None,
             )
             if format_spec.recurse:
                 for child in node.children:
@@ -2141,13 +2144,12 @@ def _matching(name: str, ast_nodes: list[ASTNode]) -> list[ASTNode]:
     """The definitions that *name* stands for. More than one makes it ambiguous."""
     # B3 literal pass: a symbol named exactly `name` wins over every other reading.
     found: dict[tuple[str | None, int, int], ASTNode] = {}
+    names = {node.name for node in ast_nodes}
     for node in ast_nodes:
-        # A parent that is no symbol around it is a part of the name: `aws_ami.x` is not also `data.aws_ami.x` (issue #198),
-        # also when a `variable "aws_ami"` stands elsewhere in the file (issue #232).
-        if node.name == name or (node.parent and f"{node.parent}.{node.name}" == name and not any(
-            around.name == node.parent and around is not node and around.line_start <= node.line_start <= node.line_end <= around.line_end
-            for around in ast_nodes
-        )):
+        # A parent that is no symbol itself is a part of the name: `aws_ami.x` is not also `data.aws_ami.x` (issue #198). A
+        # label stays one beside a `variable "aws_ami"` (issue #232).
+        qualified = node.parent and (node.parent_is_label or node.parent not in names) and f"{node.parent}.{node.name}" == name
+        if node.name == name or qualified:
             found.setdefault((node.parent, node.line_start, node.line_end), node)
     # The name as it stands comes first: a key can be called `key@top`. Then the `@top` form.
     for path in dict.fromkeys((name, symbol_name(name))):

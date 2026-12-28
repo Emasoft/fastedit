@@ -47,3 +47,12 @@ def test_one_name_in_two_impls_is_refused(tmp_path):
     code, text, err = _run(tmp_path, source, "delete", "C.a", "--force")
     assert (code, text) == (1, source)
     assert "'C.a' is ambiguous" in err
+
+
+@pytest.mark.parametrize("heads", [("impl C", "impl C<u16>"), ("impl C<u16>", "impl C")])
+def test_one_name_in_an_impl_with_and_without_parameters_is_refused(tmp_path, heads):
+    """Only the first of these is a symbol itself; the method of the other one must still count."""
+    source = "struct C<T = u8>(T);\n\n" + "\n".join(f"{head} {{\n    fn a(&self) {{}}\n}}\n" for head in heads)
+    code, text, err = _run(tmp_path, source, "delete", "C.a", "--force")
+    assert (code, text) == (1, source)
+    assert "'C.a' is ambiguous" in err
