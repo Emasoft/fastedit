@@ -1,0 +1,36 @@
+---
+trdd-id: HR3CG5MQ
+title: Issue 233 a misread Perl, Zig or Julia file is read slowly
+column: todo
+status: tasked
+created: 2026-12-28T02:29:44+0100
+updated: 2026-12-28T02:29:52+0100
+current-owner: main-agent@fastedit
+created-by: main-agent@fastedit
+task-type: bugfix
+min-approval-requirement: none
+assignee: main-agent@fastedit
+mandate: true
+mandated-by: none
+approved: true
+approval-judge: main-agent@fastedit
+approval-datetime: 2026-12-28T02:29:44+0100
+implementation-commits: [923801a]
+---
+
+# Issue 233 a misread Perl, Zig or Julia file is read slowly
+
+GitHub issue Emasoft/fastedit#233. Found by the review of pull request 231.
+
+## Acceptance
+
+- [ ] The text is split into lines once for each symbol map.
+- [ ] The full suite is green and the issue is closed by a pull request.
+
+## Findings
+
+- 2026-12-28 — 923801a: 4,000 Julia functions took 13.1 seconds before and 0.7 to 1.4 after, on a busy machine. 8,000 take 1.2 seconds, so the time grows with the size of the file and not with its square.
+
+## Approval log
+
+- 2026-12-28T02:29:44+0100 — MANDATE issued by main-agent@fastedit (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
