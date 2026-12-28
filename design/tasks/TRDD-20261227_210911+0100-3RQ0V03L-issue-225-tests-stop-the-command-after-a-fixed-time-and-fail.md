@@ -36,4 +36,4 @@ Tests that start the command stop it after 30, 60 or 120 seconds, and three of t
 
 ## Findings
 
-- 2026-12-28 — 935e88b. 155 limits in 89 files. The syntax trees were searched before and after for arguments, defaults, waits and deadlines written by hand. Left: waits for threads inside of the test process, and limits that are tested themselves. A command that sleeps ends its test after the shared limit, tried with 1 second.
+- 2026-12-28 — 935e88b. 155 limits in 90 files. The syntax trees were searched before and after for arguments, defaults, waits and deadlines written by hand. Left: waits for threads inside of the test process, and limits that are tested themselves. A command that sleeps ends its test after the shared limit, tried with 1 second.
