@@ -5,9 +5,11 @@ import subprocess
 import sys
 from pathlib import Path
 
+from time_limit import ENOUGH_TIME
+
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
-def run_cli(*args: str, cwd: Path, backup_dir: Path, timeout: int = 20):
+def run_cli(*args: str, cwd: Path, backup_dir: Path, timeout: int = ENOUGH_TIME):
     env = os.environ.copy()
     env["PYTHONPATH"] = str(PROJECT_ROOT / "src")
     env["FASTEDIT_BACKUP_DIR"] = str(backup_dir)
@@ -62,7 +64,7 @@ def test_diff_closed_pipe_is_quiet_with_and_without_backup(tmp_path: Path):
             completed = subprocess.run(
                 [sys.executable, "-m", "fastedit", "diff", str(target)],
                 cwd=tmp_path, env=env, stdout=write_fd, stderr=subprocess.PIPE,
-                text=True, timeout=20, check=False,
+                text=True, timeout=ENOUGH_TIME, check=False,
             )
         finally:
             os.close(write_fd)

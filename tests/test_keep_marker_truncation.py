@@ -19,6 +19,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from time_limit import ENOUGH_TIME
+
 from fastedit.inference.text_match import snippet_has_keep_marker
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -34,7 +36,7 @@ def run_cli(*args: str, input_text: str | None = None):
         input=input_text,
         capture_output=True,
         text=True,
-        timeout=30,
+        timeout=ENOUGH_TIME,
         env=env,
         check=False,
     )

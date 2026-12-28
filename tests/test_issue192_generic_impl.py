@@ -3,6 +3,7 @@ import subprocess
 import sys
 
 import pytest
+from time_limit import ENOUGH_TIME
 
 from fastedit.inference.ast_utils import get_ast_map_from_source
 
@@ -14,7 +15,7 @@ def _run(tmp_path, source, *arguments):
     (tmp_path / "a.rs").write_text(source)
     done = subprocess.run(
         [sys.executable, "-m", "fastedit", arguments[0], "a.rs", *arguments[1:]],
-        cwd=tmp_path, capture_output=True, text=True, timeout=300, check=False,
+        cwd=tmp_path, capture_output=True, text=True, timeout=ENOUGH_TIME, check=False,
     )
     return done.returncode, (tmp_path / "a.rs").read_text(), done.stderr
 

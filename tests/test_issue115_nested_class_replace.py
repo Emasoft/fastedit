@@ -4,6 +4,7 @@ import sys
 import time
 
 import pytest
+from time_limit import ENOUGH_TIME
 
 from fastedit.inference.chunked_merge import chunked_merge
 
@@ -41,7 +42,7 @@ def edit(tmp_path, monkeypatch):
         path.write_text(original, encoding="utf-8")
         done = subprocess.run(
             [sys.executable, "-m", "fastedit", "edit", str(path), "--replace", "C", "--snippet", "-"],
-            input=snippet, capture_output=True, text=True, timeout=120, check=False,
+            input=snippet, capture_output=True, text=True, timeout=ENOUGH_TIME, check=False,
         )
         return done, path.read_text(encoding="utf-8")
 
@@ -264,7 +265,7 @@ def test_a_field_that_mentions_a_type_is_not_a_nested_type(edit, name, original,
 
 def test_a_forward_declaration_is_still_a_symbol(tmp_path):
     path = _alone(tmp_path, "a.hpp", "class Foo;\n\nint go() {\n  return 1;\n}\n")
-    subprocess.run([sys.executable, "-m", "fastedit", "delete", str(path), "Foo"], check=True, timeout=120)
+    subprocess.run([sys.executable, "-m", "fastedit", "delete", str(path), "Foo"], check=True, timeout=ENOUGH_TIME)
     assert "Foo" not in path.read_text(encoding="utf-8")
 
 
@@ -316,7 +317,7 @@ def test_the_ways_named_by_the_refusal_work(tmp_path, edit):
     assert done.returncode == 0, done.stderr
     assert written == original + "    x = 1\n"
     path = _alone(tmp_path, "a.py", original)
-    subprocess.run([sys.executable, "-m", "fastedit", "delete", str(path), "C.In"], check=True, timeout=120)
+    subprocess.run([sys.executable, "-m", "fastedit", "delete", str(path), "C.In"], check=True, timeout=ENOUGH_TIME)
     assert "class In" not in path.read_text(encoding="utf-8")
 
 
@@ -335,7 +336,7 @@ def test_a_lost_overload_is_named_with_a_way_that_removes_it(tmp_path, edit):
     assert written == changed
     subprocess.run(
         [sys.executable, "-m", "fastedit", "edit", str(tmp_path / "A.java"), "--lines", "3:3", "--delete"],
-        check=True, timeout=120,
+        check=True, timeout=ENOUGH_TIME,
     )
     assert (tmp_path / "A.java").read_text(encoding="utf-8") == "class C {\n" + a + c.replace("2", "9") + "}\n"
 

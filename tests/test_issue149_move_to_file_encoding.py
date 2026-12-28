@@ -7,6 +7,7 @@ import subprocess
 import sys
 
 import pytest
+from time_limit import ENOUGH_TIME
 
 from fastedit.inference import move_to_file as module
 
@@ -18,7 +19,7 @@ def move(tmp_path, monkeypatch):
     monkeypatch.setenv("FASTEDIT_BACKUP_DIR", str(tmp_path / "backups"))
     root = tmp_path / "project"
     root.mkdir()
-    subprocess.run(["git", "init", "-q", str(root)], check=True, timeout=60)
+    subprocess.run(["git", "init", "-q", str(root)], check=True, timeout=ENOUGH_TIME)
 
     def run(files, symbol="a", dry_run=False):
         for name, data in files.items():
@@ -123,7 +124,7 @@ def test_a_stop_between_two_writes_names_what_was_written_and_loses_nothing(move
     assert "t.py. `fastedit undo`" in error
     assert A in result["t.py"].decode()
     root = tmp_path / "project"
-    done = subprocess.run([sys.executable, "-m", "fastedit", "undo", str(root / "t.py")], capture_output=True, text=True, timeout=120, check=False)
+    done = subprocess.run([sys.executable, "-m", "fastedit", "undo", str(root / "t.py")], capture_output=True, text=True, timeout=ENOUGH_TIME, check=False)
     assert done.returncode == 0, done.stderr
     assert (root / "t.py").read_bytes() == b"x = 1\n"
 

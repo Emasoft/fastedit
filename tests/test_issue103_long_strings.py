@@ -3,6 +3,7 @@ import subprocess
 import sys
 
 import pytest
+from time_limit import ENOUGH_TIME
 
 from fastedit.inference.chunked_merge import chunked_merge
 from fastedit.inference.text_match import deterministic_edit
@@ -77,7 +78,7 @@ def test_the_cli_writes_it(tmp_path, monkeypatch):
     path.write_text(original, encoding="utf-8")
     result = subprocess.run(
         [sys.executable, "-m", "fastedit", "edit", str(path), "--replace", "f", "--snippet", "-"],
-        input=snippet, capture_output=True, text=True, timeout=60, check=False,
+        input=snippet, capture_output=True, text=True, timeout=ENOUGH_TIME, check=False,
     )
     assert result.returncode == 0, result.stderr
     assert path.read_text(encoding="utf-8") == merged

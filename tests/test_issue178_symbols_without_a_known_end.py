@@ -11,6 +11,7 @@ import subprocess
 import sys
 
 import pytest
+from time_limit import ENOUGH_TIME
 
 needs_tldr = pytest.mark.skipif(shutil.which("tldr") is None, reason="needs tldr")
 GRAPHQL = "type A {\n  x: Int\n}\n\ntype B {\n  y: Int\n}\n"
@@ -29,7 +30,7 @@ def run(tmp_path, monkeypatch):
         path.write_text(text)
         done = subprocess.run(
             [sys.executable, "-m", "fastedit", command, str(path), *arguments],
-            capture_output=True, text=True, timeout=120, check=False,
+            capture_output=True, text=True, timeout=ENOUGH_TIME, check=False,
         )
         return done, path.read_text()
     return fastedit

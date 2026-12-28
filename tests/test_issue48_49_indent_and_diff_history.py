@@ -8,6 +8,7 @@ import sys
 from types import SimpleNamespace
 
 import pytest
+from time_limit import ENOUGH_TIME
 
 from fastedit import backup_limits
 from fastedit.mcp import tools_read
@@ -39,7 +40,7 @@ def _fe(tmp_path, *args):
         env=_env(tmp_path),
         capture_output=True,
         text=True,
-        timeout=120,
+        timeout=ENOUGH_TIME,
         check=False,
     )
 

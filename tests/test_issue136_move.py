@@ -7,6 +7,7 @@ import subprocess
 import sys
 
 import pytest
+from time_limit import ENOUGH_TIME
 
 from fastedit.inference.symbols import move_symbol
 
@@ -108,7 +109,7 @@ def test_a_move_that_changes_the_meaning_is_refused_and_writes_nothing(tmp_path,
     path = tmp_path / "a.py"
     path.write_text(source)
     done = subprocess.run(
-        [sys.executable, "-m", "fastedit", "move", str(path), symbol, "--after", after], capture_output=True, text=True, timeout=120, check=False,
+        [sys.executable, "-m", "fastedit", "move", str(path), symbol, "--after", after], capture_output=True, text=True, timeout=ENOUGH_TIME, check=False,
     )
     assert done.returncode == 1
     assert reason in done.stderr
@@ -132,7 +133,7 @@ def test_the_advice_of_the_refusal_works(tmp_path, monkeypatch):
     path = tmp_path / "a.py"
     path.write_text("class K:\n    def go(self):\n        return 1\n\n\ndef last(self):\n    return 3\n")
     for args in (["delete", str(path), "last"], ["edit", str(path), "--after", "K.go", "--snippet", "def last(self):\n    return 3"]):
-        done = subprocess.run([sys.executable, "-m", "fastedit", *args], capture_output=True, text=True, timeout=120, check=False)
+        done = subprocess.run([sys.executable, "-m", "fastedit", *args], capture_output=True, text=True, timeout=ENOUGH_TIME, check=False)
         assert done.returncode == 0, done.stderr
     # The blank lines that delete leaves at the end of the file are issue 144.
     assert path.read_text().rstrip("\n") == "class K:\n    def go(self):\n        return 1\n\n    def last(self):\n        return 3"

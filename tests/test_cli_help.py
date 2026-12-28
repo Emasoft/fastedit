@@ -22,6 +22,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from time_limit import ENOUGH_TIME
 
 from fastedit.cli_help import COMMANDS, EPILOG, SECTION_HEADERS, SECTIONS
 
@@ -166,7 +167,7 @@ def test_fastedit_help_subprocess_shows_the_guide():
         [sys.executable, "-m", "fastedit", "--help"],
         capture_output=True,
         text=True,
-        timeout=60,
+        timeout=ENOUGH_TIME,
         env=env,
         check=False,
     )

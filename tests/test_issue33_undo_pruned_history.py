@@ -15,6 +15,8 @@ import time
 from collections import defaultdict
 from pathlib import Path
 
+from time_limit import ENOUGH_TIME
+
 from fastedit.mcp.backup import BackupStore
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -26,7 +28,7 @@ def run_cli(*args: str, cwd: Path, backup_dir: Path):
     env["FASTEDIT_BACKUP_DIR"] = str(backup_dir)
     return subprocess.run(
         [sys.executable, "-m", "fastedit", *args],
-        capture_output=True, text=True, timeout=120, env=env, check=False,
+        capture_output=True, text=True, timeout=ENOUGH_TIME, env=env, check=False,
         cwd=str(cwd),
     )
 

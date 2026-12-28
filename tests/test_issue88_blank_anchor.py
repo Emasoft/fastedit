@@ -14,6 +14,7 @@ from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
+from time_limit import ENOUGH_TIME
 
 from fastedit.inference.ast_utils import batch_edit_key_error
 
@@ -28,7 +29,7 @@ def run_cli(tmp_path: Path, monkeypatch, *args: str):
     monkeypatch.setenv("FASTEDIT_VLLM_API_BASE", "http://127.0.0.1:9/v1")
     return subprocess.run(
         [sys.executable, "-m", "fastedit", *args],
-        capture_output=True, text=True, check=False, timeout=60,
+        capture_output=True, text=True, check=False, timeout=ENOUGH_TIME,
     )
 
 

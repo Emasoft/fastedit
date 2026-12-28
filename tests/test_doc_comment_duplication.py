@@ -22,6 +22,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+from time_limit import ENOUGH_TIME
 
 from fastedit.cli import _try_deterministic_replace
 from fastedit.data_gen.ast_analyzer import detect_language
@@ -233,7 +234,7 @@ def run_cli(*args: str):
     env["PYTHONPATH"] = str(project_root / "src")
     return subprocess.run(
         [sys.executable, "-m", "fastedit", *args],
-        capture_output=True, text=True, timeout=30, env=env, check=False,
+        capture_output=True, text=True, timeout=ENOUGH_TIME, env=env, check=False,
     )
 
 

@@ -15,6 +15,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from time_limit import ENOUGH_TIME
 
 from fastedit.data_gen.ast_analyzer import EXTENSION_TO_LANGUAGE
 from fastedit.inference.markers import INLINE_SPAN_DELIMITERS, mask_inline_spans
@@ -32,7 +33,7 @@ def run_cli(*args: str, cwd: Path):
     env["PYTHONPATH"] = str(PROJECT_ROOT / "src")
     return subprocess.run(
         [sys.executable, "-m", "fastedit", *args],
-        capture_output=True, text=True, timeout=120, env=env, check=False,
+        capture_output=True, text=True, timeout=ENOUGH_TIME, env=env, check=False,
         cwd=str(cwd),
     )
 

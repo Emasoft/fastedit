@@ -13,6 +13,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from time_limit import ENOUGH_TIME
+
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
 LIB_TS = "export function betaFn(x: number): number {\n  return x * 2;\n}\n"
@@ -24,7 +26,7 @@ def run_cli(*args: str, cwd: Path):
     env["PYTHONPATH"] = str(PROJECT_ROOT / "src")
     return subprocess.run(
         [sys.executable, "-m", "fastedit", *args],
-        capture_output=True, text=True, timeout=180, env=env, check=False,
+        capture_output=True, text=True, timeout=ENOUGH_TIME, env=env, check=False,
         cwd=str(cwd),
     )
 

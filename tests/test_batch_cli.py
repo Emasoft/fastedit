@@ -5,6 +5,8 @@ import sys
 from pathlib import Path
 from types import SimpleNamespace
 
+from time_limit import ENOUGH_TIME
+
 from fastedit import batch_cli
 
 
@@ -75,7 +77,7 @@ def test_job_cli_1000_file_lifecycle_is_hermetic(tmp_path):
         result = subprocess.run(
             [sys.executable, "-m", "fastedit", "job", *map(str, args)],
             cwd=Path(__file__).resolve().parents[1], env=env,
-            capture_output=True, text=True, timeout=300, check=False,
+            capture_output=True, text=True, timeout=ENOUGH_TIME, check=False,
         )
         assert result.returncode == expected, result.stdout + result.stderr
         if expected:
@@ -110,7 +112,7 @@ def test_job_plan_has_no_model_options():
     """`fastedit job plan` plans append/prepend hermetically, so it offers no model options."""
     result = subprocess.run(
         [sys.executable, "-m", "fastedit", "job", "plan", "--help"],
-        capture_output=True, text=True, timeout=60, check=False,
+        capture_output=True, text=True, timeout=ENOUGH_TIME, check=False,
         env={**os.environ, "FASTEDIT_NO_UPDATE_CHECK": "1"},
     )
     assert result.returncode == 0, result.stderr

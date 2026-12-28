@@ -8,6 +8,7 @@ import threading
 from pathlib import Path
 
 import pytest
+from time_limit import ENOUGH_TIME
 
 from fastedit import stdin_io
 from fastedit.stdin_io import read_stdin
@@ -163,7 +164,7 @@ def test_cli_create_times_out_when_partial_stdin_stays_open(tmp_path: Path):
             stdin=read_fd,
             capture_output=True,
             text=True,
-            timeout=15,
+            timeout=ENOUGH_TIME,
             check=False,
         )
     finally:

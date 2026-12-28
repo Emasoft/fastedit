@@ -4,6 +4,7 @@ import subprocess
 import sys
 
 import pytest
+from time_limit import ENOUGH_TIME
 
 from fastedit.inference.chunked_merge import _holds_function, chunked_merge
 
@@ -46,7 +47,7 @@ def _with_cli(path, snippet, symbol):
     done = subprocess.run(
         [sys.executable, "-m", "fastedit", "edit", str(path), "--replace", symbol,
          "--snippet", "-"],
-        input=snippet, capture_output=True, text=True, timeout=120, check=False,
+        input=snippet, capture_output=True, text=True, timeout=ENOUGH_TIME, check=False,
     )
     if done.returncode:
         raise ValueError(done.stderr)
@@ -158,7 +159,7 @@ AS_MANY_NEW = "def go(h):\n" + _body("one(h)", "two(h)", "three(h)", "end(h)")
 def _run(*args, stdin):
     return subprocess.run(
         [sys.executable, "-m", "fastedit", *args],
-        input=stdin, capture_output=True, text=True, timeout=120, check=False,
+        input=stdin, capture_output=True, text=True, timeout=ENOUGH_TIME, check=False,
     )
 
 

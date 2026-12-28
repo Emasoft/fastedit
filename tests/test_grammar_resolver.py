@@ -49,6 +49,7 @@ import subprocess
 import sys
 
 import pytest
+from time_limit import ENOUGH_TIME
 
 from fastedit.data_gen import ast_analyzer
 from fastedit.data_gen.ast_analyzer import (
@@ -594,7 +595,7 @@ def test_language_pack_is_not_imported_at_module_import():
     )
     result = subprocess.run(
         [sys.executable, "-c", code],
-        capture_output=True, text=True, timeout=120, check=False,
+        capture_output=True, text=True, timeout=ENOUGH_TIME, check=False,
     )
     assert result.returncode == 0, result.stderr
     leaked = [

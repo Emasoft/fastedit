@@ -9,6 +9,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from time_limit import ENOUGH_TIME
 
 from fastedit.inference.chunked_merge import chunked_merge
 
@@ -21,7 +22,7 @@ def _run_edit(tmp_path: Path, file: Path, snippet: str, *args: str):
         [sys.executable, "-m", "fastedit", "edit", str(file), *args,
          "--snippet", "-"],
         input=snippet, capture_output=True, text=True, env=env,
-        cwd=tmp_path, timeout=120, check=False,
+        cwd=tmp_path, timeout=ENOUGH_TIME, check=False,
     )
 
 

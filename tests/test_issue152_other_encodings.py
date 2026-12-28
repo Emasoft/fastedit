@@ -11,6 +11,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from time_limit import ENOUGH_TIME
 
 from fastedit import tldr_process
 from fastedit.inference import rename
@@ -30,14 +31,14 @@ def project(tmp_path, monkeypatch):
     monkeypatch.setenv("FASTEDIT_BACKUP_DIR", str(tmp_path / "backups"))
     root = tmp_path / "project"
     root.mkdir()
-    subprocess.run(["git", "init", "-q", str(root)], check=True, timeout=60)
+    subprocess.run(["git", "init", "-q", str(root)], check=True, timeout=ENOUGH_TIME)
     (root / "s.py").write_text(SOURCE)
     (root / "t.py").write_text("x = 1\n")
     return root
 
 
 def _fastedit(*arguments):
-    done = subprocess.run([sys.executable, "-m", "fastedit", *map(str, arguments)], capture_output=True, text=True, timeout=120, check=False)
+    done = subprocess.run([sys.executable, "-m", "fastedit", *map(str, arguments)], capture_output=True, text=True, timeout=ENOUGH_TIME, check=False)
     return done.stdout + done.stderr
 
 
@@ -94,7 +95,7 @@ def test_delete_goes_on_when_the_name_is_only_in_a_comment_or_a_string(project):
 
 def _repository(path):
     path.mkdir(parents=True, exist_ok=True)
-    subprocess.run(["git", "init", "-q", str(path)], check=True, timeout=60)
+    subprocess.run(["git", "init", "-q", str(path)], check=True, timeout=ENOUGH_TIME)
 
 
 def _folders_with_a_caller(root, encoding, git, main_language):
@@ -175,7 +176,7 @@ def test_a_locked_folder_is_not_taken_for_no_callers(tmp_path, git):
     if git:
         _repository(tmp_path)
         entry = ["add", "locked/u.py"] if git is True else ["update-index", "--add", "--cacheinfo", f"160000,{'1' * 40},locked"]
-        subprocess.run(["git", "-C", str(tmp_path), *entry], check=True, timeout=60)
+        subprocess.run(["git", "-C", str(tmp_path), *entry], check=True, timeout=ENOUGH_TIME)
     locked.chmod(0)
     try:
         with pytest.raises(CallerSearchFailed, match="locked"):
@@ -197,7 +198,7 @@ def test_a_project_that_a_repository_around_it_ignores_is_searched(tmp_path):
 def test_a_submodule_that_is_not_checked_out_does_not_stop_a_deletion(project):
     (project / "three.js").mkdir()
     subprocess.run(
-        ["git", "-C", str(project), "update-index", "--add", "--cacheinfo", f"160000,{'1' * 40},three.js"], check=True, timeout=60,
+        ["git", "-C", str(project), "update-index", "--add", "--cacheinfo", f"160000,{'1' * 40},three.js"], check=True, timeout=ENOUGH_TIME,
     )
     assert "Deleted function 'a'" in _fastedit("delete", project / "s.py", "a")
 

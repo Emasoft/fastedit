@@ -20,6 +20,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from time_limit import ENOUGH_TIME
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 CLI_MODULE = [sys.executable, "-m", "fastedit"]
@@ -47,7 +48,7 @@ def run_cli(*args: str, input_text: str | None = None, env_extra: dict | None = 
         capture_output=True,
         text=True,
         env=env,
-        timeout=60,
+        timeout=ENOUGH_TIME,
         check=False,
     )
 

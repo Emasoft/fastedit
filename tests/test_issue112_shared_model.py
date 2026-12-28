@@ -14,6 +14,7 @@ import time
 from pathlib import Path
 
 import pytest
+from time_limit import ENOUGH_TIME
 
 from fastedit import model_server
 from fastedit.inference.merge import MergeResult
@@ -140,7 +141,7 @@ def test_many_clients_share_one_model_and_run_one_at_a_time(shared):
 def test_the_process_exits_when_idle_and_a_new_one_starts(shared, monkeypatch):
     monkeypatch.setenv("FASTEDIT_MODEL_IDLE_S", "0.5")
     _engine().merge_auto("a", "b")
-    deadline = time.monotonic() + 20
+    deadline = time.monotonic() + ENOUGH_TIME
     while model_server.socket_path().exists() and time.monotonic() < deadline:
         time.sleep(0.05)
     assert not model_server.socket_path().exists()
@@ -296,11 +297,11 @@ def test_separate_processes_start_the_real_module_once(tmp_path, monkeypatch):
         )
         for i in range(6)
     ]
-    answers = [client.communicate(timeout=60) for client in clients]
+    answers = [client.communicate(timeout=ENOUGH_TIME) for client in clients]
     assert [out for out, _err in answers] == [f"{i}!\n" for i in range(6)], answers
     assert (tmp_path / "log").read_text() == f"load {(tmp_path / 'model').resolve()}\n"
     monkeypatch.setenv("FASTEDIT_HUB_DIR", str(tmp_path / "hub"))
-    deadline = time.monotonic() + 30
+    deadline = time.monotonic() + ENOUGH_TIME
     while model_server.socket_path().exists() and time.monotonic() < deadline:
         time.sleep(0.1)
     assert not model_server.socket_path().exists()
@@ -387,7 +388,7 @@ def test_a_later_client_sets_its_own_idle_time(shared, monkeypatch):
     _engine().merge_auto("a", "b")  # Started with 20 idle seconds.
     monkeypatch.setenv("FASTEDIT_MODEL_IDLE_S", "0.5")
     _engine().merge_auto("a", "b")
-    deadline = time.monotonic() + 10
+    deadline = time.monotonic() + ENOUGH_TIME
     while model_server.socket_path().exists() and time.monotonic() < deadline:
         time.sleep(0.05)
     assert not model_server.socket_path().exists()

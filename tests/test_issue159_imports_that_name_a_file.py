@@ -11,6 +11,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from time_limit import ENOUGH_TIME
 
 from fastedit.inference.move_to_file import move_to_file
 
@@ -28,7 +29,7 @@ def move(tmp_path, monkeypatch):
     monkeypatch.setenv("FASTEDIT_BACKUP_DIR", str(tmp_path / "backups"))
     root = tmp_path / "project"
     root.mkdir()
-    subprocess.run(["git", "init", "-q", str(root)], check=True, timeout=60)  # else the command line searches the folders above
+    subprocess.run(["git", "init", "-q", str(root)], check=True, timeout=ENOUGH_TIME)  # else the command line searches the folders above
 
     def run(files, source, target, symbol="a"):
         for name, text in files.items():
@@ -45,10 +46,10 @@ def _value(root, command):
     """What the program gives: printed by Ruby and Lua, the exit code of the compiled C and C++."""
     if shutil.which(command[0]) is None:
         pytest.skip(f"{command[0]} is not installed; the text was compared")
-    done = subprocess.run(command, cwd=root, capture_output=True, text=True, timeout=120, check=False)
+    done = subprocess.run(command, cwd=root, capture_output=True, text=True, timeout=ENOUGH_TIME, check=False)
     assert done.returncode == 0, done.stderr
     if "-o" in command:
-        return subprocess.run([root / "u"], cwd=root, timeout=120, check=False).returncode
+        return subprocess.run([root / "u"], cwd=root, timeout=ENOUGH_TIME, check=False).returncode
     return int(done.stdout)
 
 
@@ -222,7 +223,7 @@ def test_the_answer_lists_changed_files_apart_from_those_to_review(move, tmp_pat
         (root / name).write_text(text)
     if way == "command line":
         command = [sys.executable, "-m", "fastedit", "move-to-file", "a", str(root / "s.rb"), str(root / "t.rb")]
-        answer = subprocess.run(command, capture_output=True, text=True, timeout=120, check=True).stdout
+        answer = subprocess.run(command, capture_output=True, text=True, timeout=ENOUGH_TIME, check=True).stdout
     else:
         tools_ast = pytest.importorskip("fastedit.mcp.tools_ast")
         context = SimpleNamespace(request_context=SimpleNamespace(lifespan_context={"file_locks": defaultdict(asyncio.Lock)}))

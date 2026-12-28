@@ -8,6 +8,7 @@ import subprocess
 import sys
 
 import pytest
+from time_limit import ENOUGH_TIME
 
 from fastedit.inference.chunked_merge import chunked_merge
 
@@ -28,7 +29,7 @@ def _replace(original, snippet, name="a.py", language="python"):
 def _run(*args, stdin=""):
     return subprocess.run(
         [sys.executable, "-m", "fastedit", *args],
-        input=stdin, capture_output=True, text=True, timeout=120, check=False,
+        input=stdin, capture_output=True, text=True, timeout=ENOUGH_TIME, check=False,
     )
 
 

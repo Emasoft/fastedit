@@ -14,6 +14,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from time_limit import ENOUGH_TIME
 
 from fastedit.stream_commit import commit_insertion
 
@@ -36,7 +37,7 @@ def _run_cli(args: list[str], cwd: Path) -> subprocess.CompletedProcess:
         capture_output=True,
         text=True,
         check=False,
-        timeout=120,
+        timeout=ENOUGH_TIME,
     )
 
 

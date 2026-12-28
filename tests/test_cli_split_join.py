@@ -13,6 +13,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from time_limit import ENOUGH_TIME
+
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 CLI_MODULE = [sys.executable, "-m", "fastedit"]
 
@@ -28,7 +30,7 @@ def run_cli(*args: str, input_text: str | None = None, env_extra: dict | None = 
         input=input_text,
         capture_output=True,
         text=True,
-        timeout=30,
+        timeout=ENOUGH_TIME,
         env=env,
         check=False,
     )

@@ -6,6 +6,7 @@ import shutil
 import subprocess
 
 import pytest
+from time_limit import ENOUGH_TIME
 
 from fastedit.inference.move_to_file import move_to_file
 
@@ -20,7 +21,7 @@ def move(tmp_path, monkeypatch):
     monkeypatch.setenv("FASTEDIT_BACKUP_DIR", str(tmp_path / "backups"))
     root = tmp_path / "project"
     root.mkdir()
-    subprocess.run(["git", "init", "-q", str(root)], check=True, timeout=60)
+    subprocess.run(["git", "init", "-q", str(root)], check=True, timeout=ENOUGH_TIME)
 
     def run(target, ext="h", after=None):
         files = {f"s.{ext}": A, f"t.{ext}": target, f"v.{ext}": f'#include "t.{ext}"\n',
@@ -37,8 +38,8 @@ def _value(root, ext="h"):
     compiler = "cc" if ext == "h" else "c++"
     if shutil.which(compiler) is None:
         pytest.skip(f"{compiler} is not installed; the text was compared")
-    subprocess.run([compiler, "-w", USER[ext], "-o", "u"], cwd=root, check=True, timeout=120)
-    return subprocess.run([root / "u"], cwd=root, timeout=120, check=False).returncode
+    subprocess.run([compiler, "-w", USER[ext], "-o", "u"], cwd=root, check=True, timeout=ENOUGH_TIME)
+    return subprocess.run([root / "u"], cwd=root, timeout=ENOUGH_TIME, check=False).returncode
 
 
 @pytest.mark.parametrize(("top", "end"), [
@@ -73,7 +74,7 @@ def test_a_guarded_target_can_be_included_a_second_time(tmp_path, monkeypatch):
     monkeypatch.setenv("FASTEDIT_BACKUP_DIR", str(tmp_path / "backups"))
     root = tmp_path / "project"
     root.mkdir()
-    subprocess.run(["git", "init", "-q", str(root)], check=True, timeout=60)
+    subprocess.run(["git", "init", "-q", str(root)], check=True, timeout=ENOUGH_TIME)
     main = "\nint main(void) {\n  return w();\n}\n"
     files = {"s.h": A, "t.h": f"#ifndef T_H\n#define T_H\n{X}#endif\n", "w.h": "static int w(void) {\n  return a();\n}\n",
              "u.c": '#include "s.h"\n#include "w.h"\n#include "t.h"\n' + main}
@@ -88,7 +89,7 @@ def test_a_guarded_target_can_be_included_a_second_time(tmp_path, monkeypatch):
 @pytest.mark.parametrize("value", [3, 1])
 def test_a_default_macro_in_the_source_is_something_left(tmp_path, monkeypatch, value):
     monkeypatch.setenv("FASTEDIT_BACKUP_DIR", str(tmp_path / "backups"))
-    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True, timeout=60)
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True, timeout=ENOUGH_TIME)
     user = '#include "s.h"\n\nint main(void) {\n  return MAX;\n}\n'
     for name, text in {"s.h": f"#ifndef MAX\n#define MAX {value}\n#endif\n" + A, "t.h": "#pragma once\n" + X, "u.c": user}.items():
         (tmp_path / name).write_text(text)
@@ -109,7 +110,7 @@ def test_a_guard_with_a_value_has_the_name_of_the_file(move, tmp_path, macro):
 def test_another_macro_with_a_value_can_be_a_default(tmp_path, monkeypatch, macro):
     """A program that sets it would lose the function, so it stands outside and the answer says so."""
     monkeypatch.setenv("FASTEDIT_BACKUP_DIR", str(tmp_path / "backups"))
-    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True, timeout=60)
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True, timeout=ENOUGH_TIME)
     target = f"#ifndef {macro}\n#define {macro} 1\n{X}#endif\n"
     (tmp_path / "s.h").write_text(A)
     (tmp_path / "t.h").write_text(target)
@@ -121,7 +122,7 @@ def test_another_macro_with_a_value_can_be_a_default(tmp_path, monkeypatch, macr
 @pytest.mark.parametrize("target", [X, "#ifndef MAX\n#define MAX 3\n#endif\n" + X, f"#ifndef T_H\n#define T_H\n{X}#endif\n"], ids=["none", "a default above", "a guard"])
 def test_no_word_about_a_block_that_is_not_around_the_file(tmp_path, monkeypatch, target):
     monkeypatch.setenv("FASTEDIT_BACKUP_DIR", str(tmp_path / "backups"))
-    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True, timeout=60)
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True, timeout=ENOUGH_TIME)
     (tmp_path / "s.h").write_text(A)
     (tmp_path / "t.h").write_text(target)
     plan = move_to_file("a", str(tmp_path / "s.h"), str(tmp_path / "t.h"), None, tmp_path, True)
@@ -132,7 +133,7 @@ def test_no_word_about_a_block_that_is_not_around_the_file(tmp_path, monkeypatch
 def test_a_guard_with_a_value_alone_is_nothing_left_in_the_source(tmp_path, monkeypatch, macro, left):
     """The include of an emptied header is replaced. A default for a macro is something, so its include stays."""
     monkeypatch.setenv("FASTEDIT_BACKUP_DIR", str(tmp_path / "backups"))
-    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True, timeout=60)
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True, timeout=ENOUGH_TIME)
     main = "\nint main(void) {\n  return a();\n}\n"
     for name, text in {"s.h": f"#ifndef {macro}\n#define {macro} 1\n{A}#endif\n", "t.h": "#pragma once\n" + X, "u.c": '#include "s.h"\n' + main}.items():
         (tmp_path / name).write_text(text)

@@ -4,6 +4,7 @@ import subprocess
 import sys
 
 import pytest
+from time_limit import ENOUGH_TIME
 
 from fastedit.inference.chunked_merge import chunked_merge
 
@@ -120,7 +121,7 @@ def test_the_example_of_the_issue(tmp_path):
     path.write_text("class C:\n    def a(self):\n        old()\n        two()\n")
     done = subprocess.run(
         [sys.executable, "-m", "fastedit", "batch-edit", "a.py", "--edits", json.dumps([{"replace": "a", "snippet": "    fresh()\n    other()\n"}])],
-        cwd=tmp_path, capture_output=True, text=True, timeout=300, check=False,
+        cwd=tmp_path, capture_output=True, text=True, timeout=ENOUGH_TIME, check=False,
     )
     assert done.returncode == 0, done.stderr
     assert path.read_text() == "class C:\n    def a(self):\n        fresh()\n        other()\n"

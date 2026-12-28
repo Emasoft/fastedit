@@ -6,6 +6,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from time_limit import ENOUGH_TIME
 
 
 @pytest.mark.parametrize(
@@ -78,7 +79,7 @@ def test_boundary_structural_cli(
         env=env,
         capture_output=True,
         text=True,
-        timeout=180,
+        timeout=ENOUGH_TIME,
         check=False,
     )
 

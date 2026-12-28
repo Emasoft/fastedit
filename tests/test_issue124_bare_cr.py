@@ -10,6 +10,7 @@ import subprocess
 import sys
 
 import pytest
+from time_limit import ENOUGH_TIME
 
 from fastedit.inference.chunked_merge import (
     BatchEdit,
@@ -88,7 +89,7 @@ def test_the_command_line_inserts_after_a_symbol(tmp_path, monkeypatch):
     path.write_bytes(_cr(PY).encode())
     done = subprocess.run(
         [sys.executable, "-m", "fastedit", "edit", str(path), "--after", "f", "--snippet", "-"],
-        input=NEW_PY, capture_output=True, text=True, timeout=120, check=False,
+        input=NEW_PY, capture_output=True, text=True, timeout=ENOUGH_TIME, check=False,
     )
     assert done.returncode == 0, done.stderr
     assert path.read_bytes().decode() == _cr(_single(PY, NEW_PY, "py", "python", {"after": "f"}))
@@ -107,7 +108,7 @@ def test_the_command_line_replaces_as_in_the_lf_file(tmp_path, monkeypatch, targ
         path.write_bytes(source.encode())
         done = subprocess.run(
             [sys.executable, "-m", "fastedit", "edit", str(path), "--replace", target, "--snippet", "-"],
-            input=ends(snippet).encode(), capture_output=True, timeout=120, check=False,
+            input=ends(snippet).encode(), capture_output=True, timeout=ENOUGH_TIME, check=False,
         )
         assert done.returncode == 0, done.stderr
         written.append(path.read_bytes().decode())

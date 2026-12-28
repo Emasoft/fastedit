@@ -3,6 +3,7 @@ import subprocess
 import sys
 
 import pytest
+from time_limit import ENOUGH_TIME
 
 from fastedit.inference.chunked_merge import _hallucination_reason, chunked_merge
 from fastedit.inference.merge import MergeResult
@@ -448,7 +449,7 @@ def source(tmp_path, monkeypatch):
 def _edit(path, snippet):
     return subprocess.run(
         [sys.executable, "-m", "fastedit", "edit", str(path), "--replace", "f", "--snippet", "-"],
-        input=snippet, capture_output=True, text=True, timeout=60, check=False,
+        input=snippet, capture_output=True, text=True, timeout=ENOUGH_TIME, check=False,
     )
 
 

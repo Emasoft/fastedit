@@ -11,6 +11,7 @@ import subprocess
 import sys
 
 import pytest
+from time_limit import ENOUGH_TIME
 
 from fastedit.inference.chunked_merge import chunked_merge
 from fastedit.inference.symbols import BatchEdit, batch_chunked_merge
@@ -110,7 +111,7 @@ def run(tmp_path):
             "batch-edit": ["batch-edit", str(path), "--edits", json.dumps([{"replace": target, "snippet": snippet}])],
         }[command]
         done = subprocess.run(
-            [sys.executable, "-m", "fastedit", *args], capture_output=True, text=True, timeout=120, check=False,
+            [sys.executable, "-m", "fastedit", *args], capture_output=True, text=True, timeout=ENOUGH_TIME, check=False,
         )
         return done, path.read_bytes().decode()
     return edit

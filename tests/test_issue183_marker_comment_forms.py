@@ -6,6 +6,7 @@ import subprocess
 import sys
 
 import pytest
+from time_limit import ENOUGH_TIME
 
 from fastedit.inference.chunked_merge import chunked_merge
 from fastedit.inference.markers import is_marker_line, normalize_markers
@@ -45,7 +46,7 @@ def test_the_command_line(tmp_path, monkeypatch, case):
     marker = "-- ... existing code ..." if case == "sql" else BLOCK[0]
     done = subprocess.run(
         [sys.executable, "-m", "fastedit", "edit", str(path), "--replace", target, "--snippet", snippet.replace("MARK", marker)],
-        capture_output=True, text=True, timeout=120, check=False,
+        capture_output=True, text=True, timeout=ENOUGH_TIME, check=False,
     )
     assert (done.returncode, path.read_text()) == (0, expected), done.stderr
 

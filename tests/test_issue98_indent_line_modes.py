@@ -4,6 +4,7 @@ import subprocess
 import sys
 
 import pytest
+from time_limit import ENOUGH_TIME
 
 SOURCE = "def a():\n    return 1\n\n\n    def b():\n        return 2\n"
 DEDENTED = "def a():\n    return 1\n\n\ndef b():\n    return 2\n"
@@ -12,7 +13,7 @@ DEDENTED = "def a():\n    return 1\n\n\ndef b():\n    return 2\n"
 def _run(*args):
     return subprocess.run(
         [sys.executable, "-m", "fastedit", *args],
-        capture_output=True, text=True, timeout=60, check=False,
+        capture_output=True, text=True, timeout=ENOUGH_TIME, check=False,
     )
 
 

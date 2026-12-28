@@ -11,6 +11,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from time_limit import ENOUGH_TIME
 
 from fastedit.inference.move_to_file import (
     _import_leads_to,
@@ -33,7 +34,7 @@ def root(tmp_path, monkeypatch):
     monkeypatch.setenv("FASTEDIT_BACKUP_DIR", str(tmp_path / "backups"))
     folder = tmp_path / "project"
     folder.mkdir()
-    subprocess.run(["git", "init", "-q", str(folder)], check=True, timeout=60)
+    subprocess.run(["git", "init", "-q", str(folder)], check=True, timeout=ENOUGH_TIME)
     return folder
 
 
@@ -177,12 +178,12 @@ def test_the_program_calls_the_same_function_after_the_move(root, way):
     _write(root, {"s.py": PY.format(1), "o.py": PY.format(9), "t.py": "x = 1\n", "u.py": "from o import a\n\nprint(a())\n", "v.py": "from s import a\n\nprint(a())\n"})
     source, target = str(root / "s.py"), str(root / "t.py")
     if way == "command line":
-        subprocess.run([sys.executable, "-m", "fastedit", "move-to-file", "a", source, target], capture_output=True, timeout=120, check=True, cwd=root)
+        subprocess.run([sys.executable, "-m", "fastedit", "move-to-file", "a", source, target], capture_output=True, timeout=ENOUGH_TIME, check=True, cwd=root)
     else:
         tools_ast = pytest.importorskip("fastedit.mcp.tools_ast")
         context = SimpleNamespace(request_context=SimpleNamespace(lifespan_context={"file_locks": defaultdict(asyncio.Lock)}))
         with pytest.MonkeyPatch.context() as patch:
             patch.setattr(tools_ast, "mcp", SimpleNamespace(get_context=lambda: context))
             asyncio.run(tools_ast.fast_move_to_file("a", source, target))
-    values = [subprocess.run([sys.executable, name], cwd=root, capture_output=True, text=True, timeout=60, check=True).stdout for name in ("u.py", "v.py")]
+    values = [subprocess.run([sys.executable, name], cwd=root, capture_output=True, text=True, timeout=ENOUGH_TIME, check=True).stdout for name in ("u.py", "v.py")]
     assert values == ["9\n", "1\n"]

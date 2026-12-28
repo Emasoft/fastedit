@@ -3,6 +3,7 @@ import subprocess
 import sys
 
 import pytest
+from time_limit import ENOUGH_TIME
 
 from fastedit.inference.chunked_merge import chunked_merge
 from fastedit.inference.text_match import deterministic_edit
@@ -29,7 +30,7 @@ def edit(tmp_path, monkeypatch):
         path.write_text(original, encoding="utf-8")
         done = subprocess.run(
             [sys.executable, "-m", "fastedit", "edit", str(path), *args, "--snippet", "-"],
-            input=stdin, capture_output=True, text=True, timeout=120, check=False,
+            input=stdin, capture_output=True, text=True, timeout=ENOUGH_TIME, check=False,
         )
         return done, path.read_text(encoding="utf-8")
 
@@ -61,7 +62,7 @@ def test_a_java_field_does_not_pass_for_a_renamed_method(tmp_path):
     done = subprocess.run(
         [sys.executable, "-m", "fastedit", "edit", str(path), "--replace", "C", "--snippet", "-"],
         input="class C {\n  int x = 1;\n  int b() {\n    return 2;\n  }\n}\n",
-        capture_output=True, text=True, timeout=120, check=False,
+        capture_output=True, text=True, timeout=ENOUGH_TIME, check=False,
     )
     assert done.returncode == 1
     assert path.read_text(encoding="utf-8") == original
@@ -128,7 +129,7 @@ def test_a_single_dropped_field_is_named(tmp_path):
     snippet = "struct S {\n    z: u8,\n    c: u8,\n}\n"
     done = subprocess.run(
         [sys.executable, "-m", "fastedit", "edit", str(path), "--replace", "S", "--snippet", "-"],
-        input=snippet, capture_output=True, text=True, timeout=120, check=False,
+        input=snippet, capture_output=True, text=True, timeout=ENOUGH_TIME, check=False,
     )
     assert done.returncode == 0, done.stderr
     assert path.read_text(encoding="utf-8") == snippet
@@ -141,7 +142,7 @@ def test_a_field_left_out_with_nothing_in_its_place_is_named(tmp_path):
     snippet = "struct S {\n    b: u8,\n    c: u8,\n}\n"
     done = subprocess.run(
         [sys.executable, "-m", "fastedit", "edit", str(path), "--replace", "S", "--snippet", "-"],
-        input=snippet, capture_output=True, text=True, timeout=120, check=False,
+        input=snippet, capture_output=True, text=True, timeout=ENOUGH_TIME, check=False,
     )
     assert done.returncode == 0, done.stderr
     assert path.read_text(encoding="utf-8") == snippet
@@ -160,7 +161,7 @@ def test_methods_of_another_class_with_the_same_name_do_not_count(tmp_path):
     done = subprocess.run(
         [sys.executable, "-m", "fastedit", "edit", str(path), "--replace", "A.Inner", "--snippet", "-"],
         input="class Inner:\n    def a(self):\n        return 9\n",
-        capture_output=True, text=True, timeout=120, check=False,
+        capture_output=True, text=True, timeout=ENOUGH_TIME, check=False,
     )
     assert done.returncode == 0, done.stderr
     assert path.read_text(encoding="utf-8") == outer("A", "a", 9) + "\n\n" + outer("B", "b", 2)

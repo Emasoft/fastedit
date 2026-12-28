@@ -8,6 +8,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from time_limit import ENOUGH_TIME
+
 HOOK = "on(\"x\", async (a, e, next) => {\n  const v = 1\n  await next()\n})\n"
 NAMED = "async function hook(a, e, next) {\n  const v = 1\n  await next()\n}\n"
 PAIR = [
@@ -22,7 +24,7 @@ def _run(tmp_path: Path, *argv: str, stdin: str | None = None):
     return subprocess.run(
         [sys.executable, "-m", "fastedit", *argv],
         input=stdin, capture_output=True, text=True, env=env,
-        cwd=tmp_path, timeout=120, check=False,
+        cwd=tmp_path, timeout=ENOUGH_TIME, check=False,
     )
 
 

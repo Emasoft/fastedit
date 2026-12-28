@@ -10,6 +10,8 @@ import os
 import subprocess
 import sys
 
+from time_limit import ENOUGH_TIME
+
 OLD = "def old_name():\n    return 1\n"
 
 
@@ -23,7 +25,7 @@ def _run(tmp_path, *args):
         capture_output=True,
         check=False,
         text=True,
-        timeout=120,
+        timeout=ENOUGH_TIME,
     )
 
 

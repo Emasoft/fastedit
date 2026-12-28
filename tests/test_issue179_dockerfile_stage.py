@@ -7,6 +7,7 @@ import subprocess
 import sys
 
 import pytest
+from time_limit import ENOUGH_TIME
 
 from fastedit.data_gen.ast_analyzer import detect_language
 from fastedit.inference.ast_utils import get_ast_map_from_source
@@ -28,7 +29,7 @@ def fastedit(tmp_path, monkeypatch):
         path.write_text(CODE)
         done = subprocess.run(
             [sys.executable, "-m", "fastedit", command, str(path), *arguments],
-            capture_output=True, text=True, timeout=120, check=False,
+            capture_output=True, text=True, timeout=ENOUGH_TIME, check=False,
         )
         assert done.returncode == 0, done.stderr
         return path.read_text()

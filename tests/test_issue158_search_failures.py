@@ -11,6 +11,7 @@ from collections import defaultdict
 from types import SimpleNamespace
 
 import pytest
+from time_limit import ENOUGH_TIME
 
 SOURCE = "def a():\n    return 1\n\n\ndef b():\n    return 2\n"
 pytestmark = pytest.mark.skipif(shutil.which("tldr") is None or sys.platform == "win32", reason="needs tldr and a shell script")
@@ -21,14 +22,14 @@ def project(tmp_path, monkeypatch):
     monkeypatch.setenv("FASTEDIT_BACKUP_DIR", str(tmp_path / "backups"))
     root = tmp_path / "project"
     root.mkdir()
-    subprocess.run(["git", "init", "-q", str(root)], check=True, timeout=60)
+    subprocess.run(["git", "init", "-q", str(root)], check=True, timeout=ENOUGH_TIME)
     (root / "s.py").write_text(SOURCE)
     (root / "t.py").write_text("x = 1\n")
     return root
 
 
 def _fastedit(*arguments):
-    done = subprocess.run([sys.executable, "-m", "fastedit", *map(str, arguments)], capture_output=True, text=True, timeout=300, check=False)
+    done = subprocess.run([sys.executable, "-m", "fastedit", *map(str, arguments)], capture_output=True, text=True, timeout=ENOUGH_TIME, check=False)
     return done.returncode, done.stdout + done.stderr
 
 
@@ -84,7 +85,7 @@ def test_a_folder_that_cannot_be_read_gives_a_warning(project, way):
     (project / "u.py").write_text("from s import a\n\nprint(a())\n")
     (project / "locked").mkdir()
     (project / "locked" / "v.py").write_text("y = 1\n")
-    subprocess.run(["git", "-C", str(project), "add", "locked/v.py"], check=True, timeout=60)
+    subprocess.run(["git", "-C", str(project), "add", "locked/v.py"], check=True, timeout=ENOUGH_TIME)
     (project / "locked").chmod(0)
     try:
         code, text = _move(project, way)
