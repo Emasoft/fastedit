@@ -6,6 +6,7 @@ using tldr's structure and extract commands.
 
 from __future__ import annotations
 
+import functools
 import json
 import re
 from collections.abc import Callable
@@ -303,6 +304,10 @@ def get_ast_map_from_source(
             end_known=not doubtful and (node is None or language not in _MISREADS_VALID_CODE or not _is_misread(node, end)),
         ))
 
+    @functools.cache
+    def lines_of_the_file() -> list[bytes]:
+        return source_bytes.split(b"\n")  # once for all symbols (issue #233)
+
     def _is_misread(node, end: int) -> bool:
         """Whether the file has an error and the last line of *node* stands deeper than its first one, or one before it as far left.
 
@@ -311,7 +316,7 @@ def get_ast_map_from_source(
         """
         if not root.has_error:
             return False
-        first, *below = source_bytes.split(b"\n")[node.start_point[0]:end]
+        first, *below = lines_of_the_file()[node.start_point[0]:end]
         below = [line for line in below if line.strip()]
         level = len(first) - len(first.lstrip())  # not where the node starts: `@inline function f()`
         at_its_level = [len(line) - len(line.lstrip()) <= level and line.lstrip()[:1] not in b"){" for line in below]
@@ -2136,10 +2141,13 @@ def _matching(name: str, ast_nodes: list[ASTNode]) -> list[ASTNode]:
     """The definitions that *name* stands for. More than one makes it ambiguous."""
     # B3 literal pass: a symbol named exactly `name` wins over every other reading.
     found: dict[tuple[str | None, int, int], ASTNode] = {}
-    names = {node.name for node in ast_nodes}
     for node in ast_nodes:
-        # A parent that is no symbol itself is a part of the name: `aws_ami.x` is not also `data.aws_ami.x` (issue #198).
-        if node.name == name or (node.parent and node.parent not in names and f"{node.parent}.{node.name}" == name):
+        # A parent that is no symbol around it is a part of the name: `aws_ami.x` is not also `data.aws_ami.x` (issue #198),
+        # also when a `variable "aws_ami"` stands elsewhere in the file (issue #232).
+        if node.name == name or (node.parent and f"{node.parent}.{node.name}" == name and not any(
+            around.name == node.parent and around is not node and around.line_start <= node.line_start <= node.line_end <= around.line_end
+            for around in ast_nodes
+        )):
             found.setdefault((node.parent, node.line_start, node.line_end), node)
     # The name as it stands comes first: a key can be called `key@top`. Then the `@top` form.
     for path in dict.fromkeys((name, symbol_name(name))):

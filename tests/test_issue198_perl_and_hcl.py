@@ -149,3 +149,10 @@ def test_the_error_of_a_misread_sub_can_stand_below_it(run):
     code, now, said = run("a.pm", text, "delete", "build_xml_sax_base", "--force")
     assert (code, now) == (1, text)
     assert "cannot tell where the function 'build_xml_sax_base' ends" in said
+
+
+def test_a_variable_with_the_name_of_a_type(run):
+    """Issue 232: the variable holds no block, so `aws_ami.x` is still the resource alone."""
+    others = 'variable "aws_ami" {\n  a = 1\n}\n\n', 'data "aws_ami" "x" {\n  a = 1\n}\n'
+    text = others[0] + 'resource "aws_ami" "x" {\n  a = 1\n}\n\n' + others[1]
+    assert run("a.tf", text, "delete", "aws_ami.x", "--force")[:2] == (0, "".join(others))

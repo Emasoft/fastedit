@@ -1,4 +1,6 @@
 """Issue 198: the functions, macros and types of a Julia file are symbols."""
+import sys
+
 import pytest
 
 from fastedit import cli
@@ -156,3 +158,21 @@ def test_the_functions_of_such_a_file_are_still_edited(run, name, text):
     new = text.replace("2", "20").replace("3", "30")
     assert run(CONST_FIELD, "edit", "--replace", name, "--snippet", new, "--snippet-is-literal")[:2] == (
         0, CONST_FIELD.replace(text, new))
+
+
+def test_a_misread_file_is_split_into_lines_once():
+    """Issue 233: once for each symbol took 13 seconds for 4,000 functions."""
+    text = CONST_FIELD + "".join(f"function f{k}(x)\n    x\nend\n\n" for k in range(50))
+    whole, count = text.encode(), 0
+
+    def watch(_frame, event, called):
+        nonlocal count
+        count += event == "c_call" and called.__name__ == "split" and getattr(called, "__self__", None) == whole
+
+    sys.setprofile(watch)
+    try:
+        nodes = get_ast_map_from_source(text, "a.jl", "julia")
+    finally:
+        sys.setprofile(None)
+    assert len(nodes) > 50
+    assert count == 1
