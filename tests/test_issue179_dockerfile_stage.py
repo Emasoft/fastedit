@@ -70,7 +70,7 @@ def test_the_lines_of_a_stage():
 
 @pytest.mark.parametrize(("name", "language"), [
     ("Dockerfile", "dockerfile"), ("dockerfile", "dockerfile"), ("Dockerfile.prod", "dockerfile"), ("Containerfile", "dockerfile"),
-    ("dockerfile.py", "python"), ("MyDockerfile", None), ("Makefile", None), (".dockerfile", None),
+    ("dockerfile.py", "python"), ("MyDockerfile", None), ("Jenkinsfile", None), (".dockerfile", None),
 ])
 def test_the_language_by_file_name(name, language):
     assert detect_language(f"/some/folder/{name}") == language
