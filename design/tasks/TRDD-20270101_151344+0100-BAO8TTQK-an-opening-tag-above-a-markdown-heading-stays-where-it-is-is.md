@@ -4,7 +4,7 @@ title: An opening tag above a Markdown heading stays where it is (issue 240)
 column: testing
 status: tasked
 created: 2027-01-01T15:13:44+0100
-updated: 2027-01-01T16:27:15+0100
+updated: 2027-01-01T16:33:18+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix
@@ -42,6 +42,7 @@ The second review of pull request 241 found two faults, corrected in d639971: pa
 d639971 took a block that opens with two tags on one line for a part of the section above, corrected in 7723494. The random layouts have such lines, summaries over several lines and tables now. Broken pairs in two series of about 4,500 deletes each: main 2,176 and 2,170, 55b7b9a 171 and 176, d639971 409 and 408, 7723494 169 and 173. Another limit: when one line closes a tag of the section and the one around it, as in </section></div>, the line goes with the section and the tag around it stays open.
 Stopping rule, set on 2027-01-01 before the third review of pull request 241: when it finds another real fault in the rule for tags, the rule is taken out of the pull request, issue 239 is merged alone, and issue 240 waits until after release 0.9.0.
 6b8f6c3 keeps a closing tag with a comment on its line. The broken pairs of the random layouts, 336 in about 9,000 deletes, 332 of them different, by cause: 248 other text or HTML beside the tags, 45 one line that also closes an inner tag, 15 a closing and an opening tag on one line, 24 a tag behind an inline element. No layout is worse than on 55b7b9a, two are worse than on main, both with a tag behind br. Real files with tags take 4.5 percent more in the section map, counted on 7723494.
+Corrections to the entry above: the causes were assigned by looking at the text. Tested by taking the other content out and deleting again, the 332 different broken pairs are: 172 other text or HTML beside the tags (10 of them a br behind the tag), 79 one line that also closes an inner tag, 49 a closing and an opening tag on one line, 32 a tag behind an inline element. The cost on real files varied between 0 and 4.5 percent over the runs. Stopping rule: a real fault in the rule for tags from any source counts, not only from the third review. Then the rule is taken out in a commit of its own with its own full suite.
 
 ## Checks
 
