@@ -1,10 +1,10 @@
 ---
 trdd-id: DUZQXQ1E
 title: Issue 198 Scala, Lua and other files of the all-grammars extra are edited without their grammar
-column: todo
-status: tasked
+column: complete
+status: archived
 created: 2026-12-26T06:33:14+0100
-updated: 2026-12-28T01:38:44+0100
+updated: 2027-01-01T12:44:28+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix
@@ -25,14 +25,16 @@ GitHub issue 198, https://github.com/Emasoft/fastedit/issues/198
 No file extension leads to the languages of the extra. Such a file is edited as text, with the symbols of tldr and without a syntax check. On 3c06c70 a complete new Scala function with a comment above the old one keeps the old lines, with exit code 0.
 
 ## Acceptance checklist
-- [ ] With the extra installed, the extensions of its languages lead to their grammar.
-- [ ] Without it, the user is told that the grammar is missing.
-- [ ] The Scala examples of the issue give the expected result, and one replace per language of the extra is tried with the real command.
-- [ ] The full suite is green and the issue is closed by a pull request.
+- [x] With the extra installed, the extensions of its languages lead to their grammar.
+- [x] Without it, the user is told that the grammar is missing.
+- [x] The Scala examples of the issue give the expected result, and one replace per language of the extra is tried with the real command.
+- [x] The full suite is green and the issue is closed by a pull request.
 
 ## Approval log
 
 - 2026-12-26T06:33:14+0100 — MANDATE issued by main-agent@fastedit (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
+- 2027-01-01 — Merged to main with pull request 231 (efde349); the examples were run on that commit. Full suite on 1a744e6, the same files: 6,515 passed, 0 failed. Closed by main-agent@fastedit.
+- 2027-01-01T12:44:28+0100 — COMPLETE by main-agent@fastedit. archived as complete (from column todo).
 
 ## Plan
 

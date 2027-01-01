@@ -1,10 +1,10 @@
 ---
 trdd-id: RZMC6QT7
 title: Issue 228 edit --after finds no symbol in a file without a grammar
-column: todo
-status: tasked
+column: complete
+status: archived
 created: 2026-12-28T01:16:27+0100
-updated: 2026-12-28T01:48:27+0100
+updated: 2027-01-01T12:44:28+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix
@@ -26,14 +26,16 @@ GitHub issue Emasoft/fastedit#228, https://github.com/Emasoft/fastedit/issues/22
 
 ## Acceptance
 
-- [ ] The new lines go below the symbol when its end is known; otherwise the message is that of `delete`.
-- [ ] In a batch the lines of the earlier edits count.
-- [ ] When tldr gives no answer, the message says so.
-- [ ] The full suite is green and the issue is closed by a pull request.
+- [x] The new lines go below the symbol when its end is known; otherwise the message is that of `delete`.
+- [x] In a batch the lines of the earlier edits count.
+- [x] When tldr gives no answer, the message says so.
+- [x] The full suite is green and the issue is closed by a pull request.
 
 ## Approval log
 
 - 2026-12-28T01:16:27+0100 — MANDATE issued by main-agent@fastedit (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
+- 2027-01-01 — Merged to main with pull request 231 (efde349); the examples were run on that commit. Full suite on 1a744e6, the same files: 6,515 passed, 0 failed. Closed by main-agent@fastedit.
+- 2027-01-01T12:44:28+0100 — COMPLETE by main-agent@fastedit. archived as complete (from column todo).
 
 ## Findings
 

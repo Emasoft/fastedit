@@ -80,6 +80,7 @@ from .indent import (
     _realign_output,
     _unescape_tags,
 )
+from .inner_steps import holds_inner_steps, inner_step
 from .markers import (  # noqa: F401  -- re-exported for backward compat
     _MARKER_PHRASES,
     is_marker_line,
@@ -94,6 +95,7 @@ from .members import (
     member_fault,
     put_in_place,
 )
+from .rust_impls import lines_in_other_impls
 from .snippet_analysis import (  # noqa: F401
     _DEFINITION_PATTERNS,
     _MARKER_RE,
@@ -4766,6 +4768,10 @@ def _names_set_beside(target, lines: list[str], language: str | None) -> dict[st
     }
 
 
+# Languages where a type has several blocks of methods, and a name may stand in two of them when these are for other types.
+_LINES_IN_BLOCKS_OF_OTHER_TYPES = {"rust": lines_in_other_impls}
+
+
 def _refuse_symbol_the_file_has(
     target, nodes, snippet: str, original_lines: list[str], file_path: str, language: str | None,
 ) -> None:
@@ -4789,6 +4795,10 @@ def _refuse_symbol_the_file_has(
     # Most snippets name no neighbour: they need no second parse of the file.
     if not any(n.name in snippet for n in others) and not (spec and snippet.count(target.name) > 1) and not set_beside:
         return
+    if (lines_apart := _LINES_IN_BLOCKS_OF_OTHER_TYPES.get(language or "")) is not None:
+        source = normalize_bare_cr_for_ast("".join(original_lines))
+        apart = lines_apart(source, target.line_start, [n.line_start for n in others if n.name in snippet])
+        others = [n for n in others if n.line_start not in apart]
     before, after = original_lines[:target.line_start - 1], original_lines[target.line_end:]
     head = original_lines[target.line_start - 1]
     level = _indent_width(head)
@@ -5150,6 +5160,7 @@ def _on_lf_copy(edit):
     return on_lf_copy
 
 
+@holds_inner_steps
 @_on_lf_copy
 @_guard_snippet_fan_out
 def chunked_merge(
@@ -5891,7 +5902,8 @@ def chunked_merge(
                     # — or the validated model path — produce a writable
                     # merge, instead of returning output the tool gates
                     # would only refuse.
-                    _log.warning(
+                    inner_step(
+                        _log,
                         "Deterministic text-match for replace='%s' produced "
                         "a relatively parse-invalid merge; discarding it "
                         "and falling through to direct-swap/model",
@@ -5925,7 +5937,8 @@ def chunked_merge(
                 # depth: discard it and take the ordinary direct-swap /
                 # model route below — the deterministic path never
                 # bypasses the validator.
-                _log.warning(
+                inner_step(
+                    _log,
                     "Deterministic result for replace='%s' failed the "
                     "content-faithfulness check (%s); discarding it and "
                     "falling through to the model path",
@@ -5978,7 +5991,8 @@ def chunked_merge(
                 )
             )
             if partial_body_snippet:
-                _log.warning(
+                inner_step(
+                    _log,
                     "Direct-swap declined for replace='%s': the body-only "
                     "snippet %s; falling through to the model. To "
                     "replace the whole body, include the definition line in "
@@ -6134,7 +6148,8 @@ def chunked_merge(
                             original_func, _part_of_the_target(snippet_text, file_path, language),
                         )
                     ):
-                        _log.warning(
+                        inner_step(
+                            _log,
                             "Direct-swap for replace='%s' would delete "
                             "original lines the snippet does not restate; "
                             "discarding it and falling through to the "

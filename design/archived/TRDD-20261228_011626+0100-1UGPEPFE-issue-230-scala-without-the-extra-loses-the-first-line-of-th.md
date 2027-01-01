@@ -1,10 +1,10 @@
 ---
 trdd-id: 1UGPEPFE
 title: Issue 230 Scala without the extra loses the first line of the next function
-column: todo
-status: tasked
+column: complete
+status: archived
 created: 2026-12-28T01:16:26+0100
-updated: 2026-12-28T01:48:25+0100
+updated: 2027-01-01T12:44:29+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix
@@ -26,13 +26,15 @@ Without a grammar the ends come from tldr, and it ends a Scala function without 
 
 ## Acceptance
 
-- [ ] An end that cannot be right is not used, and the message says that the end is not known.
-- [ ] Measured on real files: every wrong Scala end is refused, and the right ones that are refused are counted.
-- [ ] The full suite is green and the issue is closed by a pull request.
+- [x] An end that cannot be right is not used, and the message says that the end is not known.
+- [x] Measured on real files: every wrong Scala end is refused, and the right ones that are refused are counted.
+- [x] The full suite is green and the issue is closed by a pull request.
 
 ## Approval log
 
 - 2026-12-28T01:16:26+0100 — MANDATE issued by main-agent@fastedit (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
+- 2027-01-01 — Merged to main with pull request 231 (efde349); the examples were run on that commit. Full suite on 1a744e6, the same files: 6,515 passed, 0 failed. Closed by main-agent@fastedit.
+- 2027-01-01T12:44:29+0100 — COMPLETE by main-agent@fastedit. archived as complete (from column todo).
 
 ## Findings
 

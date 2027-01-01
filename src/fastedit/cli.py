@@ -36,6 +36,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import importlib.resources
+import logging
 import re
 import sys
 from pathlib import Path
@@ -667,6 +668,7 @@ def _try_deterministic_replace(path, original_code, original_lines, snippet, rep
         refuse_extension,
         refuse_namesake,
     )
+    from .inference.inner_steps import inner_step
     from .inference.text_match import (
         _marker_snippet_placement_refusal,
         deterministic_edit,
@@ -908,11 +910,11 @@ def _try_deterministic_replace(path, original_code, original_lines, snippet, rep
         if unfaithful_reason is not None:
             # Issue #12: name the first failing line and the rule — a bare
             # "failed the content-faithfulness check" cannot be corrected.
-            print(
-                f"Deterministic text-match for '{replace_sym}' failed the "
-                f"content-faithfulness check ({unfaithful_reason}); falling "
-                f"through to the validated model path.",
-                file=sys.stderr,
+            inner_step(
+                logging.getLogger("fastedit.cli"),
+                "Deterministic text-match for '%s' failed the content-faithfulness check (%s); falling through to the "
+                "validated model path.",
+                replace_sym, unfaithful_reason,
             )
             return None
         edited = normalize_line_endings(edited, line_ending)
@@ -1206,11 +1208,11 @@ def _try_deterministic_replace(path, original_code, original_lines, snippet, rep
                 original_func, _part_of_the_target(snippet_text, str(path), language),
             )
         ):
-            print(
-                f"Deterministic replace for '{replace_sym}' would delete "
-                f"original lines the snippet does not restate; falling "
-                f"through to the validated model path.",
-                file=sys.stderr,
+            inner_step(
+                logging.getLogger("fastedit.cli"),
+                "Deterministic replace for '%s' would delete original lines the snippet does not restate; falling through "
+                "to the validated model path.",
+                replace_sym,
             )
             return None
         return ChunkedMergeResult(
@@ -2252,6 +2254,7 @@ def _cmd_edit_locked(args):
         compute_signature_impact_note,
     )
     from .inference.chunked_merge import _validation_retries_metric, chunked_merge
+    from .inference.inner_steps import InnerSteps
     from .io_utils import UnsupportedEncodingError, read_source
     from .mcp.backup import (
         BackupStore,
@@ -2389,12 +2392,14 @@ def _cmd_edit_locked(args):
             return ""
         return "\n" + note
 
+    steps = InnerSteps()  # told when the model is asked or the edit fails, not when the next step succeeds (issue #227)
     if replace_sym and not after_sym:
         try:
-            result = _try_deterministic_replace(
-                path, original_code, original_lines, snippet, replace_sym, language, backups,
-                indent_override=indent,
-            )
+            with steps.held():
+                result = _try_deterministic_replace(
+                    path, original_code, original_lines, snippet, replace_sym, language, backups,
+                    indent_override=indent,
+                )
         except ValueError as e:
             # TRDD-CMRMA2YG: the keep-marker guard in _try_deterministic_replace
             # raises ValueError instead of returning None so the failure is a
@@ -2426,7 +2431,8 @@ def _cmd_edit_locked(args):
                 ))
                 return
             try:
-                _refuse_if_edit_broke_parse(path, original_code, result.merged_code, language)
+                with steps.held():
+                    _refuse_if_edit_broke_parse(path, original_code, result.merged_code, language)
             except ValueError as e:
                 _print_edit_refusal(str(e))
                 sys.exit(1)
@@ -2454,6 +2460,7 @@ def _cmd_edit_locked(args):
     # Issue 98: the merge below keeps the symbol's own indentation and never
     # reads --indent; ignoring an explicit level would look like success.
     if indent is not None:
+        steps.tell()
         _print_edit_refusal(_INDENT_NEEDS_WHOLE_SYMBOL)
         sys.exit(1)
 
@@ -2462,21 +2469,23 @@ def _cmd_edit_locked(args):
     # so they never wait and never start the shared model process.
     with _model_merge_window(args) as merge_fn:
         try:
-            result = chunked_merge(
-                original_code=original_code,
-                snippet=snippet,
-                file_path=args.file,
-                merge_fn=merge_fn,
-                language=language,
-                after=after_sym,
-                replace=replace_sym,
-            )
+            with steps.held():
+                result = chunked_merge(
+                    original_code=original_code,
+                    snippet=snippet,
+                    file_path=args.file,
+                    merge_fn=merge_fn,
+                    language=language,
+                    after=after_sym,
+                    replace=replace_sym,
+                )
         except ValueError as e:
             _print_edit_refusal(str(e))
             sys.exit(1)
 
     try:
-        _refuse_if_edit_broke_parse(path, original_code, result.merged_code, language)
+        with steps.held():
+            _refuse_if_edit_broke_parse(path, original_code, result.merged_code, language)
     except ValueError as e:
         _print_edit_refusal(str(e))
         sys.exit(1)
@@ -2769,6 +2778,7 @@ def _cmd_batch_edit_locked(args):
         _validation_retries_metric,
         batch_chunked_merge,
     )
+    from .inference.inner_steps import InnerSteps
     from .io_utils import UnsupportedEncodingError, read_source
     from .mcp.backup import (
         BackupStore,
@@ -2845,16 +2855,18 @@ def _cmd_batch_edit_locked(args):
     # near the 30s timeout even when NOTHING model-shaped was requested.
     from .resource_hub import SlotWaitTimeout
 
+    steps = InnerSteps()
     try:
         with _model_merge_window(args) as merge_fn:
             try:
-                result = batch_chunked_merge(
-                    original_code=original_code,
-                    edits=batch,
-                    file_path=args.file,
-                    merge_fn=merge_fn,
-                    language=language,
-                )
+                with steps.held():
+                    result = batch_chunked_merge(
+                        original_code=original_code,
+                        edits=batch,
+                        file_path=args.file,
+                        merge_fn=merge_fn,
+                        language=language,
+                    )
             except ValueError as e:
                 # The merge raises ValueError for every knowable refusal —
                 # the issue #13 oversized-snippet/prompt gates, an ambiguous
@@ -2869,7 +2881,8 @@ def _cmd_batch_edit_locked(args):
         print(f"Error: {e}", file=sys.stderr)
         sys.exit(1)
     try:
-        _refuse_if_edit_broke_parse(path, original_code, result.merged_code, language)
+        with steps.held():
+            _refuse_if_edit_broke_parse(path, original_code, result.merged_code, language)
     except ValueError as e:
         print(f"Error: {e}", file=sys.stderr)
         sys.exit(1)
@@ -2974,6 +2987,7 @@ def _cmd_multi_edit_model_window(args, file_edits_list, backend_merge_fn):
         _validation_retries_metric,
         batch_chunked_merge,
     )
+    from .inference.inner_steps import InnerSteps
     from .io_utils import read_source
     from .mcp.backup import (
         BackupStore,
@@ -3083,14 +3097,15 @@ def _cmd_multi_edit_model_window(args, file_edits_list, backend_merge_fn):
             # ValueError, caught below); the codec AND the read-time stat
             # (B37) ride with the pending entry so PHASE 3 writes with them.
             original_code, encoding, read_stat = read_source(path, return_stat=True)
-            result = batch_chunked_merge(
-                original_code=original_code,
-                edits=batch,
-                file_path=str(path),
-                merge_fn=backend_merge_fn,
-                language=detect_language(path),
-            )
-            _refuse_if_edit_broke_parse(path, original_code, result.merged_code, detect_language(path))
+            with InnerSteps().held():
+                result = batch_chunked_merge(
+                    original_code=original_code,
+                    edits=batch,
+                    file_path=str(path),
+                    merge_fn=backend_merge_fn,
+                    language=detect_language(path),
+                )
+                _refuse_if_edit_broke_parse(path, original_code, result.merged_code, detect_language(path))
             encoded_for(path, result.merged_code, encoding)
         except (ValueError, OSError) as e:
             print(f"Error: {e}" if str(e).startswith(f"{path}: ") else f"Error: {path}: {e}", file=sys.stderr)
