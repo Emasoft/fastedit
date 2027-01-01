@@ -35,4 +35,4 @@ Made exact in 276c2b2: with text or an image beside the comment the line belongs
 - [ ] The full suite passes on the commit that is merged
 - [ ] The example is right on main after the merge
 2,920 generated lines with comments, tags, anchors and text above a heading: only lines with text differ from main.
-The third review of pull request 241 found a tag with > in a quoted value, corrected in 8093b3a. 10,432 generated lines: only those with text, an image or an attribute that is no valid HTML differ from main.
+The third review of pull request 241 found a tag with > in a quoted value, corrected in 8093b3a. 5,216 generated lines, each with and without a blank line below (the commit message counts them twice): only those with text, an image or an attribute that is no valid HTML differ from main.
