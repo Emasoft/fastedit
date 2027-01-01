@@ -5524,7 +5524,7 @@ def chunked_merge(
         # snippets reads as "after the symbol's DEFINITION LINE". The
         # decision is declarative (the format spec table + the same
         # extractor that names the symbol), never per-format branches.
-        insert_after_line = anchor_node.line_end
+        insert_after_line = anchor_node.insert_line
         head_at_definition_line = _snippet_head_is_same_kind_definition(
             snippet_text, anchor_node, language or "",
             anchor_line=(
@@ -5538,7 +5538,7 @@ def chunked_merge(
                 "Fast-path insert after '%s': snippet head restates the "
                 "symbol's definition line — inserting after L%d (the "
                 "definition line) instead of the span end L%d",
-                after, insert_after_line, anchor_node.line_end,
+                after, insert_after_line, anchor_node.insert_line,
             )
         before = original_lines[:insert_after_line]
         after_lines = original_lines[insert_after_line:]
