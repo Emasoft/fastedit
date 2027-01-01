@@ -132,7 +132,7 @@ def test_the_line_that_opens_has_another_tag(run):
     assert run(f"{A}\n{second}", "edit", "--after", "A", "--snippet", NEW)[:2] == (0, f"{A}\n{NEW}\n{second}")
 
 
-@pytest.mark.parametrize("line", ["<p>Only in A</p><div>", "<p>Only in A</p></div><div>", "<img src='a.png'><div>", "<!-- c --><progress></progress><div>"])
+@pytest.mark.parametrize("line", ["<p>Only in A</p><div>", "<p>Only in A</p></div><div>", "<img src='a.png'><div>", "<!-- c --><progress></progress><div>", "<ul><li></li></ul><div>"])
 def test_content_before_the_opening_tag_is_not_left_behind(run, line):
     before = f"{OPEN}\n" if "</div>" in line else ""
     assert run(f"{before}{A}\n{line}\n\n{B}\n{CLOSE}", "delete", "A", "--force")[:2] == (0, f"{before}{B}\n{CLOSE}")
@@ -223,3 +223,25 @@ def test_the_tags_are_read_once(monkeypatch):
         reads.clear()
         assert len(get_ast_map_from_source(text, "a.md", "markdown")) == 50
         assert len(reads) == 1
+
+
+MARKERS = [("x:start", "x:end"), ("BEGIN a.b V1 BLOCK", "END a.b BLOCK"), ("X_START", "X_END"), ("x", "/x"), ("x: rules", "/x"), ("a:b-start - do not edit", "a:b-end")]
+
+
+@pytest.mark.parametrize(("start", "end"), MARKERS)
+def test_start_and_end_comments_are_a_pair(run, start, end):
+    """A tool replaces what stands between them, so both stay and a new section goes below the second."""
+    start, end = f"<!-- {start} -->\n", f"<!-- {end} -->\n"
+    for gap in ("\n", ""):
+        source = f"{start}\n{A}{gap}{end}\n{B}"
+        assert run(source, "delete", "A", "--force")[:2] == (0, f"{start}\n{end}\n{B}")
+        assert run(source, "edit", "--after", "A", "--snippet", NEW)[:2] == (0, f"{start}\n{A}{gap}{end}\n{NEW}\n{B}")
+    source = f"{start}\n{A}\n{end}<a id=\"b\"></a>\n{B}"
+    assert run(source, "delete", "B", "--force")[1].rstrip("\n") == f"{start}\n{A}\n{end}".rstrip("\n")
+    inside = f"{A}\n{start}\nx\n\n{end}\n{B}"
+    assert run(inside, "delete", "A", "--force")[:2] == (0, B)
+
+
+@pytest.mark.parametrize(("start", "end"), [("x:start", "y:end"), ("note", "x:end"), ("x:start", "x:start"), ("the start of it", "x:end")])
+def test_comments_that_are_no_pair(start, end):
+    assert _ends(f"<!-- {start} -->\n\n{A}\n<!-- {end} -->\n\n{B}")["A"] == ("text a", "text a")

@@ -33,7 +33,7 @@ def run(tmp_path, monkeypatch, capsys):
 
 
 def _parts(mark):
-    return "# Title\n\n", "## One\n\ntext one\n", f"{mark}## Two\n\ntext two\n<!-- tool:end -->\n"
+    return "# Title\n\n", "## One\n\ntext one\n", f"{mark}## Two\n\ntext two\n<!-- last -->\n"
 
 
 CASES = [(name, gap) for name in MARKS for gap in ("\n", "") if gap or name in RIGHT_BELOW_TEXT]
@@ -71,9 +71,9 @@ def test_an_end_marker_stays_when_the_section_above_goes(run, mark, above, below
 
 
 def test_an_end_marker_right_below_the_text_goes_with_it(run):
-    """With a blank line below it, it is the last line of the section, like any comment there."""
-    source = "# Title\n\n<!-- tool:start -->\n\n## One\n\ntext one\n<!-- tool:end -->\n\n## Two\n\ntext two\n"
-    assert run(source, "delete", "One", "--force")[:2] == (0, "# Title\n\n<!-- tool:start -->\n\n## Two\n\ntext two\n")
+    """With a blank line below it, it is the last line of the section, like any comment there. Without its start it is no pair."""
+    source = "# Title\n\n<!-- start -->\n\n## One\n\ntext one\n<!-- tool:end -->\n\n## Two\n\ntext two\n"
+    assert run(source, "delete", "One", "--force")[:2] == (0, "# Title\n\n<!-- start -->\n\n## Two\n\ntext two\n")
 
 
 @pytest.mark.parametrize("link", ["[Back][top]", "[top]", "[TOP][]", "the [top]: a link", "[Back][top](note)", "[a][][top](x)", "[![x](y.png)][top](note)", "[![x](y.png)][top]", "[a\nb][ Top ]"])

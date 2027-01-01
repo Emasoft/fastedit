@@ -13,7 +13,7 @@ import tree_sitter
 # Nodes that hold the blocks of a text. A tag in a list or a quote has no partner outside of it, so these are left out.
 HOLDS_BLOCKS: dict[str, frozenset[str]] = {"markdown": frozenset({"document", "section"})}
 # Tags that show something without a text in them, so they are content of a section.
-SHOWN = ("audio", "button", "canvas", "embed", "hr", "iframe", "img", "input", "meter", "object", "picture", "progress", "select", "svg", "textarea", "video")
+SHOWN = ("audio", "button", "canvas", "embed", "hr", "iframe", "img", "input", "li", "meter", "object", "picture", "progress", "select", "svg", "textarea", "video")
 _MAYBE_A_TAG = re.compile(rb"<(?:/?[a-z]|!--)", re.IGNORECASE)
 # Comments, and elements whose content is no HTML, come first: what looks like a tag in them is none.
 _TOKEN = rb"""(?P<comment><!--.*?-->)|<(?P<raw>script|style|textarea)\b.*?</(?P=raw)\s*>
@@ -21,6 +21,11 @@ _TOKEN = rb"""(?P<comment><!--.*?-->)|<(?P<raw>script|style|textarea)\b.*?</(?P=
 _IN_HTML = re.compile(_TOKEN, re.DOTALL | re.IGNORECASE | re.VERBOSE)
 # In a paragraph ``\\<`` and what stands in backquotes are text.
 _IN_TEXT = re.compile(rb"(?P<text>\\<|(?<!`)(?P<quote>`+)(?!`).*?(?<!`)(?P=quote)(?!`))|" + _TOKEN, re.DOTALL | re.IGNORECASE | re.VERBOSE)
+# Comments that mark the start and the end of a part for a tool: ``x:start`` and ``x:end``, ``BEGIN x`` and ``END x``, ``x``
+# and ``/x``. Only two with the same name are a pair, so nothing is guessed from the words of one alone.
+_MARKER = re.compile(
+    rb"""<!--+\s*(?:(?P<slash>/)?(?:(?:(?P<start>start|begin)|(?P<end>end|stop))(?:\s+of)?[\s:_-]+)?
+    (?P<name>[a-z0-9@][\w.@-]*?(?::[\w.@-]+?)*?)(?:[\s:_.-]+(?:(?P<start2>start|begin)|(?P<end2>end|stop)))?(?=\s|[,;(]|:\s|--+>))""", re.IGNORECASE | re.VERBOSE)
 _NEVER_CLOSED = frozenset(b"area base br col embed hr img input link meta source track wbr".split())
 _SHOWN = frozenset(name.encode() for name in SHOWN)
 
@@ -29,6 +34,7 @@ class _Tag(NamedTuple):
     row: int  # from 0
     at: int  # byte
     partner: int  # the row of the other tag of the pair
+    name: bytes
 
 
 class _Opened(NamedTuple):
@@ -50,7 +56,8 @@ class TagPairs:
         self._broken: set[int] = set()  # rows that begin inside of a tag or a comment
         self._opened: list[_Opened] = []
         self._standing: Counter[bytes] = Counter()
-        if b"</" in text:
+        self._marked: dict[tuple[str, bytes], list[_Opened]] = {}  # start comments without an end yet
+        if b"</" in text or text.count(b"<!--") > 1:
             for block in self._blocks():
                 self._read(block)
             for tag in self._opened:  # never closed, so perhaps a placeholder: ``<explain why>``
@@ -104,6 +111,7 @@ class TagPairs:
 
     def _take(self, token: re.Match[bytes], row: int) -> None:
         if token["comment"]:
+            self._take_marker(token, row)
             return
         if "text" in token.groupdict() and token["text"]:
             self._show(row, token.start())
@@ -126,7 +134,20 @@ class TagPairs:
             self._show(other.row, other.at)
         self._standing[name] -= 1
         if other.row != row:
-            self._tags += (_Tag(other.row, other.at, row), _Tag(row, token.start(), other.row))
+            self._tags += (_Tag(other.row, other.at, row, name), _Tag(row, token.start(), other.row, name))
+
+    def _take_marker(self, token: re.Match[bytes], row: int) -> None:
+        marker = _MARKER.match(token["comment"])
+        if marker is None:
+            return
+        ends = bool(marker["end"] or marker["end2"])
+        kind = "words" if ends or marker["start"] or marker["start2"] else "slash"
+        standing = self._marked.setdefault((kind, marker["name"].lower()), [])
+        if not (ends or marker["slash"]):
+            standing.append(_Opened(marker["name"], row, token.start()))
+        elif standing and (start := standing.pop()).row != row:
+            name = b"!" + start.name.lower()
+            self._tags += (_Tag(start.row, start.at, row, name), _Tag(row, token.start(), start.row, name))
 
     def _between(self, first: int, end: int) -> list[_Tag]:
         return self._tags[bisect_left(self._rows, first):bisect_left(self._rows, end)]
@@ -143,47 +164,56 @@ class TagPairs:
     def apart(self, first: int, end: int, is_mark: Callable[[int], bool]) -> tuple[int, int | None]:
         """Where the section of the rows from *first* to *end* ends without the tags of what is around it or below it.
 
-        The end moves up over lines that show nothing, and only if every pair is whole then, in the section and without
-        it. Else it stays. So no content of a section is left behind, and no pair is torn apart that was whole before.
-        The second value is the row above which a new section goes, when that is not the end: below the tags that close
-        what is around this section, and above the ones that open around the next. *is_mark* tells whether a row outside
-        of HTML is a comment.
+        The end moves up only over lines that show nothing, and over the block that opens around the next section, to the
+        place where the fewest tags lose their partner. So no content of the section is left behind, and a delete breaks no
+        pair that it did not break before. When ``</div>`` and the next ``<div>`` go together, the two that stay are a pair,
+        but a place that cuts none is better. The second value is the row above which a new section goes, when that is not the end:
+        the place among those lines with the fewest pairs around it. *is_mark* tells whether a row outside of HTML is a
+        comment.
         """
         tags = self._between(first, end)
         if all(first <= tag.partner < end for tag in tags):
             return end, None
-        opening = next((tag for tag in tags if tag.partner >= end), None)
-        top = end
-        if opening is not None:
-            goes_on = all(row in self._html and row not in self._text_rows or not self._lines[row].strip() or is_mark(row) for row in range(opening.row, end))
-            top = opening.row
-            while top in self._broken:  # a comment that began above ends on this line
-                top -= 1
-            if not goes_on or top <= first or any(self._shown.get(row, opening.at) < opening.at for row in range(top, opening.row + 1)):
-                return end, None
-        new_end = self._whole_end(first, top, is_mark)
-        if new_end is None:
-            if opening is None or any(tag.partner < top for tag in self._between(top, opening.row + 1)):
-                return end, None
-            while top - 1 > first and self._lines[top - 1].strip() and is_mark(top - 1):
-                top -= 1
-            return end, self._last_filled(top)
-        last = self._last_filled(new_end)
-        closing = [tag.row for tag in self._between(new_end, top) if tag.partner < first]
-        if not closing:
-            return last, None
-        below = closing[-1] + 1
-        while (others := [tag.partner for tag in self._between(new_end, below) if below <= tag.partner < top]):
-            below = max(others) + 1  # not into a pair that opens on the line of the closing tag
-        return last, below
+        top = next((top for tag in tags if tag.partner >= end and (top := self._clean_top(tag, first, end, is_mark)) is not None), end)
+        cut = {tag for tag in tags if not first <= tag.partner < end}
+        fewest = self._cost(cut, first)
+        depth = lowest = 0
+        last, below, row = end, end, end
+        while fewest != (0, 0) and row - 1 > first:
+            row -= 1
+            if row < top and not (row not in self._shown if row in self._html else not self._lines[row].strip() or is_mark(row)):
+                break
+            for tag in self._between(row, row + 1):
+                if tag in cut:
+                    cut.remove(tag)
+                else:
+                    cut |= {other for other in self._between(tag.partner, tag.partner + 1) if other.partner == row}
+                depth += 1 if tag.partner < row else -1
+            if row in self._broken or row > top:
+                continue
+            if (cost := self._cost(cut, first)) < fewest:
+                fewest, last = cost, row
+            if depth <= lowest:
+                lowest, below = depth, row
+        last, below = self._last_filled(last), self._last_filled(below)
+        moved = last != self._last_filled(end)
+        return last if moved else end, below if below != last and (moved or lowest < 0) else None
 
-    def _whole_end(self, first: int, end: int, is_mark: Callable[[int], bool]) -> int | None:
-        """The lowest row at or above *end* where no pair is cut, with only lines above *end* that show nothing."""
-        cut = sum(not first <= tag.partner < end for tag in self._between(first, end))
-        while cut or end in self._broken:
-            end -= 1
-            shows_nothing = end not in self._shown if end in self._html else not self._lines[end].strip() or is_mark(end)
-            if end <= first or not shows_nothing:
-                return None
-            cut += sum(1 if first <= tag.partner < end else -1 for tag in self._between(end, end + 1))
-        return end
+    @staticmethod
+    def _cost(cut: set[_Tag], first: int) -> tuple[int, int]:
+        """How many tags stay without a partner when the tags of *cut* go, and how many pairs are cut."""
+        rest: Counter[bytes] = Counter()
+        for tag in cut:
+            rest[tag.name] += 1 if tag.partner < first else -1
+        return sum(map(abs, rest.values())), len(cut)
+
+    def _clean_top(self, opening: _Tag, first: int, end: int, is_mark: Callable[[int], bool]) -> int | None:
+        """The row where the block of *opening* starts that goes on below *end*; None when other content stands there too."""
+        top = opening.row
+        while top in self._broken:  # a comment that began above ends on this line
+            top -= 1
+        if top <= first or any(self._shown.get(row, opening.at) < opening.at for row in range(top, opening.row + 1)):
+            return None
+        rows = range(opening.row, end)
+        goes_on = all(row in self._html and row not in self._text_rows or not self._lines[row].strip() or is_mark(row) for row in rows)
+        return top if goes_on else None
