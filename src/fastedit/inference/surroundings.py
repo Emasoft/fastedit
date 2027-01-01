@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from functools import cached_property
 from itertools import takewhile
 from pathlib import Path
 
@@ -42,7 +43,8 @@ _TOUCHING_IS_ENOUGH = frozenset({"markdown"})
 class Surroundings:
     """The comments and attributes of one file. Without a parser for its language there are none.
 
-    Lines are looked up one by one, so a large file is not walked. Rows count from 0, lines from 1.
+    Lines are looked up one by one, so a large file is not walked, except once for the links of a text with link
+    definitions. Rows count from 0, lines from 1.
     """
 
     def __init__(self, source: str, language: str | None, root: tree_sitter.Node | None = None) -> None:
@@ -72,16 +74,15 @@ class Surroundings:
             return True
         if (mark := _MARKS_IN_TEXT.get(self.language, {}).get(node.type)) is not None:
             found = mark.match(self._bytes[node.start_byte:node.end_byte].strip())
-            return found is not None and not self._is_linked(found.groupdict().get("label"))
+            label = found.groupdict().get("label") if found else None
+            return found is not None and (label is None or _label(label.decode("utf-8")) not in self._linked)
         return is_doc_or_attached(node, self._bytes, self.language)
 
-    def _is_linked(self, label: bytes | None) -> bool:
-        """Whether a link in the file uses the definition of *label*: ``[top]: #`` with ``[Back][top]`` is no comment."""
-        if label is None:
-            return False
-        name = rb"\[\s*" + rb"\s+".join(re.escape(word) for word in label.split()) + rb"\s*\]"
-        links = re.finditer(rb"^ {0,3}" + name + rb":|(" + name + rb")", self._bytes, re.IGNORECASE | re.MULTILINE)
-        return any(link[1] for link in links)
+    @cached_property
+    def _linked(self) -> frozenset[str]:
+        """The labels that a link can use: ``[Back][top]`` uses ``[top]: #``, which is no comment then."""
+        names = re.finditer(r"^ {0,3}\[[^\[\]]+\]:|\[([^\[\]]+)\]", self._bytes.decode("utf-8"), re.MULTILINE)
+        return frozenset(_label(name[1]) for name in names if name[1])
 
     def attached_at(self, row: int) -> tuple[int, int] | None:
         """The first row and the column of the comment or attribute that fills *row* alone; None for other lines."""
@@ -165,6 +166,11 @@ def note_on_attached(first: int, start: int) -> str:
         return ""
     where = f"line {first}" if first == start - 1 else f"lines {first}-{start - 1}"
     return f" The comment or attribute right above it ({where}) went with it."
+
+
+def _label(text: str) -> str:
+    """The label of a link as Markdown compares it: without regard to case and to the kind of white space."""
+    return " ".join(text.split()).casefold()
 
 
 def _width(line: str) -> int:

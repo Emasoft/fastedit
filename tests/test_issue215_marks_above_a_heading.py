@@ -83,6 +83,11 @@ def test_a_definition_that_a_link_uses_is_no_comment(run, link, definition):
     assert run(title + one + definition + two, "delete", "Two", "--force")[:2] == (0, title + one + definition)
 
 
+def test_the_label_of_a_used_definition_in_another_case(run):
+    title, one, two = "# Title\n\n", "## One\n\n[Back][übersicht]\n\n[Übersicht]: #\n", "## Two\n\ntext two\n"
+    assert run(title + one + two, "delete", "Two", "--force")[:2] == (0, title + one)
+
+
 @pytest.mark.parametrize("last", ["<!-- tool:start -->\n", "text <a id='x'></a>\n", "[two]: https://example.com\n", "```\n<!-- tool:start -->\n```\n"])
 def test_what_belongs_to_the_section(run, last):
     """A comment below the text with a blank line under it, an anchor in a sentence, a link that is used, and code."""
