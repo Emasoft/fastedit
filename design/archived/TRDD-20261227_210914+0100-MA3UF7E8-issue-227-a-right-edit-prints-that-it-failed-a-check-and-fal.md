@@ -1,10 +1,10 @@
 ---
 trdd-id: MA3UF7E8
 title: Issue 227 a right edit prints that it failed a check and falls through to the model
-column: todo
-status: tasked
+column: complete
+status: archived
 created: 2026-12-27T21:09:14+0100
-updated: 2027-01-01T12:55:21+0100
+updated: 2027-01-01T13:20:36+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix
@@ -29,11 +29,13 @@ A right edit prints that the text match failed a check and falls through to the 
 - [x] An edit that succeeds without the model prints no message about an inner step.
 - [x] When the model is asked or the edit is refused, the reason is still printed.
 - [x] A test fails on the code before the change and passes after it.
-- [ ] The full suite is green and the issue is closed by a pull request.
+- [x] The full suite is green and the issue is closed by a pull request.
 
 ## Approval log
 
 - 2026-12-27T21:09:14+0100 — MANDATE issued by main-agent@fastedit (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
+- 2027-01-01 — Merged to main with pull request 234 (80f2e43); the examples were run on that commit. Full suite on ddb983a, the same files: 6,590 passed, 0 failed. Closed by main-agent@fastedit.
+- 2027-01-01T13:20:36+0100 — COMPLETE by main-agent@fastedit. archived as complete (from column todo).
 
 ## Findings
 

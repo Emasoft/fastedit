@@ -1267,7 +1267,7 @@ def _refuse_lost_methods(
     )
 
 
-def _removed_lines_note(name: str, kind: str, original: str, snippet: str) -> str:
+def _removed_lines_note(name: str, kind: str, original: str, snippet: str, *, each: bool = False) -> str:
     """Say which original lines a whole-symbol swap did not keep (issue #105).
 
     The caller may have meant "add these lines", and a success message alone
@@ -1276,7 +1276,7 @@ def _removed_lines_note(name: str, kind: str, original: str, snippet: str) -> st
     is an ordinary replacement and is not reported. In a class it can be a lost
     field, so it is. The definition line is not reported here. Lines are
     compared without their indentation, so a moved or re-indented line counts
-    as kept.
+    as kept. *each* names up to ten of them and not only the first.
     """
     body = _raw_content_lines(original)[0][1:]
     new_body = _raw_content_lines(snippet)[0][1:]
@@ -1300,6 +1300,9 @@ def _removed_lines_note(name: str, kind: str, original: str, snippet: str) -> st
         else f"{count} original lines are not in the snippet, so they were changed "
         f"or removed, starting with {first!r}"
     )
+    if each and count > 1:
+        gone = [line for line in dict.fromkeys(body) for _ in range(removed[line])]
+        lost = f"{count} original lines are gone: {', '.join(map(repr, gone[:10]))}" + (f" and {count - 10} more" if count > 10 else "")
     return (
         f"\nnote: '{name}' was replaced whole; {lost}. If you meant to keep what "
         f"is gone, undo this edit (for a batch, that undoes all its edits to the "
@@ -4107,20 +4110,88 @@ def _body_of(target, source: str, language: str):
     return None
 
 
-def _model_reads_the_end(target, source: str, old: str, snippet: str, language: str | None) -> bool:
-    """Whether *snippet* is new lines and the line that closes the function, in Kotlin or Elixir.
+_CLOSES_A_FUNCTION_RE = re.compile(r"(?:end\b|[])}])[\s\])};,]*")
 
-    Such lines can be the whole body, or lines to add at its end (issue #210). These two have always asked the merge
-    model, because the first line was found without its brace or ``do``. The other languages do not ask.
+
+def _closes_something(line: str) -> bool:
+    return _CLOSES_A_FUNCTION_RE.fullmatch(line.strip()) is not None
+
+
+def _with_lines_and_the_end(
+    target, original_lines: list[str], first_lines: str, snippet: str, language: str | None,
+) -> tuple[str, str] | None:
+    """*snippet* without its last line, and the function *target* with it as its body, when that line closes the function.
+
+    An ``end`` can also close a block that the snippet opens (issue #220). Then the function does not parse without it.
     """
-    *above, end = split_lines(snippet.rstrip()) or [""]
-    if not language or end.strip() != split_lines(old.rstrip())[-1].strip() or any(_is_marker_line(line) for line in above):
-        return False
-    if _body_snippet_restates_original_line(old, "\n".join(above), 0):
-        return False
-    body = _body_of(target, source, language)
-    opener = None if body is None else _opener_of(body)
-    return opener is not None and (opener.type == "do" or opener.parent != body)
+    body = split_lines_keepends(snippet.rstrip() + "\n")
+    closing = original_lines[target.line_end - 1]
+    if target.line_end > target.line_start and _closes_something(snippet) and _closes_something(closing):
+        raise ValueError(  # issue #235
+            f"the snippet for '{target.name}' is only the line that closes it, and its whole body would be gone. To empty "
+            f"it, send the function with its first line."
+        )
+    if not language or len(body) < 2 or not _closes_something(closing) or body.pop().strip().rstrip(",;") != closing.strip().rstrip(",;"):
+        return None
+    composed = _with_new_body(target, original_lines, "".join(body), language)
+    empty = not any(line.strip() for line in original_lines[target.line_start - 1 + first_lines.count("\n"):target.line_end - 1])
+    if composed is not None and not empty:
+        function = composed[0]
+    else:  # a grammar without a node for the body, as that of Julia
+        step = _indent_width(next(line for line in body if line.strip())) - _indent_width(split_lines(snippet.rstrip())[-1])
+        function = first_lines + _at_the_level_of_the_body(
+            target, original_lines, first_lines.count("\n"), "".join(body), step if empty and step > 0 else 0,
+        ) + closing
+    if not function.endswith("\n"):
+        function += "\n"
+    source = "".join(original_lines)
+    merged = "".join([*original_lines[:target.line_start - 1], function, *original_lines[target.line_end:]])
+    return None if _new_parse_error(source, merged, language) is not None else ("".join(body), function)
+
+
+def _at_the_level_of_the_body(target, original_lines: list[str], first_lines: int, lines: str, step: int = 0) -> str:
+    """*lines* with the indentation of the body of the function *target*, whose head takes *first_lines* lines.
+
+    An empty body has none. Then *step* says how much deeper than the function they stand.
+    """
+    head = original_lines[target.line_start - 1]
+    inside = original_lines[target.line_start - 1 + first_lines:target.line_end - 1]
+    lead = head[:len(head) - len(head.lstrip())]
+    level = next((line for line in inside if line.strip()), lead + ("\t" if "\t" in lead else " " * (step or 4)) + "x\n")
+    return _align_snippet_to_symbol_indent(lines.strip("\r\n") + "\n", level, "".join(inside))
+
+
+def _function_with_new_lines(
+    target, original_lines: list[str], first_lines: str, snippet: str, language: str,
+) -> tuple[str | None, str, str]:
+    """What new lines mean that come with the line that closes the function (issue #210): the new function and a note.
+
+    They are the whole new body, with two exceptions. Where the old body returns something and the new lines do not, it is
+    not clear: then the answer is None and the lines without the closing line, and the merge model reads them as it reads
+    lines that come without it. One plain statement does not replace several: it is added at the end, where it loses nothing.
+    """
+    found = _with_lines_and_the_end(target, original_lines, first_lines, snippet, language)
+    if found is None:
+        return None, snippet, ""
+    lines, function = found
+    old = "".join(original_lines[target.line_start - 1:target.line_end])
+    old_ones = _statements_of(target, "".join(original_lines), language)
+    new_ones = _statements_of(*_in_its_place(target, original_lines, function), language)
+    if new_ones:  # not only a comment
+        if _lacks_the_value(old_ones, new_ones, language, complete=True) or any(one.has_error for one in old_ones):
+            return None, lines, ""
+        alone = len(new_ones) == 1 and not _holds_statements(new_ones[0]) and not _always_exits(new_ones[0])
+        if not alone or len(old_ones) < 2:
+            return function, lines, _removed_lines_note(target.name, target.kind, old, function, each=True)
+        if _has_an_exit(new_ones[0]) or _returns_something(old_ones, language):
+            return None, lines, ""  # a guard, `return nil if x.nil?`, or a line that would never run below the old `return`
+    *above, closing = original_lines[target.line_start - 1:target.line_end]
+    added = _at_the_level_of_the_body(target, original_lines, first_lines.count("\n"), lines)
+    return "".join([*above, added, closing]), lines, (
+        f"\nnote: one statement or a comment does not replace a body of several lines, so it was added above the closing "
+        f"line of '{target.name}', and the original lines stay. If it is the whole new '{target.name}', undo this edit (for "
+        f"a batch, that undoes all its edits to the file), then send the function with its first line."
+    )
 
 
 def _defines_something(target, snippet: str, file_path: str, language: str | None) -> bool:
@@ -4141,8 +4212,15 @@ _LAST_VALUES = {
     "rust": re.compile(r"(?!.*(?:statement|declaration|item)$)"),
     **dict.fromkeys(("ruby", "elixir"), re.compile(
         r".*(?:identifier|variable|literal|string|integer|float|symbol|constant|array|hash|true|false|nil|boolean|atom|tuple|list|map"
-        r"|binary|unary|self|charlist)")),
+        r"|binary|unary|self|charlist|element_reference|conditional)")),
+    **dict.fromkeys(("julia", "scala"), re.compile(
+        r".*(?:identifier|literal|string|(?:binary|unary|infix|prefix|field|index|tuple|vector|matrix|range|comprehension|ternary|quote|parenthesized"
+        r"|instance|interpolated_string)_expression)$")),
+    "perl": re.compile(r".*(?:scalar|array|hash|number|string|literal|(?:element|binary|unary|conditional|anonymous_\w+)_expression)$"),
 }
+# There a last call is the value of a function as well. In Rust a semicolon behind it says that it is not.
+_CALLS_ARE_VALUES = frozenset(_LAST_VALUES) - {"rust"}
+_RETURNS_A_VALUE_RE = re.compile(r"\breturn\b[ \t]*[^\s;}]")
 _WRAPS_STATEMENTS = frozenset({"statements", "statement_list", "block", "body_statement"})
 
 
@@ -4150,7 +4228,7 @@ def _statements_of(target, source: str, language: str) -> list:
     """The syntax nodes of the statements of the function *target*, without comments."""
     body = _body_of(target, source, language)
     if body is None:
-        return []
+        return _statements_beside_the_head(target, source, language)
     opener = _opener_of(body)
     while True:
         held = [c for c in (opener.parent if opener is not None else body).named_children if "comment" not in c.type]
@@ -4159,51 +4237,148 @@ def _statements_of(target, source: str, language: str) -> list:
         body, opener = held[0], None
 
 
+def _statements_beside_the_head(target, source: str, language: str) -> list:
+    """As :func:`_statements_of`, for a grammar that puts the statements directly into the function, as that of Julia."""
+    from ..data_gen.ast_analyzer import parse_code
+
+    waiting = [parse_code(normalize_bare_cr_for_ast(source), language).root_node]
+    while waiting:
+        node = waiting.pop(0)
+        rows = node.start_point[0] + 1, node.end_point[0] + 1
+        if rows == (target.line_start, target.line_end) and node.children and node.children[-1].type == "end":
+            head, *others = node.named_children or [None]
+            return [c for c in others if c.start_point[0] > head.end_point[0] and "comment" not in c.type]
+        waiting.extend(c for c in node.children if c.start_point[0] < target.line_end and c.end_point[0] >= target.line_start - 1)
+    return []
+
+
+def _words_of(statement) -> str:
+    return statement.text.decode("utf-8", errors="replace")
+
+
+def _has_an_exit(statement) -> bool:
+    return re.search(rf"\b(?:{'|'.join(_EXITS)})\b", _words_of(statement)) is not None
+
+
+def _always_exits(statement) -> bool:
+    """Whether *statement* is a `return` or a `raise` without a condition behind it.
+
+    Not Python's `return a if c else b`: that `if` belongs to the value, not to the statement.
+    """
+    from .text_match import _leading_token
+
+    return _leading_token(_words_of(statement)) in _EXITS and not any(child.type in _CONDITIONS_BEHIND for child in statement.children[1:])
+
+
+def _ends_with_an_exit(statements: list) -> bool:
+    from .text_match import _leading_token
+
+    return bool(statements) and _leading_token(_words_of(statements[-1])) in _EXITS
+
+
+# Only these are read, so that a shape of another grammar is not taken for one that returns: Lua lists its `elseif` and its
+# `else` side by side, and a Swift `guard` has an `else` that is not the end.
+_IFS = frozenset({"if", "if_statement", "if_expression"})
+_HOLDS_A_BRANCH = frozenset({
+    "block", "statement_block", "compound_statement", "statement_list", "statements", "expression_statement", "then", "else", "else_clause", "else_statement",
+})
+
+
+def _exits_on_each_way(statement) -> bool:
+    """Whether *statement* ends the function whatever happens: a `return`, or an `if` with one `else` where both end with one.
+
+    False also means "not known". Then the merge model is asked.
+    """
+    if _always_exits(statement):
+        return True
+    if statement.type in _IFS:
+        branches = [*statement.children_by_field_name("consequence"), *statement.children_by_field_name("alternative")]
+        return len(branches) == 2 and statement.child_by_field_name("alternative") is not None and all(map(_exits_on_each_way, branches))
+    held = [child for child in statement.named_children if "comment" not in child.type]
+    return statement.type in _HOLDS_A_BRANCH and bool(held) and _exits_on_each_way(held[-1])
+
+
+def _is_a_value(statement, language: str) -> bool:
+    value = _LAST_VALUES.get(language)
+    if language == "perl" and statement.type == "expression_statement" and statement.named_children:  # with or without a semicolon
+        statement = statement.named_children[0]
+    return bool(value and value.match(statement.type)) and not (statement.type in _IFS and _has_an_exit(statement))
+
+
+def _is_a_compound_value(statement, language: str) -> bool:
+    """Whether *statement* is an `if`, a `case` or the like, where that is an expression and can be the value of the function."""
+    if language not in _LAST_VALUES:
+        return False
+    inner = statement.named_children[0] if statement.type == "expression_statement" and statement.named_children else statement
+    if language == "rust":
+        around = statement
+        while around is not None and around.type != "function_item":
+            around = around.parent
+        if around is None or around.child_by_field_name("return_type") is None:
+            return False
+    if inner.type == "call":  # Elixir: `case x do`
+        return any(child.type == "do_block" for child in inner.children) and language == "elixir"
+    return re.match("if|unless|case|match|begin|cond|try|block|let|compound", inner.type) is not None
+
+
+def _returns_something(statements: list, language: str) -> bool:
+    """Whether the function gives back a value, as far as one can see: a `return` with one anywhere, or one at its end."""
+    return bool(statements) and (
+        _ends_with_an_exit(statements) or _is_a_value(statements[-1], language) or _is_a_compound_value(statements[-1], language)
+        or any(_RETURNS_A_VALUE_RE.search(_words_of(one)) for one in statements)
+    )
+
+
+def _lacks_the_value(old_ones: list, new_ones: list, language: str, *, complete: bool = False) -> bool:
+    """Whether the old body returns something, and it is not sure that the new lines do.
+
+    *complete*: the caller gave the end of the function, so a last call is its value where calls are values.
+    """
+    last = new_ones[-1]
+    call = last.named_children[0] if last.type == "expression_statement" and last.named_children else last
+    return _returns_something(old_ones, language) and not (
+        _is_a_value(last, language) or _exits_on_each_way(last)
+        or (complete and language in _CALLS_ARE_VALUES and "call" in call.type and not _has_an_exit(last))
+    )
+
+
+def _holds_statements(statement) -> bool:
+    """Whether *statement* has others inside, as `if`, a loop or `case`."""
+    waiting = list(statement.children)
+    while waiting:
+        node = waiting.pop()
+        if re.search("body|block|statement|clause", node.type) or node.type == "end":  # `if x ... end` in Ruby
+            return True
+        waiting.extend(node.children)
+    return False
+
+
+def _in_its_place(target, original_lines: list[str], function: str) -> tuple[ASTNode, str]:
+    """The file with *function* in the place of *target*, and where it stands there."""
+    new = ASTNode(
+        name=target.name, kind=target.kind, line_start=target.line_start,
+        line_end=target.line_start + len(split_lines(function)) - 1, signature="", parent=target.parent,
+    )
+    return new, "".join([*original_lines[:target.line_start - 1], function, *original_lines[target.line_end:]])
+
+
 def _can_be_the_whole_body(target, original_lines: list[str], composed: str, language: str) -> bool:
     """Whether the function *composed* makes sense without the old lines. If not, its lines are meant to be added.
 
     Not one plain statement such as `guard()`, not lines that end with a conditional exit, as a guard does, and not lines
     without a `return` or a value at their end where the old body has one. The merge model decides about the rest.
     """
-    from .text_match import _leading_token
-
-    def words(node) -> str:
-        return node.text.decode("utf-8", errors="replace")
-
-    def starts_as_an_exit(statement) -> bool:
-        return _leading_token(words(statement)) in _EXITS
-
-    def has_a_condition_behind(statement) -> bool:
-        # Not Python's `return a if c else b`: that `if` belongs to the value, not to the statement.
-        return any(child.type in _CONDITIONS_BEHIND for child in statement.children[1:])
-
-    def is_a_value(statement) -> bool:
-        value = _LAST_VALUES.get(language)
-        return bool(value and value.match(statement.type))
-
-    new = ASTNode(
-        name=target.name, kind=target.kind, line_start=target.line_start,
-        line_end=target.line_start + len(split_lines(composed)) - 1, signature="", parent=target.parent,
-    )
-    source = "".join([*original_lines[:target.line_start - 1], composed, *original_lines[target.line_end:]])
     old_ones = _statements_of(target, "".join(original_lines), language)
-    new_ones = _statements_of(new, source, language)
+    new_ones = _statements_of(*_in_its_place(target, original_lines, composed), language)
     if not new_ones:
         return False
     last = new_ones[-1]
-    if starts_as_an_exit(last) and not has_a_condition_behind(last):
+    if _always_exits(last):
         return True
-    if old_ones and (starts_as_an_exit(old_ones[-1]) or is_a_value(old_ones[-1])) and not is_a_value(last):
+    if _has_an_exit(last) or _lacks_the_value(old_ones, new_ones, language):
         return False
-    if re.search(rf"\b(?:{'|'.join(_EXITS)})\b", words(last)):
-        return False
-    waiting = list(new_ones[0].children)
-    while len(new_ones) == 1 and waiting:  # One statement is a body only when it holds others: `if`, a loop, `case`.
-        node = waiting.pop()
-        if re.search("body|block|statement|clause", node.type):
-            return True
-        waiting.extend(node.children)
-    return len(new_ones) > 1
+    # One statement is a body only when it holds others: `if`, a loop, `case`.
+    return len(new_ones) > 1 or _holds_statements(last)
 
 
 def _is_the_new_body(composed: str, answer: str) -> bool:
@@ -4262,7 +4437,8 @@ def _with_new_body(target, original_lines: list[str], body: str, language: str |
     start = len("".join(original_lines[:target.line_start - 1]).encode("utf-8"))
     head = raw[start:old.start_byte].decode("utf-8").rstrip()
     opener = _opener_of(old)
-    if head.endswith(("=", "=>")) or (opener is not None and opener.type in ("=", "=>")):
+    braces = opener is not None and opener.type == "{"  # Scala: ``def a() = {``
+    if (head.endswith(("=", "=>")) and not braces) or (opener is not None and opener.type in ("=", "=>")):
         raise ValueError(f"'{target.name}' is one expression without a body of its own. Give the whole function in the snippet.")
     closing = ""
     if opener is not None:
@@ -4951,7 +5127,7 @@ def _body_snippet_restates_original_line(
     def _content(lines: list[str]) -> set[str]:
         return {
             ln.strip() for ln in lines
-            if any(ch.isalnum() for ch in ln) and not is_marker_line(ln)
+            if any(ch.isalnum() for ch in ln) and not is_marker_line(ln) and not _closes_something(ln)
         }
 
     orig_body = _content(split_lines(original_func)[prepend_signature_lines:])
@@ -5713,7 +5889,7 @@ def chunked_merge(
             # signature span (0 when no prepend happens). Threaded into
             # deterministic_edit so the span can be pinned as fixed context.
             prepend_signature_lines = 0
-            new_function, only_new_lines, model_reads_end = None, False, False
+            new_function, only_new_lines = None, False
 
             # Auto-preserve signature: when the caller passes replace=<name>
             # and the snippet doesn't contain the target's def/fn/func line,
@@ -5778,6 +5954,23 @@ def chunked_merge(
                     target_node.line_start, target_node.line_end,
                     fallback,
                 )
+                if target_node.kind in _FUNCTION_KINDS and not any(_is_marker_line(line) for line in split_lines(snippet)) and not (
+                    _body_snippet_restates_original_line(original_func, target_signature_line + snippet, target_signature_line.count("\n"))
+                ):
+                    function, snippet, note = _function_with_new_lines(
+                        target_node, original_lines, target_signature_line, snippet, language,
+                    )
+                    if function is not None:
+                        _log.info(
+                            "Direct-swap for replace='%s' (L%d-L%d): 0 model tokens, %d lines",
+                            replace, func_start + 1, func_end, len(split_lines(function)),
+                        )
+                        merged = "".join([*original_lines[:func_start], function, *original_lines[func_end:]])
+                        merged = _normalize_merged_eol(merged, original_code)
+                        return ChunkedMergeResult(
+                            merged_code=merged, parse_valid=_new_parse_error(original_code, merged, language) is None,
+                            chunks_used=0, chunk_regions=[], model_tokens=0, latency_ms=0.0, note=note,
+                        )
                 # No old line and no marker says where these lines go.
                 only_new_lines = (
                     target_node.kind in _FUNCTION_KINDS
@@ -5797,9 +5990,6 @@ def chunked_merge(
                             new_function = composed_function
                         elif _can_be_the_whole_body(target_node, original_lines, composed_function, language):
                             new_body = (target_node, composed_function)
-                model_reads_end = target_node.kind in _FUNCTION_KINDS and _model_reads_the_end(
-                    target_node, original_code, original_func, snippet, language,
-                )
                 snippet = new_function or target_signature_line + snippet
                 prepend_signature_lines = target_signature_line.count("\n")
                 _log.info(
@@ -5830,7 +6020,7 @@ def chunked_merge(
             # lines of a longer signature, which stand above the new lines now, for
             # anchors of the caller (issue #202).
             anchors_not_given = (
-                new_function is not None or model_reads_end or (only_new_lines and prepend_signature_lines > 1)
+                new_function is not None or (only_new_lines and prepend_signature_lines > 1)
             )
             edited = None if multi_unit is not None or whole_class or anchors_not_given else deterministic_edit(
                 original_func, snippet,
@@ -5985,8 +6175,7 @@ def chunked_merge(
             partial_body_snippet = new_function is None and (
                 prepend_signature_lines > 0
                 and (
-                    model_reads_end
-                    or (only_new_lines and not target_signature_line.rstrip().endswith("{"))
+                    (only_new_lines and not target_signature_line.rstrip().endswith("{"))
                     or _body_snippet_restates_original_line(original_func, snippet, prepend_signature_lines)
                 )
             )
@@ -5998,7 +6187,7 @@ def chunked_merge(
                     "replace the whole body, include the definition line in "
                     "the snippet",
                     replace,
-                    "may lack the end of the function, or be lines to add" if only_new_lines or model_reads_end
+                    "may lack the end of the function, or be lines to add" if only_new_lines
                     else "restates original lines, so it is a partial edit, not a new body",
                 )
             # Issue #47 remainder: a multi-unit snippet (the target plus a
