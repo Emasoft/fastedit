@@ -242,7 +242,7 @@ def test_start_and_end_comments_are_a_pair(run, start, end):
     assert run(inside, "delete", "A", "--force")[:2] == (0, B)
 
 
-@pytest.mark.parametrize(("start", "end"), [("x:start", "y:end"), ("note", "x:end"), ("x:start", "x:start"), ("the start of it", "the end of it is open"), ("Begin section: One", "End section: Two"), ("x is a note", "/x"), ("BEGIN docs/a.md", "END docs/b.md"), ("docs/a:start", "docs/b:end"), ("docs/a", "/docs/b"), ("BEGIN x#1", "END x#2"), ("BEGIN section: Getting Started", "END section: Getting Help")])
+@pytest.mark.parametrize(("start", "end"), [("x:start", "y:end"), ("note", "x:end"), ("x:start", "x:start"), ("the start of it", "the end of it is open"), ("Begin section: One", "End section: Two"), ("x is a note", "/x"), ("BEGIN docs/a.md", "END docs/b.md"), ("docs/a:start", "docs/b:end"), ("docs/a", "/docs/b"), ("BEGIN x#1", "END x#2"), ("BEGIN step 1", "END step 2"), ("BEGIN section: Getting Started", "END section: Getting Help")])
 def test_comments_that_are_no_pair(start, end):
     assert _ends(f"<!-- {start} -->\n\n{A}\n<!-- {end} -->\n\n{B}")["A"] == ("text a", "text a")
 
@@ -280,4 +280,9 @@ def test_content_beside_a_summary_with_blank_lines(run):
 
 def test_content_behind_the_end_of_a_summary(run):
     source = f"{A}\n<details>\n<summary>\n\n**B**\n\nmore</summary> Only in A\n\n{B}\n</details>\n"
+    assert "Only in A" not in run(source, "delete", "A", "--force")[1]
+
+
+def test_another_tag_that_opens_on_the_line_of_the_summary(run):
+    source = f"{A}\n<section>\n<div><summary>\n\n**B**\n\n</summary> Only in A </div>\n\n{B}\n</section>\n"
     assert "Only in A" not in run(source, "delete", "A", "--force")[1]

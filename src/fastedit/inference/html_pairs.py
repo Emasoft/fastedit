@@ -33,7 +33,7 @@ _MARKERS = [re.compile(rb"<!--+\s*" + form, re.IGNORECASE | re.DOTALL) for form 
     rb"(?P<slash>/)?" + _NAME + rb"\s*(?:--+>|:\s|[\xe2-]\S*\s)",
 )]
 _WORD = re.compile(rb"[^\s:,;()]*\w[^\s:,;()]*")
-_VERSION = re.compile(rb"v?\d[\d.]*$", re.IGNORECASE)
+_VERSION = re.compile(rb"(?:v\d[\d.]*|\d+(?:\.\d+)+)$", re.IGNORECASE)
 _NEVER_CLOSED = frozenset(b"area base br col embed hr img input link meta source track wbr".split())
 _SHOWN = frozenset(name.encode() for name in SHOWN)
 
@@ -248,7 +248,7 @@ class TagPairs:
         in_summary: set[int] = set()
         for tag in self._between(opening.row, end):
             if tag.name == b"summary" and tag.row < tag.partner < end and self._shown.get(tag.row, tag.at) >= tag.at:
-                closes = max(other.at for other in self._between(tag.partner, tag.partner + 1) if other.partner == tag.row)
+                closes = max(other.at for other in self._between(tag.partner, tag.partner + 1) if other.partner == tag.row and other.name == tag.name)
                 in_summary.update(range(tag.row, tag.partner + (self._last_shown.get(tag.partner, 0) < closes)))
         goes_on = all(
             row in in_summary or row in self._html and row not in self._body or not self._lines[row].strip() or is_mark(row) for row in rows
