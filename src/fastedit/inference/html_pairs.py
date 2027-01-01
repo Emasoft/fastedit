@@ -238,7 +238,9 @@ class TagPairs:
         tags = self._between(first, end)
         if all(first <= tag.partner < end for tag in tags):
             return end, None
-        top = next((top for tag in tags if tag.partner >= end and (top := self._clean_top(tag, first, end, is_mark)) is not None), end)
+        # No block that opens above the last content goes on without it, so those tags are not looked at one by one.
+        content = self._last_content(first, end, is_mark)
+        top = next((top for tag in tags if tag.partner >= end and tag.row > content and (top := self._clean_top(tag, first, end, is_mark)) is not None), end)
         cut = _Cut((tag for tag in tags if not first <= tag.partner < end), first)
         fewest = cut.cost
         depth = lowest = 0
@@ -275,14 +277,17 @@ class TagPairs:
             top -= 1
         if top <= first or any(self._shown.get(row, opening.at) < opening.at for row in range(top, opening.row + 1)):
             return None
-        rows = range(opening.row, end)
+        return top if self._last_content(opening.row, end, is_mark) < opening.row else None
+
+    def _last_content(self, first: int, end: int, is_mark: Callable[[int], bool]) -> int:
+        """The last row from *first* to *end* with content that is no summary and no tag; the row above *first* when there is none."""
         # A summary with blank lines in it is no single block, so its rows are known only from the two tags.
         in_summary: set[int] = set()
-        for tag in self._between(opening.row, end):
+        for tag in self._between(first, end):
             if tag.name == b"summary" and tag.row < tag.partner < end and self._shown.get(tag.row, tag.at) >= tag.at:
                 closes = max(other.at for other in self._between(tag.partner, tag.partner + 1) if other.partner == tag.row and other.name == tag.name)
                 in_summary.update(range(tag.row, tag.partner + (self._last_shown.get(tag.partner, 0) < closes)))
-        goes_on = all(
-            row in in_summary or row in self._html and row not in self._body or not self._lines[row].strip() or is_mark(row) for row in rows
-        )
-        return top if goes_on else None
+        for row in range(end - 1, first - 1, -1):
+            if not (row in in_summary or row in self._html and row not in self._body or not self._lines[row].strip() or is_mark(row)):
+                return row
+        return first - 1
