@@ -94,6 +94,7 @@ from .members import (
     member_fault,
     put_in_place,
 )
+from .rust_impls import lines_in_other_impls
 from .snippet_analysis import (  # noqa: F401
     _DEFINITION_PATTERNS,
     _MARKER_RE,
@@ -4766,6 +4767,10 @@ def _names_set_beside(target, lines: list[str], language: str | None) -> dict[st
     }
 
 
+# Languages where a type has several blocks of methods, and a name may stand in two of them when these are for other types.
+_LINES_IN_BLOCKS_OF_OTHER_TYPES = {"rust": lines_in_other_impls}
+
+
 def _refuse_symbol_the_file_has(
     target, nodes, snippet: str, original_lines: list[str], file_path: str, language: str | None,
 ) -> None:
@@ -4789,6 +4794,10 @@ def _refuse_symbol_the_file_has(
     # Most snippets name no neighbour: they need no second parse of the file.
     if not any(n.name in snippet for n in others) and not (spec and snippet.count(target.name) > 1) and not set_beside:
         return
+    if (lines_apart := _LINES_IN_BLOCKS_OF_OTHER_TYPES.get(language or "")) is not None:
+        source = normalize_bare_cr_for_ast("".join(original_lines))
+        apart = lines_apart(source, target.line_start, [n.line_start for n in others if n.name in snippet])
+        others = [n for n in others if n.line_start not in apart]
     before, after = original_lines[:target.line_start - 1], original_lines[target.line_end:]
     head = original_lines[target.line_start - 1]
     level = _indent_width(head)
