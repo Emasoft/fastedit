@@ -1,10 +1,10 @@
 ---
 trdd-id: BAO8TTQK
 title: An opening tag above a Markdown heading stays where it is (issue 240)
-column: todo
+column: testing
 status: tasked
 created: 2027-01-01T15:13:44+0100
-updated: 2027-01-01T15:15:56+0100
+updated: 2027-01-01T15:31:07+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix
@@ -15,6 +15,7 @@ mandated-by: none
 approved: true
 approval-judge: main-agent@fastedit
 approval-datetime: 2027-01-01T15:13:44+0100
+implementation-commits: [e4815bc]
 ---
 
 # An opening tag above a Markdown heading stays where it is (issue 240)
@@ -22,7 +23,20 @@ approval-datetime: 2027-01-01T15:13:44+0100
 ## Approval log
 
 - 2027-01-01T15:13:44+0100 — MANDATE issued by main-agent@fastedit (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
+- 2027-01-01T15:31:07+0100 — column → testing by main-agent@fastedit.
 
 ## Goal
 
 Issue https://github.com/Emasoft/fastedit/issues/240. An opening tag above a Markdown heading stays where it is when the section above is deleted, moved or followed by a new section.
+
+## Design
+
+The tags of the HTML blocks outside of lists and quotes are paired once per file. Where a pair reaches across the end of a section, the end moves up above the tags at the end, and only if every pair is whole then. A new section goes below the tags that close what is around the one before.
+Values set before the work, and what came out: no section ends later (0 of 43,554); the ones that end earlier lose only HTML blocks, comments and anchors (44 different ones in 20 files of 32,602, details, summary and div); no delete leaves more tags without a partner than there were before it; placeholders stay. The map of a file of 1 MB may take 5 percent longer: counted in instructions it takes 2 percent more without tags, 4 with one, and 4.4 on real files with tags. An artificial file with 6,500 blocks around as many sections takes 30 percent more, about 0.1 seconds. That one misses the value and was accepted.
+Not done: a tag that is never closed, which looks like a placeholder, and the end marker that touches the next heading. None of 32,602 files has such a marker, a rule would have to guess which comments are end markers, and the answer of delete names the line.
+
+## Checks
+
+- [x] The new tests pass, and 8 of 17 fail on the code before
+- [ ] The full suite passes on the commit that is merged
+- [ ] The examples are right on main after the merge, and the issue has a comment
