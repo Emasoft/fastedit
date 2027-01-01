@@ -76,7 +76,7 @@ def test_an_end_marker_right_below_the_text_goes_with_it(run):
     assert run(source, "delete", "One", "--force")[:2] == (0, "# Title\n\n<!-- tool:start -->\n\n## Two\n\ntext two\n")
 
 
-@pytest.mark.parametrize("link", ["[Back][top]", "[top]", "[TOP][]", "the [top]: a link", "[a\nb][ Top ]"])
+@pytest.mark.parametrize("link", ["[Back][top]", "[top]", "[TOP][]", "the [top]: a link", "[Back][top](note)", "[![x](y.png)][top]", "[a\nb][ Top ]"])
 @pytest.mark.parametrize("definition", ["[top]: #\n", "[top]: <>\n", '[top]: # "Up"\n'])
 def test_a_definition_that_a_link_uses_is_no_comment(run, link, definition):
     title, one, two = "# Title\n\n", f"## One\n\nSee {link}.\n\n", "## Two\n\ntext two\n"

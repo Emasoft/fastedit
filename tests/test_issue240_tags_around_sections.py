@@ -92,6 +92,26 @@ def test_text_between_two_blocks(run):
     assert run(f"{first}\n{second}", "edit", "--after", "A", "--snippet", NEW)[:2] == (0, f"{first}\n{NEW}\n{second}")
 
 
+def test_text_in_one_block_with_the_closing_tag(run):
+    source = f"{OPEN}\n{A}\n<p>Only in A</p>\n{CLOSE}"
+    assert run(source, "delete", "A", "--force")[:2] == (0, f"{OPEN}\n{CLOSE}")
+    assert run(f"{source}\n{B}", "move", "A", "--after", "B")[:2] == (0, f"{OPEN}\n{CLOSE}\n{B}\n{A}\n<p>Only in A</p>\n")
+    assert _ends(f"{OPEN}\n{A}\n<p>Only\nin A</p></div>\n")["A"] == ("in A</p></div>", "in A</p></div>")
+
+
+def test_closing_and_opening_tag_in_one_block(run):
+    first, second = f"{DETAILS.format('a')}{A}\n</details>\n", f"{DETAILS.format('b')}{B}\n</details>\n"
+    assert run(first + second, "edit", "--after", "A", "--snippet", NEW)[:2] == (0, f"{first}\n{NEW}\n{second}")
+    assert run(first + second, "delete", "A", "--force")[:2] == (0, f"{DETAILS.format('a')}</details>\n{second}")
+    line = first.rstrip("\n") + second
+    assert _ends(line)["A"] == ("<summary>b</summary>", "<summary>b</summary>")
+
+
+def test_html_between_the_tags_goes_with_the_section(run):
+    source = f"{OPEN}\n{A}\n{CLOSE}\n<p>more</p>\n\n{OPEN}\n{B}\n{CLOSE}"
+    assert _ends(source)["A"] == ('<div class="x">', "<p>more</p>")
+
+
 def test_a_tag_behind_a_comment(run):
     source = f"<!-- box --><div>\n\n{A}\n{CLOSE}"
     assert run(source, "delete", "A", "--force")[:2] == (0, f"<!-- box --><div>\n\n{CLOSE}")

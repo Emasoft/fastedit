@@ -256,6 +256,8 @@ def move_symbol(
     leaving = {*gap, *range(src_start, src_end)}
     order = [line for line in range(total_lines) if line not in leaving]
     remaining = [original_lines[line] for line in order]
+    if not gap and source_node.insert_line != source_node.line_end:  # a closing tag touches the section (issue #240)
+        gap = range(blank_lines_around(original_lines, src_start, src_start)[0], src_start)
 
     target_start, target_end = order.index(target_node.line_start - 1), target_node.insert_line
     if target_end >= src_end:  # also when the target holds the symbol
