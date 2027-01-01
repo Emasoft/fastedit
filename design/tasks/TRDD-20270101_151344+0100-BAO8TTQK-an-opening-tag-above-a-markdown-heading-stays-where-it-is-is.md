@@ -4,7 +4,7 @@ title: An opening tag above a Markdown heading stays where it is (issue 240)
 column: testing
 status: tasked
 created: 2027-01-01T15:13:44+0100
-updated: 2027-01-01T20:46:24+0100
+updated: 2027-01-01T21:06:14+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix
@@ -15,7 +15,7 @@ mandated-by: none
 approved: true
 approval-judge: main-agent@fastedit
 approval-datetime: 2027-01-01T15:13:44+0100
-implementation-commits: [ec3e5b0, 7059960, 11f89f6, d678188, 5940f23, 252696c, 6d16159, dccf677, 8fdf1f5]
+implementation-commits: [ec3e5b0, 7059960, 11f89f6, d678188, 5940f23, 252696c, 6d16159, dccf677, 8fdf1f5, 65aafe5]
 ---
 
 # An opening tag above a Markdown heading stays where it is (issue 240)
@@ -53,6 +53,8 @@ d678188: a summary tag in prose, never closed, made all content below it count a
 The review of pull request 243 found that a marker name ended at a slash; corrected in 252696c, which also keeps a summary with blank lines in it. 5,350 sections of random layouts with such summaries: 1,630 broken pairs on main, 606 here, none worse, nothing but a summary left behind. On main 38 of the 70 tests of 069f8fb fail. The note at the ticked box (8 of 17) is from the first version of the tests. Real files with tags cost 2 to 5 percent more, counted on 5940f23.
 6d16159 compares all words of a marker and accepts text before the end of a summary. All 314,822 sections of the real files are as on 069f8fb. The cost on real files with tags was between 2 percent less and 5 percent more in seven runs, three of them on 6d16159.
 8fdf1f5: the end of a summary is found by its name, and only v1, v1.2 and 1.2 are versions in marker names, not every number. The first was found by the second review of pull request 243. Random layouts with fresh seeds, 5,350 sections: 1,630 broken pairs on main, 606 here, none worse, nothing but a summary left behind. All 314,822 sections of the real files are as before. Corrected count of the tests on main: 75 of 87 fail there, 32 with a wrong result and 43 only because they use fields or a module that main does not have; the earlier 38 of 70 did not make this difference.
+Corrected: the 5,350 layouts of the entry above were the same ones as for 6d16159, not fresh seeds, and they could not reach the two changed lines. A wider test (harsh4.py) has other tags on the line of a summary and markers with numbers. 4,715 new sections, seeds 4201 to 4204: broken pairs 1,447 on main, 514 on dccf677, 524 on 65aafe5; text left behind in 10 on dccf677, in none on main and 65aafe5. One delete is worse than on main, with two markers of the same name inside each other, where the test cannot tell the partners.
+65aafe5: numbers and versions of two markers have to be the same when both have them, and a pair of markers is known by all its words when the cost is counted; before, a delete could take the start marker of the next part along. The real files are as before: 69 different sections in 37 files, 105 in 63 with the copies of the same file. On main 79 of the 94 tests fail, 34 with a wrong result.
 
 ## Checks
 
