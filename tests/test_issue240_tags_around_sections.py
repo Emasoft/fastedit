@@ -122,6 +122,30 @@ def test_a_mark_right_below_the_closing_tag(run, mark):
     assert _ends(source)["A"] == ("text a", "</div>")
 
 
+def test_the_line_that_opens_has_another_tag(run):
+    """Its partner stands below it and goes with the block."""
+    second = f"<details><summary>\nB\n</summary>\n\n{B}\n</details>\n"
+    assert run(f"{A}\n{second}", "delete", "A", "--force")[:2] == (0, second)
+    assert run(f"{A}\n{second}", "edit", "--after", "A", "--snippet", NEW)[:2] == (0, f"{A}\n{NEW}\n{second}")
+
+
+def test_a_long_block_is_read_once():
+    """The line of each tag was counted from the start of its block, which took 9 seconds for 20,000 rows."""
+    from fastedit.inference.surroundings import Surroundings
+
+    class Counting(bytes):
+        searched = 0
+
+        def count(self, what, start, end):
+            Counting.searched += end - start
+            return super().count(what, start, end)
+
+    around = Surroundings(f"{A}\n<table>\n" + "<tr>\n<td>x</td>\n</tr>\n" * 200 + f"</table>\n\n{B}", "markdown")
+    around._bytes = Counting(around._bytes)
+    assert len(around._pairs) == 402
+    assert Counting.searched <= len(around._bytes)
+
+
 def test_html_between_the_tags_goes_with_the_section(run):
     source = f"{OPEN}\n{A}\n{CLOSE}\n<p>more</p>\n\n{OPEN}\n{B}\n{CLOSE}"
     assert _ends(source)["A"] == ('<div class="x">', "<p>more</p>")

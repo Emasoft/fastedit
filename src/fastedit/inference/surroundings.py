@@ -240,7 +240,7 @@ class Surroundings:
             return line_end, None
         opening = next((row for row in split if any(other >= line_end for other in pairs[row])), line_end)
         if opening < line_end and (
-            any(first <= other < line_end for other in pairs[opening]) or not self._opens_what_follows(opening, line_end)
+            any(first <= other < opening for other in pairs[opening]) or not self._opens_what_follows(opening, line_end)
         ):
             return line_end, None
         # A line that also closes a tag of this section cannot stay without it.
