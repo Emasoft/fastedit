@@ -1,6 +1,7 @@
 import subprocess
 
 import pytest
+from time_limit import ENOUGH_TIME
 
 from fastedit.batch_manifest import iter_files, load_manifest
 
@@ -65,7 +66,7 @@ def test_root_is_resolved(tmp_path):
 
 
 def test_stream_discovery_filters_links_ignored_binary_and_hardlinks(tmp_path):
-    subprocess.run(["git", "init", "--quiet", str(tmp_path)], check=True, timeout=10)
+    subprocess.run(["git", "init", "--quiet", str(tmp_path)], check=True, timeout=ENOUGH_TIME)
     (tmp_path / ".gitignore").write_text("ignored.txt\n")
     (tmp_path / "keep.txt").write_text("text\x01 ok")
     (tmp_path / "ignored.txt").write_text("no")

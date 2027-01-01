@@ -9,6 +9,7 @@ from collections import defaultdict
 from types import SimpleNamespace
 
 import pytest
+from time_limit import ENOUGH_TIME
 
 from fastedit.inference import move_to_file as module
 
@@ -20,7 +21,7 @@ def move(tmp_path, monkeypatch):
     monkeypatch.setenv("FASTEDIT_BACKUP_DIR", str(tmp_path / "backups"))
     root = tmp_path / "project"
     root.mkdir()
-    subprocess.run(["git", "init", "-q", str(root)], check=True, timeout=60)
+    subprocess.run(["git", "init", "-q", str(root)], check=True, timeout=ENOUGH_TIME)
 
     def run(source, target="x = 1\n", symbol="a", dry_run=False, after=None):
         (root / "s.py").write_text(source)
@@ -117,7 +118,7 @@ def test_the_command_line_prints_the_warning_on_stderr(move):
     (root / "t.py").write_text("")
     done = subprocess.run(
         [sys.executable, "-m", "fastedit", "move-to-file", "a", "s.py", "t.py", "--dry-run"],
-        cwd=root, capture_output=True, text=True, timeout=120, check=False,
+        cwd=root, capture_output=True, text=True, timeout=ENOUGH_TIME, check=False,
     )
     assert done.returncode == 0, done.stderr
     assert "lacks os" in done.stderr

@@ -30,6 +30,7 @@ import threading
 import time
 
 import pytest
+from time_limit import ENOUGH_TIME
 
 from fastedit.split_join import mask_string_spans
 
@@ -610,7 +611,7 @@ class TestTwoProcessContention:
                 )
                 first = proc.stderr.readline()
                 time.sleep(3.0)
-            out, err = proc.communicate(timeout=60)
+            out, err = proc.communicate(timeout=ENOUGH_TIME)
             err = first + err
         finally:
             if proc is not None and proc.poll() is None:  # pragma: no cover — failure cleanup

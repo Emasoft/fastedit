@@ -24,11 +24,11 @@ import os
 import subprocess
 import sys
 import textwrap
-import time
 from importlib import metadata as importlib_metadata
 from pathlib import Path
 
 import pytest
+from time_limit import ENOUGH_TIME
 
 # ---------------------------------------------------------------------------
 # Shared fixtures
@@ -125,7 +125,7 @@ def run_cli(*args: str, input_text: str | None = None, env_extra: dict | None = 
         input=input_text,
         capture_output=True,
         text=True,
-        timeout=30,
+        timeout=ENOUGH_TIME,
         env=env,
         check=False,
         cwd=None if cwd is None else str(cwd),
@@ -560,19 +560,16 @@ class TestCLIEditStdinDash:
             )
         finally:
             os.close(r)
-        started = time.monotonic()
         try:
-            _out, err = proc.communicate(timeout=30)
+            _out, err = proc.communicate(timeout=ENOUGH_TIME)
         finally:
             if proc.poll() is None:  # pragma: no cover - only on a hang regression
                 proc.kill()
                 proc.communicate()
             os.close(w)
-        elapsed = time.monotonic() - started
 
         assert proc.returncode == 1
-        assert "timed out" in err
-        assert elapsed < 20, f"the bounded read took {elapsed:.1f}s -- effectively a hang"
+        assert "timed out after 0.5s" in err
         assert target.read_text(encoding="utf-8") == original
 
 

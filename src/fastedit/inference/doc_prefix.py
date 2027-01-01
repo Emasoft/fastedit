@@ -35,6 +35,7 @@ _DOC_SPECS = {
         re.compile(r"^@doc\b"),
         tuple(re.compile(pattern) for pattern in (r"^@spec\b", r"^@impl\b", r"^@deprecated\b")),
     ),
+    "julia": _DocSpec("string_literal", re.compile(r'^"')),  # the text right above a definition documents it
 }
 
 # Languages where the documentation is a run of comments directly above the definition (issue #193). An ordinary comment
@@ -52,6 +53,9 @@ _DOCS_START_WITH_THE_NAME = frozenset({"go"})
 
 # A comment for a tool, like ``//go:noinline`` or ``//nolint:errcheck``: it stands between the documentation and the name.
 _DIRECTIVES: dict[str, re.Pattern[str]] = {"go": re.compile(_GO_DIRECTIVE)}
+
+# ``@inline function f()``: the definition is the last argument of the macro.
+_MACRO_CALL_NODE_TYPES = frozenset({"macrocall_expression", "macro_argument_list"})
 
 _LINE_BREAK = re.compile(rb"[ \t]*(?:\r\n|\r|\n)[ \t]*")
 
@@ -150,7 +154,7 @@ def _definition_container(
     node = max(candidates, key=lambda candidate: _depth(candidate))
     while (
         node.parent is not None
-        and node.parent.type != "program"
+        and node.parent.parent is not None  # the root of the file is no definition
         and node.parent.start_point == node.start_point
     ):
         node = node.parent
@@ -353,6 +357,8 @@ def plan_doc_replacement(
         owner = owner.child_by_field_name(field)
         if owner is None:
             raise _refuse_ambiguous()
+    while owner.type in _MACRO_CALL_NODE_TYPES and owner.named_children:
+        owner = owner.named_children[-1]
     node_types = (_FUNCTION_LIKE_NODE_TYPES, _CLASS_LIKE_NODE_TYPES, _CONST_LIKE_NODE_TYPES)
     if not any(owner.type in kinds.get(language or "", ()) for kinds in node_types):
         raise _refuse_ambiguous()

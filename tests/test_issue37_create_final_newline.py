@@ -15,6 +15,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from time_limit import ENOUGH_TIME
+
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
 
@@ -23,7 +25,7 @@ def run_cli(*args: str, cwd: Path, stdin: bytes | None = None):
     env["PYTHONPATH"] = str(PROJECT_ROOT / "src")
     return subprocess.run(
         [sys.executable, "-m", "fastedit", *args],
-        input=stdin, capture_output=True, timeout=60, env=env, check=False,
+        input=stdin, capture_output=True, timeout=ENOUGH_TIME, env=env, check=False,
         cwd=str(cwd),
     )
 

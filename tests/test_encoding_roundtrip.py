@@ -51,6 +51,7 @@ from collections import defaultdict
 from pathlib import Path
 
 import pytest
+from time_limit import ENOUGH_TIME
 
 from fastedit.io_utils import UnsupportedEncodingError, read_source, write_source
 from fastedit.mcp import tools_edit
@@ -68,7 +69,7 @@ def run_cli(*args: str, cwd: Path = PROJECT_ROOT) -> subprocess.CompletedProcess
         cwd=str(cwd),
         capture_output=True,
         text=True,
-        timeout=30,
+        timeout=ENOUGH_TIME,
         check=False,  # the return code IS the assertion target
         env=env,
     )

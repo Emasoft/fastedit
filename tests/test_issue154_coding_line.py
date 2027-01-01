@@ -7,6 +7,7 @@ import subprocess
 import sys
 
 import pytest
+from time_limit import ENOUGH_TIME
 
 from fastedit.io_utils import UnsupportedEncodingError, read_source, write_source
 
@@ -17,7 +18,7 @@ NEW = "def b():\n    return 'café'\n"
 def _fastedit(folder, *arguments, content=None):
     return subprocess.run(
         [sys.executable, "-m", "fastedit", *arguments], cwd=folder, input=content, capture_output=True, text=True,
-        encoding="utf-8", env={**os.environ, "PYTHONIOENCODING": "utf-8"}, timeout=300, check=False,
+        encoding="utf-8", env={**os.environ, "PYTHONIOENCODING": "utf-8"}, timeout=ENOUGH_TIME, check=False,
     )
 
 

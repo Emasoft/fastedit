@@ -6,6 +6,7 @@ import shutil
 import subprocess
 
 import pytest
+from time_limit import ENOUGH_TIME
 
 from fastedit import batch_refactor
 
@@ -14,7 +15,7 @@ pytestmark = pytest.mark.skipif(shutil.which("tldr") is None, reason="needs tldr
 
 @pytest.fixture
 def root(tmp_path):
-    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True, timeout=60)
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True, timeout=ENOUGH_TIME)
     return tmp_path
 
 

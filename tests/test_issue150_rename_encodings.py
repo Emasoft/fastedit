@@ -11,6 +11,7 @@ from collections import defaultdict
 from types import SimpleNamespace
 
 import pytest
+from time_limit import ENOUGH_TIME
 
 from fastedit import batch_refactor
 from fastedit.inference.move_to_file import move_to_file
@@ -27,14 +28,14 @@ def root(tmp_path, monkeypatch):
     monkeypatch.setenv("FASTEDIT_BACKUP_DIR", str(tmp_path / "backups"))
     folder = tmp_path / "project"
     folder.mkdir()
-    subprocess.run(["git", "init", "-q", str(folder)], check=True, timeout=60)
+    subprocess.run(["git", "init", "-q", str(folder)], check=True, timeout=ENOUGH_TIME)
     return folder
 
 
 def _rename(way, path, new, *, everywhere=False, dry_run=False):
     if way == "command line":
         command = [sys.executable, "-m", "fastedit", "rename-all" if everywhere else "rename", str(path), "a", new, *(["--dry-run"] if dry_run else [])]
-        done = subprocess.run(command, capture_output=True, text=True, timeout=120, check=False)
+        done = subprocess.run(command, capture_output=True, text=True, timeout=ENOUGH_TIME, check=False)
         return done.stdout + done.stderr
     tools_ast = pytest.importorskip("fastedit.mcp.tools_ast")
     from fastedit.mcp.backup import BackupStore
@@ -110,7 +111,7 @@ def test_uses_in_a_file_with_old_mac_line_ends_are_found(root, first, encoding):
     (root / "u.py").write_bytes(user)
 
     def fastedit(*arguments):
-        done = subprocess.run([sys.executable, "-m", "fastedit", *map(str, arguments)], capture_output=True, text=True, timeout=120, check=False)
+        done = subprocess.run([sys.executable, "-m", "fastedit", *map(str, arguments)], capture_output=True, text=True, timeout=ENOUGH_TIME, check=False)
         return done.stdout + done.stderr
 
     assert "'a' has 2 reference(s) in 1 other file(s)" in fastedit("delete", root / "s.py", "a")
@@ -142,11 +143,11 @@ def test_delete_refuses_when_a_utf_16_file_has_the_name(root):
     (root / "s.py").write_text("def a():\n    return 1\n\n\ndef b():\n    return 2\n")
     (root / "w.py").write_bytes("from s import a\n".encode("utf-16"))
     command = [sys.executable, "-m", "fastedit", "delete", str(root / "s.py"), "a"]
-    refused = subprocess.run(command, capture_output=True, text=True, timeout=120, check=False)
+    refused = subprocess.run(command, capture_output=True, text=True, timeout=ENOUGH_TIME, check=False)
     assert refused.returncode != 0
     assert "it is UTF-16 text" in refused.stderr
     assert "def a" in (root / "s.py").read_text()
-    subprocess.run([*command, "--force"], capture_output=True, timeout=120, check=True)
+    subprocess.run([*command, "--force"], capture_output=True, timeout=ENOUGH_TIME, check=True)
     assert "def a" not in (root / "s.py").read_text()
 
 

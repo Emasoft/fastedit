@@ -7,6 +7,7 @@ import subprocess
 import sys
 
 import pytest
+from time_limit import ENOUGH_TIME
 
 from fastedit.inference.chunked_merge import (
     BatchEdit,
@@ -52,7 +53,7 @@ def _batch(path, target, snippet):
 
 def _command(*args, snippet=""):
     done = subprocess.run(
-        [sys.executable, "-m", "fastedit", *args], input=snippet.encode(), capture_output=True, timeout=120, check=False,
+        [sys.executable, "-m", "fastedit", *args], input=snippet.encode(), capture_output=True, timeout=ENOUGH_TIME, check=False,
     )
     assert done.returncode == 0, done.stderr
 

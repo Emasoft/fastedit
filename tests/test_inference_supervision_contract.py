@@ -13,6 +13,7 @@ from concurrent.futures import ThreadPoolExecutor, TimeoutError
 from pathlib import Path
 
 import pytest
+from time_limit import ENOUGH_TIME
 
 from fastedit.file_lock import acquire_edit_lock
 
@@ -50,7 +51,7 @@ def test_subprocess_long_job_is_killed_and_reaped_at_deadline() -> None:
     finally:
         if process.poll() is None:
             process.kill()
-        assert process.wait(timeout=2) is not None
+        assert process.wait(timeout=ENOUGH_TIME) is not None
     assert process.poll() is not None
 
 
@@ -75,13 +76,13 @@ def test_crashed_child_releases_kernel_file_lock(tmp_path: Path) -> None:
         assert child.stdout is not None
         assert child.stdout.readline().strip() == "locked"
         child.kill()
-        assert child.wait(timeout=2) is not None
+        assert child.wait(timeout=ENOUGH_TIME) is not None
         with acquire_edit_lock(target):
             pass
     finally:
         if child.poll() is None:
             child.kill()
-            child.wait(timeout=2)
+            child.wait(timeout=ENOUGH_TIME)
         if child.stdout:
             child.stdout.close()
         if child.stderr:

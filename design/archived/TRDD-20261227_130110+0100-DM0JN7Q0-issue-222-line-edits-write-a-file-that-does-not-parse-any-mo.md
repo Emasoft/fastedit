@@ -1,10 +1,10 @@
 ---
 trdd-id: DM0JN7Q0
 title: Issue 222 line edits write a file that does not parse any more
-column: todo
-status: tasked
+column: complete
+status: archived
 created: 2026-12-27T13:01:10+0100
-updated: 2026-12-27T20:26:29+0100
+updated: 2026-12-27T21:10:47+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix
@@ -31,11 +31,13 @@ GitHub issue Emasoft/fastedit#222.
 
 ## Acceptance
 
-- [ ] The six cases of the issue give the same answer for the same change.
-- [ ] A file that did not parse before can still be edited.
-- [ ] A test fails on the code before the change and passes after it.
-- [ ] The full suite is green and the issue is closed by a pull request.
+- [x] The six cases of the issue give the same answer for the same change.
+- [x] A file that did not parse before can still be edited.
+- [x] A test fails on the code before the change and passes after it.
+- [x] The full suite is green and the issue is closed by a pull request.
 
 ## Approval log
 
 - 2026-12-27T13:01:10+0100 — MANDATE issued by main-agent@fastedit (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
+- 2026-12-27 — Result: merged with pull request 226 (1998c08). Full suite on 26df68b: 6,371 passed, 0 failed. The examples were checked on main.
+- 2026-12-27T21:10:47+0100 — COMPLETE by main-agent@fastedit. Merged with pull request 226, full suite green, examples checked on main.

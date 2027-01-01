@@ -10,6 +10,7 @@ from collections import defaultdict
 from types import SimpleNamespace
 
 import pytest
+from time_limit import ENOUGH_TIME
 
 from fastedit.inference.chunked_merge import chunked_merge
 from fastedit.inference.symbols import BatchEdit, batch_chunked_merge
@@ -67,7 +68,7 @@ def test_the_command_line(tmp_path, monkeypatch, case):
         path.write_text(source)
         done = subprocess.run(
             [sys.executable, "-m", "fastedit", *(str(path) if arg == "FILE" else arg for arg in args)],
-            capture_output=True, text=True, timeout=120, check=False,
+            capture_output=True, text=True, timeout=ENOUGH_TIME, check=False,
         )
         assert done.returncode == 0, done.stderr
         assert path.read_text() == source.replace(old, new), args[0]
@@ -122,7 +123,7 @@ def test_the_command_line_does_not_count_the_lines_of_a_new_symbol(tmp_path, mon
     path.write_text(source)
     done = subprocess.run(
         [sys.executable, "-m", "fastedit", "edit", str(path), "--replace", target, "--snippet", snippet],
-        capture_output=True, text=True, timeout=120, check=False,
+        capture_output=True, text=True, timeout=ENOUGH_TIME, check=False,
     )
     assert (done.returncode, path.read_text()) == (1, source), done.stderr
 

@@ -49,6 +49,7 @@ import subprocess
 import sys
 
 import pytest
+from time_limit import ENOUGH_TIME
 
 from fastedit.data_gen import ast_analyzer
 from fastedit.data_gen.ast_analyzer import (
@@ -594,7 +595,7 @@ def test_language_pack_is_not_imported_at_module_import():
     )
     result = subprocess.run(
         [sys.executable, "-c", code],
-        capture_output=True, text=True, timeout=120, check=False,
+        capture_output=True, text=True, timeout=ENOUGH_TIME, check=False,
     )
     assert result.returncode == 0, result.stderr
     leaked = [
@@ -739,16 +740,12 @@ def test_markdown_grammar_is_structurally_lenient():
         assert diags.errors == []
 
 
-def test_default_install_leaves_unwired_extensions_undetected():
-    """Extensions whose grammar is an EXTRA dependency (or has no wheel at
-    all) stay None: detect_language() promises resolution on a DEFAULT
-    install, so it never advertises a language the default install cannot
-    honor. These are honest plain-text paths — the languages still resolve
-    via get_language() when the all-grammars extra is installed."""
-    for filename in ("main.scala", "init.lua", "script.pl", "app.jl",
-                     "main.zig", "page.svelte", "schema.graphql", "infra.hcl",
-                     "Makefile.mk", "default.nix", "notes.tex", "cfg.ini",
-                     "app.vue"):
+def test_extensions_of_no_supported_wheel_stay_undetected():
+    """Extensions whose language has no wheel of its own in the all-grammars
+    extra stay None. These are honest plain-text paths — the languages of the
+    grammar pack still resolve via get_language(). The languages with a wheel
+    are detected when it is installed (issue #198)."""
+    for filename in ("notes.tex", "cfg.ini", "app.vue"):
         assert detect_language(filename) is None, filename
 
 

@@ -29,6 +29,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+from time_limit import ENOUGH_TIME
 
 from fastedit.inference.chunked_merge import (
     _snippet_splice_covers_deleted_lines,
@@ -150,7 +151,7 @@ def run_cli(*args: str, env_extra: dict | None = None):
         env.update(env_extra)
     return subprocess.run(
         [sys.executable, "-m", "fastedit", *args],
-        capture_output=True, text=True, timeout=30, env=env, check=False,
+        capture_output=True, text=True, timeout=ENOUGH_TIME, env=env, check=False,
     )
 
 

@@ -6,6 +6,7 @@ import subprocess
 import sys
 
 import pytest
+from time_limit import ENOUGH_TIME
 
 from fastedit.inference.chunked_merge import chunked_merge
 from fastedit.inference.symbols import BatchEdit, batch_chunked_merge
@@ -44,7 +45,7 @@ def test_the_command_line(tmp_path, monkeypatch):
     path.write_text(source)
     done = subprocess.run(
         [sys.executable, "-m", "fastedit", "edit", str(path), "--replace", "a", "--snippet", source + "  user: 4\n"],
-        capture_output=True, text=True, timeout=120, check=False,
+        capture_output=True, text=True, timeout=ENOUGH_TIME, check=False,
     )
     assert done.returncode == 0, done.stderr
     assert "content-faithfulness" not in done.stderr

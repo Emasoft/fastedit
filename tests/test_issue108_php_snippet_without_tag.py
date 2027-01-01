@@ -7,6 +7,7 @@ import subprocess
 import sys
 
 import pytest
+from time_limit import ENOUGH_TIME
 
 from fastedit.data_gen.ast_analyzer import parse_diagnostics
 from fastedit.inference.ast_utils import get_ast_map_from_source
@@ -67,7 +68,7 @@ def test_the_command_line(tmp_path, monkeypatch, case):
     ):
         path.write_text(source)
         done = subprocess.run(
-            [sys.executable, "-m", "fastedit", *args], capture_output=True, text=True, timeout=120, check=False,
+            [sys.executable, "-m", "fastedit", *args], capture_output=True, text=True, timeout=ENOUGH_TIME, check=False,
         )
         assert done.returncode == 0, done.stderr
         assert path.read_text() == expected, args[0]
@@ -97,7 +98,7 @@ def test_the_command_line_refuses_a_second_function(tmp_path, monkeypatch, name,
     path.write_text(source)
     done = subprocess.run(
         [sys.executable, "-m", "fastedit", "edit", str(path), "--replace", "go", "--snippet", snippet],
-        capture_output=True, text=True, timeout=120, check=False,
+        capture_output=True, text=True, timeout=ENOUGH_TIME, check=False,
     )
     assert done.returncode == 1, done.stderr
     assert "'other'" in done.stderr
@@ -132,7 +133,7 @@ def test_the_command_line_names_a_fault_in_the_snippet(tmp_path, monkeypatch):
     path.write_text(FUNCTION)
     done = subprocess.run(
         [sys.executable, "-m", "fastedit", "edit", str(path), "--replace", "go", "--snippet", "function go($h) {\n    one($h;\n}\n"],
-        capture_output=True, text=True, timeout=120, check=False,
+        capture_output=True, text=True, timeout=ENOUGH_TIME, check=False,
     )
     assert done.returncode == 1
     assert "is not valid php" in done.stderr

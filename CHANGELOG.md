@@ -5,6 +5,21 @@ All notable changes to FastEdit are documented in this file. Format: [Keep a Cha
 ## Unreleased
 
 ### Fixed
+- **Scala, Lua, GraphQL, Perl, Terraform, Zig, Nix, Julia, Make and Svelte files (#198):** they were edited as text, although their grammars are in the `all-grammars` extra. Replacing a Scala or Lua function with a comment above it wrote the old and the new lines, with exit code 0, and an edit that breaks the syntax was written. With the extra they are edited like the other languages now (`.scala`, `.sc`, `.sbt`, `.lua`, `.graphql`, `.graphqls`, `.gql`, `.pl`, `.pm`, `.tf`, `.tfvars`, `.hcl`, `.zig`, `.nix`, `.jl`, `Makefile`, `GNUmakefile`, `.mk`, `.mak`, `.svelte`). Without it nothing changes, but the answer says that the syntax was not checked and names the extra.
+  - **Also refused now:** an edit that breaks the syntax of such a file. A GraphQL type and a Make rule can be replaced, deleted and moved by their name; they were refused, because their end was not known.
+  - **What has a name there:**
+    - Perl: subs and methods. No packages and no subs without a name.
+    - Terraform: the outer blocks, as `aws_vpc.main`, `data.aws_ami.x`, `variable.name` or `locals`.
+    - Zig: functions, and types that a constant names (`const S = struct`). No other constants and no tests.
+    - Nix: the outermost attributes with their whole path (`services.nginx`), and the names in a `let` above them.
+    - Julia: functions, also `f(x) = 1` and `Base.show`, macros (`@m`) and types. The text right above a function goes with it. A new text in the snippet takes its place. Where one name is defined for several types of arguments, the message asks for lines.
+    - Make: rules with one target.
+    - Svelte: nothing. Only the syntax is checked, because the functions stand in a text of another language.
+  - Some of these grammars misread valid code. A Perl sub, a Zig function, a Julia type or a Make rule whose end is doubtful for that reason is refused by its name, and the message asks for lines. So is a Make rule with a conditional right below it.
+- **A Markdown heading inside of a list item (#198):** the section reached into the line of the next heading there, and `delete` took that heading too.
+- **Scala without the `all-grammars` extra (#230):** `delete` and `--replace` took the first line of the next definition with a function without braces, or the closing brace of the object, with exit code 0. The ends come from `tldr` there, and an end that cannot be right is not used any more: the message asks for lines.
+- **`--after` in a file without a grammar (#228):** it said that the symbol does not exist, for example in an OCaml file, although `delete` and `--replace` find it. The new lines go below the symbol now, also in a batch and with the MCP tools. When the end of the symbol is not known, the message says so.
+- **A failure of `tldr` on a busy machine (#229):** an edit was refused when the supervisor of `tldr` failed once. fastedit asks up to three more times now.
 - **Refused writes (#218, #223):** a new character that the encoding of the file lacks, a changed coding line, and a file that another program changed at the same time ended in a Python traceback in `edit`, `batch-edit`, `multi-edit` or `create`. They end in one line that starts with `Error:` now.
   - `multi-edit` wrote the files before the one that cannot be written, and `move-to-file` could stop after the target file, so that the function stood in both files. Both check every file before they write the first one.
 - **A class or block without a statement (#217):** `move-to-file` took the only method out of a Python class, and the source file did not load any more, with exit code 0. The move is refused now, as `delete` and `move` refuse it.

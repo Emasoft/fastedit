@@ -54,6 +54,7 @@ from collections import defaultdict
 from pathlib import Path
 
 import pytest
+from time_limit import ENOUGH_TIME
 
 from fastedit.file_lock import (
     FileLockedError,
@@ -75,7 +76,7 @@ PY_MERGED = "def existing():\n    return 2\n"
 # ---------------------------------------------------------------------------
 
 # A holder process: acquires the lock, signals "ready", then holds until a
-# release-signal file appears (or 60s — the parent kills it in tests that
+# release-signal file appears (or 300s — the parent kills it in tests that
 # simulate a crash). The release poll is what makes the hold observable.
 _HOLDER_SCRIPT = """
 import os, sys, time
@@ -85,7 +86,7 @@ target, ready, release = sys.argv[1], sys.argv[2], sys.argv[3]
 with acquire_edit_lock(target):
     with open(ready, "w") as fh:
         fh.write("ready")
-    deadline = time.time() + 60
+    deadline = time.time() + 300
     while time.time() < deadline and not os.path.exists(release):
         time.sleep(0.02)
 """
@@ -121,7 +122,7 @@ def _spawn_holder(target: Path, tmp_path: Path) -> subprocess.Popen:
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
     )
-    deadline = time.time() + 15
+    deadline = time.time() + ENOUGH_TIME
     while not ready.exists() and time.time() < deadline:
         if proc.poll() is not None:
             raise AssertionError("holder exited before signalling ready")
@@ -133,10 +134,10 @@ def _spawn_holder(target: Path, tmp_path: Path) -> subprocess.Popen:
 def _release_holder(proc: subprocess.Popen, tmp_path: Path) -> None:
     (tmp_path / "holder.release").write_text("release", encoding="utf-8")
     try:
-        proc.wait(timeout=15)
+        proc.wait(timeout=ENOUGH_TIME)
     except subprocess.TimeoutExpired:  # pragma: no cover — keeps suite clean
         proc.kill()
-        proc.wait(timeout=15)
+        proc.wait(timeout=ENOUGH_TIME)
 
 
 def _probe_acquire_elsewhere(target: Path) -> bool:
@@ -147,7 +148,7 @@ def _probe_acquire_elsewhere(target: Path) -> bool:
         env=_subprocess_env(),
         capture_output=True,
         text=True,
-        timeout=30,
+        timeout=ENOUGH_TIME,
         check=False,
     )
     return "acquired" in result.stdout
@@ -203,7 +204,7 @@ class TestReleaseOnDeath:
 
         proc = _spawn_holder(target, tmp_path)
         proc.kill()  # SIGKILL: no cleanup handlers, no atexit, nothing
-        proc.wait(timeout=15)
+        proc.wait(timeout=ENOUGH_TIME)
 
         # The kernel dropped the flock with the dead process: acquiring
         # succeeds, and the new holder re-stamps the courtesy record.

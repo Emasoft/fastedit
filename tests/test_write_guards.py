@@ -41,6 +41,7 @@ from collections import defaultdict
 from pathlib import Path
 
 import pytest
+from time_limit import ENOUGH_TIME
 
 from fastedit.inference.ast_utils import ChunkedMergeResult
 from fastedit.io_utils import read_source
@@ -403,7 +404,7 @@ def run_cli(*args: str) -> subprocess.CompletedProcess:
         cwd=str(PROJECT_ROOT),
         capture_output=True,
         text=True,
-        timeout=30,
+        timeout=ENOUGH_TIME,
         check=False,  # the return code IS the assertion target
         env=env,
     )

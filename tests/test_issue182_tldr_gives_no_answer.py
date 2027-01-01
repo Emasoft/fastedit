@@ -16,6 +16,7 @@ import time
 from pathlib import Path
 
 import pytest
+from time_limit import ENOUGH_TIME
 
 from fastedit import tldr_process
 from fastedit.inference.chunked_merge import chunked_merge
@@ -64,7 +65,7 @@ def test_a_file_that_tldr_does_not_know_has_no_symbols(properties, monkeypatch):
 def test_the_command_line_without_tldr(properties, tmp_path):
     environment = dict(os.environ, PATH=str(tmp_path), FASTEDIT_BACKUP_DIR=str(tmp_path / "backups"))
     for arguments in (["edit", str(properties), "--replace", "A", "--snippet", "A=9"], ["delete", str(properties), "A", "--force"]):
-        done = subprocess.run([sys.executable, "-m", "fastedit", *arguments], capture_output=True, text=True, timeout=120, check=False, env=environment)
+        done = subprocess.run([sys.executable, "-m", "fastedit", *arguments], capture_output=True, text=True, timeout=ENOUGH_TIME, check=False, env=environment)
         assert done.returncode == 1
         assert "`tldr` is not installed" in done.stderr
         assert "not found" not in done.stderr
@@ -110,7 +111,7 @@ def test_a_busy_tldr_is_asked_again(properties, busy_twice, arguments, text):
     code = properties.with_name("a.py")
     code.write_text("def old():\n    return 1\n\n\nold()\n")
     done = subprocess.run(
-        [sys.executable, "-m", "fastedit", *arguments], cwd=properties.parent, capture_output=True, text=True, timeout=300, check=False,
+        [sys.executable, "-m", "fastedit", *arguments], cwd=properties.parent, capture_output=True, text=True, timeout=ENOUGH_TIME, check=False,
     )
     assert done.returncode == 0, done.stderr
     assert "busy" not in done.stderr
@@ -176,11 +177,11 @@ def test_ctrl_c_ends_the_wait_without_a_traceback(properties, tmp_path):
         [sys.executable, "-c", start, "edit", str(properties), "--replace", "A", "--snippet", "A=9"],
         env=environment, stderr=subprocess.PIPE, text=True, start_new_session=True,
     )
-    end = time.monotonic() + 60
+    end = time.monotonic() + ENOUGH_TIME
     while not (tmp_path / "started").exists() and time.monotonic() < end:
         time.sleep(0.05)
     os.killpg(waiting.pid, signal.SIGINT)
-    _out, err = waiting.communicate(timeout=60)
+    _out, err = waiting.communicate(timeout=ENOUGH_TIME)
     assert waiting.returncode == 130
     assert "stopped while it waited for tldr" in err
     assert "Traceback" not in err
@@ -216,18 +217,18 @@ def test_a_wait_ends_with_its_block_and_later_ones_do_not(monkeypatch):
 
     async def session():
         with tldr_process.waits_end_here():
-            waiting = asyncio.create_task(asyncio.to_thread(tldr_process.run_tldr, "structure", "a.py"))
+            waiting = asyncio.create_task(asyncio.to_thread(tldr_process.run_tldr, "structure", str(2 * ENOUGH_TIME)))
             await asyncio.sleep(0.5)
         with pytest.raises(tldr_process.WaitStopped):
             await waiting
         answers.append(await asyncio.to_thread(tldr_process.run_tldr, "short"))
 
-    code = "import sys, time; time.sleep(60 if sys.argv[1] == 'structure' else 0); print('answer')"
+    code = "import sys, time; time.sleep(int(sys.argv[2]) if sys.argv[1] == 'structure' else 0); print('answer')"
     real = subprocess.Popen
     monkeypatch.setattr(tldr_process.subprocess, "Popen", lambda command, **options: real([sys.executable, "-c", code, *command[1:]], **options))
     began = time.monotonic()
     asyncio.run(session())
-    assert time.monotonic() - began < 30
+    assert time.monotonic() - began < ENOUGH_TIME
     assert [answer.stdout for answer in [*answers, tldr_process.run_tldr("short")]] == ["answer\n"] * 2
 
 
@@ -255,13 +256,14 @@ def test_the_server_ends_with_its_client_while_tldr_does_not_answer(tmp_path):
         ):
             server.stdin.write(json.dumps({"jsonrpc": "2.0", **message}) + "\n")
             server.stdin.flush()
-        end = time.monotonic() + 60
-        while not (tmp_path / "started").exists() and time.monotonic() < end:
+        end = time.monotonic() + ENOUGH_TIME
+        started = tmp_path / "started"  # the shell makes the file first and writes the number a moment later
+        while not (started.exists() and started.read_text().strip()) and time.monotonic() < end:
             time.sleep(0.05)
         server.stdin.close()
-        server.wait(timeout=30)
+        server.wait(timeout=ENOUGH_TIME)
         with pytest.raises(ProcessLookupError):
-            os.kill(int((tmp_path / "started").read_text()), 0)
+            os.kill(int(started.read_text()), 0)
     finally:
         server.kill()
 

@@ -7,6 +7,7 @@ import sys
 from types import SimpleNamespace
 
 import pytest
+from time_limit import ENOUGH_TIME
 
 from fastedit.inference import chunked_merge as chunked_merge_module
 from fastedit.inference.ast_utils import ChunkedMergeResult, batch_edit_key_error
@@ -39,7 +40,7 @@ def test_batch_edit_with_unknown_key_writes_nothing(tmp_path):
     edits = json.dumps([{"lines": "1:1", "snippet": "a = f(10)"}])
     run = subprocess.run(
         [sys.executable, "-m", "fastedit.cli", "batch-edit", str(target), "--edits", edits],
-        capture_output=True, text=True, timeout=60, check=False,
+        capture_output=True, text=True, timeout=ENOUGH_TIME, check=False,
     )
     assert run.returncode == 1
     assert "unknown key(s): lines" in run.stderr

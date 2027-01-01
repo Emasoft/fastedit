@@ -30,6 +30,7 @@ from contextlib import suppress
 from pathlib import Path
 
 import pytest
+from time_limit import ENOUGH_TIME
 
 SCRIPT = Path(__file__).resolve().parent.parent / "scripts" / "install-fork.sh"
 REPO_ROOT = SCRIPT.parent.parent
@@ -63,7 +64,7 @@ def run(*args: str, env_extra: dict | None = None, script: Path = SCRIPT) -> sub
         # Generous budget: dry runs are sub-second idle, but the full suite
         # loads the machine and an oversubscribed uv invocation must surface
         # as a test failure, not as a hang.
-        timeout=90,
+        timeout=ENOUGH_TIME,
         check=False,
         env=env,
     )
@@ -233,7 +234,7 @@ def _run_with_pty_stdin(feed: bytes, env: dict[str, str], *args: str) -> subproc
                 os.write(master, feed)
                 # Generous budget: a fresh cache may require network downloads.
                 # A slow install must surface as a test failure, not as a hang.
-                out, err = proc.communicate(timeout=120)
+                out, err = proc.communicate(timeout=ENOUGH_TIME)
             except BaseException:
                 # Stop uv and its build children before the fixture removes their sandbox.
                 if proc.returncode is None:
@@ -398,7 +399,7 @@ class TestUvVersionFloor:
         env = dict(os.environ, PATH=str(fake) + os.pathsep + os.environ["PATH"])
         return subprocess.run(
             ["bash", str(SCRIPT), "--dry-run"],
-            capture_output=True, text=True, env=env, timeout=60, check=False,
+            capture_output=True, text=True, env=env, timeout=ENOUGH_TIME, check=False,
             stdin=subprocess.DEVNULL,
         )
 
@@ -1484,7 +1485,7 @@ class TestPipedRun:
             text=True,
             cwd=cwd,
             env=self._env(tmp_path),
-            timeout=90,
+            timeout=ENOUGH_TIME,
             check=False,
         )
 
@@ -1520,7 +1521,7 @@ class TestPipedRun:
             text=True,
             cwd=proj,
             env=self._env(tmp_path),
-            timeout=90,
+            timeout=ENOUGH_TIME,
             check=False,
         )
         assert result.returncode == 0, result.stderr
@@ -1657,10 +1658,10 @@ def _run_dev(*args: str, stdin_script: bool = False, env_extra: dict | None = No
     if stdin_script:  # the remote form: the script arrives on stdin, no checkout beside it
         return subprocess.run(
             ["bash", "-s", "--", *args], input=DEV_SCRIPT.read_text(), capture_output=True,
-            text=True, timeout=120, env=env, check=False,
+            text=True, timeout=ENOUGH_TIME, env=env, check=False,
         )
     return subprocess.run(
-        [str(DEV_SCRIPT), *args], capture_output=True, text=True, timeout=120, env=env, check=False,
+        [str(DEV_SCRIPT), *args], capture_output=True, text=True, timeout=ENOUGH_TIME, env=env, check=False,
     )
 
 

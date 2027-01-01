@@ -6,6 +6,7 @@ import subprocess
 import sys
 
 import pytest
+from time_limit import ENOUGH_TIME
 
 from fastedit.inference.ast_utils import get_ast_map_from_source
 from fastedit.inference.chunked_merge import (
@@ -28,7 +29,7 @@ def _command(tmp_path, original, snippet, language, suffix):
     path.write_text(original, encoding="utf-8")
     done = subprocess.run(
         [sys.executable, "-m", "fastedit", "edit", str(path), "--replace", "C", "--snippet", "-"],
-        input=snippet, capture_output=True, text=True, timeout=120, check=False,
+        input=snippet, capture_output=True, text=True, timeout=ENOUGH_TIME, check=False,
     )
     written = path.read_text(encoding="utf-8")
     if done.returncode:
@@ -224,7 +225,7 @@ def test_the_refusal_of_a_snippet_with_a_method_names_the_member(tmp_path):
     path.write_text(original, encoding="utf-8")
     done = subprocess.run(
         [sys.executable, "-m", "fastedit", "edit", str(path), "--replace", "C.a", "--snippet", "-"],
-        input="def a(self):\n    return 9\n", capture_output=True, text=True, timeout=120, check=False,
+        input="def a(self):\n    return 9\n", capture_output=True, text=True, timeout=ENOUGH_TIME, check=False,
     )
     assert done.returncode == 0, done.stderr
     assert path.read_text(encoding="utf-8") == original.replace("return 1", "return 9")

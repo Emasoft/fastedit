@@ -3,6 +3,7 @@ import subprocess
 import sys
 
 import pytest
+from time_limit import ENOUGH_TIME
 
 from fastedit.inference.ast_utils import get_ast_map_from_source
 
@@ -14,7 +15,7 @@ def _run(tmp_path, source, *arguments):
     (tmp_path / "a.rs").write_text(source)
     done = subprocess.run(
         [sys.executable, "-m", "fastedit", arguments[0], "a.rs", *arguments[1:]],
-        cwd=tmp_path, capture_output=True, text=True, timeout=300, check=False,
+        cwd=tmp_path, capture_output=True, text=True, timeout=ENOUGH_TIME, check=False,
     )
     return done.returncode, (tmp_path / "a.rs").read_text(), done.stderr
 
@@ -43,6 +44,15 @@ def test_the_type_alone_is_still_the_struct(tmp_path):
 
 def test_one_name_in_two_impls_is_refused(tmp_path):
     source = STRUCT + "impl C<u8> {\n    fn a(&self) {}\n}\n\nimpl C<u16> {\n    fn a(&self) {}\n}\n"
+    code, text, err = _run(tmp_path, source, "delete", "C.a", "--force")
+    assert (code, text) == (1, source)
+    assert "'C.a' is ambiguous" in err
+
+
+@pytest.mark.parametrize("heads", [("impl C", "impl C<u16>"), ("impl C<u16>", "impl C")])
+def test_one_name_in_an_impl_with_and_without_parameters_is_refused(tmp_path, heads):
+    """Only the first of these is a symbol itself; the method of the other one must still count."""
+    source = "struct C<T = u8>(T);\n\n" + "\n".join(f"{head} {{\n    fn a(&self) {{}}\n}}\n" for head in heads)
     code, text, err = _run(tmp_path, source, "delete", "C.a", "--force")
     assert (code, text) == (1, source)
     assert "'C.a' is ambiguous" in err

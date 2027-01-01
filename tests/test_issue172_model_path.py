@@ -7,6 +7,7 @@ import subprocess
 import sys
 
 import pytest
+from time_limit import ENOUGH_TIME
 
 from fastedit import model_download
 from fastedit.model_server import ModelRequestError, SharedEngine
@@ -57,7 +58,7 @@ def test_the_command_line_names_the_folder(tmp_path, way):
 
     def edit(*arguments):
         command = [sys.executable, "-m", "fastedit", "edit", str(path), *arguments, *option]
-        return subprocess.run(command, capture_output=True, text=True, timeout=120, env=env, check=False)
+        return subprocess.run(command, capture_output=True, text=True, timeout=ENOUGH_TIME, env=env, check=False)
 
     refused = edit("--snippet", NEEDS_MODEL)
     assert refused.returncode == 1
@@ -72,7 +73,7 @@ def test_the_command_line_names_the_folder(tmp_path, way):
 def test_pull_refuses_a_missing_folder(tmp_path):
     """It downloads nothing there, so it must not say that the model is ready."""
     env = {**os.environ, "FASTEDIT_MODEL_PATH": str(tmp_path / "wrong")}
-    done = subprocess.run([sys.executable, "-m", "fastedit", "pull", "--model", "mlx-8bit"], capture_output=True, text=True, timeout=120, env=env, check=False)
+    done = subprocess.run([sys.executable, "-m", "fastedit", "pull", "--model", "mlx-8bit"], capture_output=True, text=True, timeout=ENOUGH_TIME, env=env, check=False)
     assert done.returncode == 1
     assert "FASTEDIT_MODEL_PATH" in done.stderr
     assert "wrong" in done.stderr

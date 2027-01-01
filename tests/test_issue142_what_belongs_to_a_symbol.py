@@ -12,6 +12,7 @@ import subprocess
 import sys
 
 import pytest
+from time_limit import ENOUGH_TIME
 
 from fastedit.inference.ast_utils import get_ast_map_from_source
 from fastedit.inference.chunked_merge import chunked_merge
@@ -130,7 +131,7 @@ def test_a_method_does_not_take_the_template_line_of_its_class(tmp_path):
 def test_move_to_file_takes_it_along(tmp_path):
     from fastedit.inference.move_to_file import move_to_file
 
-    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True, timeout=60)
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True, timeout=ENOUGH_TIME)
     source, target = tmp_path / "s.rs", tmp_path / "t.rs"
     source.write_text("//! crate\n\nfn a() {}\n\n/// about b\n#[inline]\nfn b() {}\n\nfn c() {}\n")
     target.write_text("fn x() {}\n")
@@ -230,7 +231,7 @@ def test_the_command_line_names_the_lines(tmp_path, monkeypatch):
     path = _file(tmp_path, "rs", before + above + symbol + after)
 
     def fastedit(*arguments):
-        return subprocess.run([sys.executable, "-m", "fastedit", *arguments], capture_output=True, text=True, timeout=120, check=True).stdout
+        return subprocess.run([sys.executable, "-m", "fastedit", *arguments], capture_output=True, text=True, timeout=ENOUGH_TIME, check=True).stdout
 
     assert "The comment or attribute right above it (lines 3-5) went with it." in fastedit("move", path, "b", "--after", "c")
     assert "right above it (lines 5-7) went with it." in fastedit("delete", path, "b", "--force")

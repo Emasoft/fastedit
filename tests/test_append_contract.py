@@ -6,6 +6,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from time_limit import ENOUGH_TIME
 
 
 @pytest.mark.parametrize(
@@ -43,7 +44,7 @@ def test_boundary_cli_preserves_exact_file_bytes(
         env=env,
         capture_output=True,
         text=True,
-        timeout=30,
+        timeout=ENOUGH_TIME,
         check=False,
     )
 

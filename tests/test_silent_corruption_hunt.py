@@ -10,6 +10,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from time_limit import ENOUGH_TIME
+
 FASTEDIT = [sys.executable, "-m", "fastedit"]
 FIXTURE_NAME = "mod." + "py"
 
@@ -17,7 +19,7 @@ FIXTURE_NAME = "mod." + "py"
 def _run(args: list[str], cwd: Path) -> subprocess.CompletedProcess:
     # ubs:ignore -- a fixed program and a list of arguments, no shell
     return subprocess.run(
-        FASTEDIT + args, cwd=cwd, capture_output=True, text=True, timeout=30, check=False
+        FASTEDIT + args, cwd=cwd, capture_output=True, text=True, timeout=ENOUGH_TIME, check=False
     )
 
 

@@ -45,6 +45,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from time_limit import ENOUGH_TIME
 
 from fastedit import cli as cli_module
 
@@ -126,7 +127,7 @@ def run_cli(*args: str) -> subprocess.CompletedProcess:
         [sys.executable, "-m", "fastedit", *args],
         capture_output=True,
         text=True,
-        timeout=60,
+        timeout=ENOUGH_TIME,
         env=env,
         check=False,
     )

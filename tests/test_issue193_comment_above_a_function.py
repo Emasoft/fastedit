@@ -6,6 +6,7 @@ import subprocess
 import sys
 
 import pytest
+from time_limit import ENOUGH_TIME
 
 from fastedit.inference.chunked_merge import chunked_merge
 
@@ -85,7 +86,7 @@ def test_the_command_line(tmp_path, monkeypatch, name, source, above):
     snippet = above + source.replace("old", "fresh")
     done = subprocess.run(
         [sys.executable, "-m", "fastedit", "edit", str(path), "--replace", "a", "--snippet", snippet, "--snippet-is-literal"],
-        capture_output=True, text=True, timeout=120, check=False,
+        capture_output=True, text=True, timeout=ENOUGH_TIME, check=False,
     )
     assert done.returncode == 0, done.stderr
     assert path.read_text() == snippet

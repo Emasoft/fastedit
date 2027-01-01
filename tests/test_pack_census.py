@@ -40,6 +40,7 @@ from collections import Counter
 
 import pack_census
 import pytest
+from time_limit import ENOUGH_TIME
 
 from fastedit.data_gen.ast_analyzer import EXTENSION_TO_LANGUAGE
 
@@ -213,13 +214,13 @@ def test_probe_harness_is_live_isolated_and_bounded(snapshot):
     of the cached snapshot: a core wheel language resolves ``ok`` via its
     direct wheel, and a name no wheel and no pack ships is classified
     ``unresolvable``/``grammar_unavailable``."""
-    live_python = pack_census._probe_one("python", probe_timeout=30)
+    live_python = pack_census._probe_one("python", probe_timeout=ENOUGH_TIME)
     assert live_python["status"] == "ok", live_python["detail"]
     assert live_python["served_by"] == "direct_wheel"
     assert live_python["status"] == snapshot["languages"]["python"]["status"]
 
     fake = "definitely_not_a_fastedit_language"
-    live_fake = pack_census._probe_one(fake, probe_timeout=30)
+    live_fake = pack_census._probe_one(fake, probe_timeout=ENOUGH_TIME)
     assert live_fake["status"] == "unresolvable", live_fake["detail"]
     assert live_fake["reason"] == "grammar_unavailable"
     assert live_fake["served_by"] == "language_pack"

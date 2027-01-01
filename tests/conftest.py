@@ -33,6 +33,7 @@ from llm_fixtures import real_engine  # noqa: F401 -- fixture discovery re-expor
 from test_stress_100mb_llm import (
     mcp_harness,  # noqa: F401 -- fixture discovery re-export
 )
+from time_limit import ENOUGH_TIME
 
 # ---------------------------------------------------------------------------
 # Packaged-skill auto-sync (runs at session start, before collection)
@@ -167,7 +168,7 @@ def _uv_tool_snapshot(uv: str, env: dict[str, str]):
             capture_output=True,
             text=True,
             check=True,
-            timeout=30,
+            timeout=ENOUGH_TIME,
         ).stdout
 
     def entry(file: Path):

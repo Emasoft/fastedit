@@ -8,6 +8,7 @@ import tracemalloc
 from pathlib import Path
 
 import pytest
+from time_limit import ENOUGH_TIME
 
 from fastedit.batch_manifest import iter_files, load_manifest
 
@@ -27,7 +28,7 @@ def _cli(tmp_path: Path):
     def run(*args: object, expected: int = 0):
         result = subprocess.run(
             [sys.executable, "-m", "fastedit", "job", *map(str, args)],
-            cwd=ROOT, env=env, capture_output=True, text=True, timeout=300, check=False,
+            cwd=ROOT, env=env, capture_output=True, text=True, timeout=ENOUGH_TIME, check=False,
         )
         assert result.returncode == expected, result.stdout + result.stderr
         if expected:

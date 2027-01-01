@@ -8,6 +8,7 @@ import subprocess
 import sys
 
 import pytest
+from time_limit import ENOUGH_TIME
 
 SOURCE = """describe('suite', () => {
   test('before', () => {
@@ -26,7 +27,7 @@ NEW_TEST = "  test('new', () => {\n    expect(2).toBe(2)\n  })\n"
 def _run(*args):
     return subprocess.run(
         [sys.executable, "-m", "fastedit", *args],
-        capture_output=True, text=True, timeout=60, check=False,
+        capture_output=True, text=True, timeout=ENOUGH_TIME, check=False,
     )
 
 

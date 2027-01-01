@@ -7,6 +7,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from time_limit import ENOUGH_TIME
+
 from fastedit.inference.snippet_analysis import _drop_nested_defs, _top_level_extras
 
 
@@ -65,7 +67,7 @@ def test_cli_replace_with_nested_function_is_written(tmp_path: Path):
     env["FASTEDIT_BACKUP_DIR"] = str(tmp_path / "backups")
     proc = subprocess.run(
         [sys.executable, "-m", "fastedit", "edit", str(f), "--replace", "outer", "--snippet", "-"],
-        input=snippet, capture_output=True, text=True, env=env, cwd=tmp_path, timeout=120, check=False,
+        input=snippet, capture_output=True, text=True, env=env, cwd=tmp_path, timeout=ENOUGH_TIME, check=False,
     )
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert "additional symbol" not in proc.stderr

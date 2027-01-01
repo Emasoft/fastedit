@@ -7,6 +7,7 @@ import subprocess
 import sys
 
 import pytest
+from time_limit import ENOUGH_TIME
 
 from fastedit.data_gen.ast_analyzer import analyze_file
 from fastedit.inference.ast_utils import get_ast_map_from_source
@@ -71,13 +72,13 @@ def test_delete_move_and_insert(tmp_path):
 def test_the_command_line(tmp_path, monkeypatch):
     for name in ("FASTEDIT_BACKUP_DIR", "FASTEDIT_HUB_DIR", "FASTEDIT_MODEL_PATH"):
         monkeypatch.setenv(name, str(tmp_path / name.lower()))
-    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True, timeout=60)
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True, timeout=ENOUGH_TIME)
     path, target = tmp_path / "f.c", tmp_path / "t.c"
     path.write_text(CODE)
     target.write_text("int x(void) {\n    return 2;\n}\n")
 
     def fastedit(*arguments):
-        return subprocess.run([sys.executable, "-m", "fastedit", *map(str, arguments)], capture_output=True, text=True, timeout=120, check=False)
+        return subprocess.run([sys.executable, "-m", "fastedit", *map(str, arguments)], capture_output=True, text=True, timeout=ENOUGH_TIME, check=False)
 
     done = fastedit("edit", path, "--replace", "make", "--snippet", MAKE.replace("fill", "init"))
     assert (done.returncode, path.read_text()) == (0, CODE.replace("fill", "init")), done.stderr

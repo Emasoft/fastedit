@@ -11,6 +11,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from time_limit import ENOUGH_TIME
 
 from fastedit.inference.move_to_file import move_to_file
 
@@ -27,7 +28,7 @@ def root(tmp_path, monkeypatch):
     monkeypatch.setenv("FASTEDIT_BACKUP_DIR", str(tmp_path / "backups"))
     folder = tmp_path / "project"
     folder.mkdir()
-    subprocess.run(["git", "init", "-q", str(folder)], check=True, timeout=60)
+    subprocess.run(["git", "init", "-q", str(folder)], check=True, timeout=ENOUGH_TIME)
     return folder
 
 
@@ -113,7 +114,7 @@ def test_the_answer_names_files_that_need_no_change_and_files_to_review(root, wa
         source, target = str(root / f"s.{ext}"), str(root / f"t.{ext}")
         if way == "command line":
             command = [sys.executable, "-m", "fastedit", "move-to-file", "a", source, target]
-            answers[ext] = subprocess.run(command, capture_output=True, text=True, timeout=120, check=True, cwd=root).stdout
+            answers[ext] = subprocess.run(command, capture_output=True, text=True, timeout=ENOUGH_TIME, check=True, cwd=root).stdout
             continue
         tools_ast = pytest.importorskip("fastedit.mcp.tools_ast")
         context = SimpleNamespace(request_context=SimpleNamespace(lifespan_context={"file_locks": defaultdict(asyncio.Lock)}))

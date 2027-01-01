@@ -7,6 +7,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from time_limit import ENOUGH_TIME
 
 from fastedit.inference.boundary_edit import edit_boundary
 from fastedit.mcp.backup import BackupStore
@@ -95,7 +96,7 @@ def test_large_append_cli(tmp_path: Path) -> None:
     env["FASTEDIT_LOCK_DIR"] = str(tmp_path / "locks")
     env["FASTEDIT_HUB_DIR"] = str(tmp_path / "hub")
     command = [sys.executable, "-m", "fastedit", "append", str(target), "--content", "inserted marker"]
-    subprocess.run(command, check=True, cwd=Path(__file__).parents[1], env=env, timeout=45)
+    subprocess.run(command, check=True, cwd=Path(__file__).parents[1], env=env, timeout=ENOUGH_TIME)
     _assert_edited_and_backed_up(
         target,
         original_hash,

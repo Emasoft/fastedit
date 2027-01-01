@@ -6,10 +6,11 @@ using tldr's structure and extract commands.
 
 from __future__ import annotations
 
+import functools
 import json
 import re
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from ..split_join import split_lines, split_lines_keepends
 from ..tldr_process import run_tldr, why_no_answer
@@ -35,6 +36,8 @@ class ASTNode:
     # What a definition without a *parent* belongs to: the type of a Go method, ``N.K`` of ``void N::K::go()``, a Rust
     # module, a namespace. "?" when that has no name. None for one at the top of the file (issues #143, #188).
     owner: str | None = None
+    # *parent* is no symbol but a word before the name, as in Terraform: ``aws_vpc`` of ``resource "aws_vpc" "main"``.
+    parent_is_label: bool = False
 
 
 @dataclass
@@ -208,6 +211,16 @@ def get_ast_map_from_source(
 
     source_bytes = source_code.encode("utf-8")
     root = tree.root_node
+    if language in _PIECES_NEED_THEIR_CONTAINER and root.has_error:
+        # A binding of Nix is no file. Read as one, it would give the names inside of it (issue #198).
+        prefix, suffix = _MEMBER_SNIPPET_CONTAINERS[language]
+        whole = prefix + source_code + suffix
+        if not parse_code(whole, language).root_node.has_error:
+            shift = prefix.count("\n")
+            return [
+                replace(n, line_start=n.line_start - shift, line_end=n.line_end - shift)
+                for n in get_ast_map_from_source(whole, file_path, language) or []
+            ]
 
     # Step D2 stress: the split-lines view the trailing-blank trim below
     # scans (one O(lines) pass, shared by every trimmed symbol span).
@@ -219,6 +232,8 @@ def get_ast_map_from_source(
 
     def _identifier_text(node) -> str:
         """Extract the name identifier for a definition node."""
+        if language in _NAME_FINDERS:
+            return _NAME_FINDERS[language](node, source_bytes)
         # Tree-sitter conventional `name` field — works for most.
         name_child = node.child_by_field_name("name")
         if name_child is not None:
@@ -271,7 +286,7 @@ def get_ast_map_from_source(
 
     def _add(
         name: str, kind: str, start: int, end: int, parent: str | None, node=None,
-        definition: tuple[str, int | None] = ("", None),
+        definition: tuple[str, int | None] = ("", None), doubtful: bool = False, labelled: bool = False,
     ) -> None:
         if not name or name == "<anonymous>":
             return
@@ -284,11 +299,31 @@ def get_ast_map_from_source(
             line_start=start, line_end=end,
             signature="", parent=parent,
             start_col=node.start_point[1] if node is not None else None,
-            end_col=(node.end_point[1] or None) if node is not None else None,
+            end_col=(node.end_point[1] or None) if node is not None and node.end_point[0] + 1 == end else None,
             word=definition[0],
             name_line=definition[1],
             owner=_owner_of(node) if parent is None and node is not None else None,
+            parent_is_label=labelled,
+            end_known=not doubtful and (node is None or language not in _MISREADS_VALID_CODE or not _is_misread(node, end)),
         ))
+
+    @functools.cache
+    def lines_of_the_file() -> list[bytes]:
+        return source_bytes.split(b"\n")  # once for all symbols (issue #233)
+
+    def _is_misread(node, end: int) -> bool:
+        """Whether the file has an error and the last line of *node* stands deeper than its first one, or one before it as far left.
+
+        A line that goes on with the first one, as `) {` does, does not count. A definition by `=` has no closing line, so its
+        last one can stand deeper.
+        """
+        if not root.has_error:
+            return False
+        first, *below = lines_of_the_file()[node.start_point[0]:end]
+        below = [line for line in below if line.strip()]
+        level = len(first) - len(first.lstrip())  # not where the node starts: `@inline function f()`
+        at_its_level = [len(line) - len(line.lstrip()) <= level and line.lstrip()[:1] not in b"){" for line in below]
+        return bool(below) and (any(at_its_level[:-1]) or not (at_its_level[-1] or node.type == "assignment"))
 
     def _line_end(node) -> int:
         """1-indexed last line of ``node`` (B3 end-point rule).
@@ -304,10 +339,23 @@ def get_ast_map_from_source(
         the end row itself.
         """
         end_row, end_col = node.end_point
+        # A Scala body without braces ends at the first word of the next definition: only blanks stand before its end on that
+        # row. Then the last part that belongs to the node counts, not a comment that stands as far left as the node (issue #198).
+        level = node.start_point[1]
+        while (end_col or not format_spec) and not source_bytes[node.end_byte - end_col:node.end_byte].strip():
+            inner = next((
+                c for c in reversed(node.children)
+                if source_bytes[c.start_byte:c.end_byte].strip() and not ("comment" in c.type and c.start_point[1] <= level)
+            ), None)
+            if inner is None:
+                break
+            node = inner
+            end_row, end_col = node.end_point
         return end_row if end_col == 0 else end_row + 1
 
     func_types = _FUNCTION_LIKE_NODE_TYPES.get(language, set())
     class_types = _CLASS_LIKE_NODE_TYPES.get(language, set())
+    named_types = _TYPES_NAMED_BY_A_CONSTANT.get(language, {})
     const_types = _CONST_LIKE_NODE_TYPES.get(language, set())
     format_spec = _FORMAT_SYMBOL_SPECS.get(language)
     call_spec = _CALL_SYMBOL_SPECS.get(language)
@@ -339,6 +387,10 @@ def get_ast_map_from_source(
                     trim_lines = split_lines(source_code)
                 while end > start and not trim_lines[end - 1].strip():
                     end -= 1
+            by_text = None
+            if format_spec.last_line_by_text:
+                trim_lines = trim_lines or split_lines(source_code)
+                by_text = format_spec.last_line_by_text(trim_lines, start)
             if format_spec.reaches_the_next:
                 if surroundings is None:
                     surroundings = Surroundings(source_code, language, root)
@@ -346,7 +398,8 @@ def get_ast_map_from_source(
             _add(
                 name,
                 format_spec.kind_by_node.get(nt, format_spec.kind),
-                start, end, parent_class,
+                start, end, format_spec.owner(node, source_bytes) if format_spec.owner else parent_class,
+                doubtful=by_text is not None and by_text != end, labelled=format_spec.owner is not None,
             )
             if format_spec.recurse:
                 for child in node.children:
@@ -429,7 +482,17 @@ def get_ast_map_from_source(
                 _walk(child, name or _extended_type(node) or parent_class or "")
             return
 
+        held = next((c for c in node.children if c.type in named_types[nt]), None) if nt in named_types else None
+        if held is not None:
+            name = _identifier_text(node)
+            _add(name, "class", node.start_point[0] + 1, _line_end(node), parent_class, node)
+            for child in held.children:
+                _walk(child, name)
+            return
+
         if nt in func_types:
+            if nt in _FUNCTION_NODE_TYPES_WITH_BODY.get(language, ()) and node.child_by_field_name("body") is None:
+                return
             name = _identifier_text(node)
             start = node.start_point[0] + 1
             end = _line_end(node)
@@ -561,6 +624,25 @@ _FUNCTION_LIKE_NODE_TYPES: dict[str, set[str]] = {
     # `replace=` anchor on real definitions.
     "lua": {"function_declaration", "function_definition"},
     "scala": {"function_definition"},
+    "perl": {"subroutine_declaration_statement", "method_declaration_statement"},
+    "zig": {"function_declaration"},
+    "julia": {"function_definition", "macro_definition", "assignment"},
+}
+
+# Languages whose grammar misreads some valid code, so that a definition can end far from its last line: 6 of 31,625 subs in
+# the Perl files of macOS, 1 of 16,268 symbols in the library of Zig, and 2 Julia types with a `const` field. The error can
+# stand far below the definition. When a file has one and the lines of a symbol look as if it ended elsewhere, it is refused
+# by its name, as one without a known end.
+_MISREADS_VALID_CODE = frozenset({"perl", "zig", "julia"})
+
+# Function-like node types that without a body only announce the function: `sub copy;` in Perl. The definition is the symbol.
+_FUNCTION_NODE_TYPES_WITH_BODY: dict[str, set[str]] = {
+    "perl": {"subroutine_declaration_statement", "method_declaration_statement"},
+}
+
+# Types without a name of their own, which the constant that holds them names: `const S = struct { ... };` in Zig.
+_TYPES_NAMED_BY_A_CONSTANT: dict[str, dict[str, frozenset[str]]] = {
+    "zig": {"variable_declaration": frozenset({"struct_declaration", "enum_declaration", "union_declaration", "opaque_declaration"})},
 }
 
 # Class-like tree-sitter node types per language.
@@ -593,6 +675,7 @@ _CLASS_LIKE_NODE_TYPES: dict[str, set[str]] = {
     "elixir": {"call"},
     # B3: scala objects/classes (all-grammars extra, sampled by goldens).
     "scala": {"object_definition", "class_definition", "trait_definition"},
+    "julia": {"struct_definition", "abstract_definition", "primitive_definition"},
 }
 
 # A class or object without a name, whose methods are no functions of the file: ``export default class { }``.
@@ -841,7 +924,10 @@ _MEMBER_SNIPPET_CONTAINERS: dict[str, tuple[str, str]] = {
     "javascript": (
         f"class {_MEMBER_SNIPPET_CONTAINER_NAME} {{\n", "}\n",
     ),
+    "nix": ("{\n", "}\n"),
 }
+# Languages where a part of a file that stands alone is always read in its container.
+_PIECES_NEED_THEIR_CONTAINER = frozenset({"nix"})
 
 
 # ---------------------------------------------------------------------------
@@ -1104,6 +1190,72 @@ def _test_record_name(node, language: str, source_bytes: bytes) -> str:
     return _node_text(name_node, source_bytes) if name_node is not None else ""
 
 
+def _julia_name(node, source_bytes: bytes) -> str:
+    """The name of a Julia definition, which has no field for it: ``f`` of ``f(x::T)::Int where T = 1``, ``Base.show``, ``@m``.
+
+    Empty for an assignment that defines no function, for a function without a name, as in ``(c::C)(x)``, and for
+    ``function f end``, which only announces the name.
+    """
+    called = node.type not in ("function_definition", "macro_definition", "assignment")
+    head = node.named_children[0] if node.named_children else None
+    while head is not None and head.type not in ("identifier", "field_expression"):
+        called = called or head.type == "call_expression"
+        known = head.type in ("signature", "where_expression", "typed_expression", "call_expression", "type_head", "parametrized_type_expression") or (
+            # `struct S <: A`. In `@test mean(y) ≈ 0 atol=0.2` it is a comparison, which the parser takes for an assignment.
+            head.type == "binary_expression" and head.parent.type == "type_head"
+        )
+        head = head.named_children[0] if known and head.named_children else None
+    name = _node_text(head, source_bytes) if called else ""
+    if "$" in name:  # `Base.$f(x) = 1` in a loop defines several functions
+        return ""
+    return f"@{name}" if name and node.type == "macro_definition" else name
+
+
+# Languages whose definitions have no field for their name.
+_NAME_FINDERS: dict[str, Callable[..., str]] = {"julia": _julia_name}
+
+
+def _make_target(node, language: str, source_bytes: bytes) -> str:
+    """The target of a rule; "" for a rule with several."""
+    targets = _first_child_of_type(node, ("targets",))
+    return _node_text(targets, source_bytes).strip() if targets is not None and len(targets.named_children) == 1 else ""
+
+
+def _last_line_of_a_make_rule(lines: list[str], first: int) -> int:
+    """The lines that begin with a tab belong to the rule above them, and a backslash continues a line."""
+    last, inside = first, True
+    for number in range(first, len(lines) + 1):
+        line = lines[number - 1]
+        continued = number > 1 and lines[number - 2].endswith("\\")
+        inside = number == first or (inside and continued) or line.startswith("\t")
+        if inside:
+            last = number
+        elif line.strip() and not line.startswith("#"):
+            break
+    return last
+
+
+def _nix_binding_name(node, language: str, source_bytes: bytes) -> str:
+    """The whole path of a binding: ``services.nginx`` of ``services.nginx = { ... };``."""
+    return _node_text(node.child_by_field_name("attrpath"), source_bytes)
+
+
+def _hcl_labels(node, source_bytes: bytes) -> list[str]:
+    """The words of the first line of an HCL block without quotes: ``resource``, ``aws_vpc``, ``main``."""
+    return [_node_text(c, source_bytes).strip('"') for c in node.named_children if c.type in ("identifier", "string_lit")]
+
+
+def _hcl_block_name(node, language: str, source_bytes: bytes) -> str:
+    """The last label of a block, or its type when it has none: ``main`` of ``resource "aws_vpc" "main"``, ``locals``."""
+    return (_hcl_labels(node, source_bytes) or [""])[-1]
+
+
+def _hcl_block_owner(node, source_bytes: bytes) -> str | None:
+    """The words before the name, without ``resource``: ``aws_vpc`` of ``aws_vpc.main``, ``data.aws_ami`` of ``data.aws_ami.x``."""
+    labels = _hcl_labels(node, source_bytes)
+    return ".".join(labels[1:-1] if labels[0] == "resource" else labels[:-1]) or None
+
+
 def _name_field_name(node, language: str, source_bytes: bytes) -> str:
     """Name of a definition node that uses the conventional ``name`` field.
 
@@ -1183,6 +1335,10 @@ class _FormatSymbolSpec:
     separator: str = ""
     # What must stand around a symbol to parse it without its file, each on a line of its own.
     alone: tuple[str, str] = ("", "")
+    # The word before the name of a symbol that nests in nothing: ``aws_vpc`` of the block ``aws_vpc.main``.
+    owner: Callable[..., str | None] | None = None
+    # ``(lines, first line) -> last line``, for a parser that is often wrong about it. Where both differ the end is not known.
+    last_line_by_text: Callable[[list[str], int], int] | None = None
 
 
 def with_what_follows(snippet: str, original: str, language: str | None) -> str:
@@ -1362,6 +1518,32 @@ _FORMAT_SYMBOL_SPECS: dict[str, _FormatSymbolSpec] = {
         extract=_name_field_name,
         definition_line_required=True,
     ),
+    # The blocks of a Terraform file. A block inside of another one is part of that one (issue #198).
+    "hcl": _FormatSymbolSpec(
+        node_types=("block",),
+        kind="block",
+        extract=_hcl_block_name,
+        definition_line_required=True,
+        owner=_hcl_block_owner,
+    ),
+    # The rules of a Makefile with one target. The parser takes a conditional below a rule, and the rules in it, for a part
+    # of the recipe. So a rule has a known end only where its tabs end too (issue #198).
+    "make": _FormatSymbolSpec(
+        node_types=("rule",),
+        kind="rule",
+        extract=_make_target,
+        trim_trailing_blank_lines=True,
+        definition_line_required=True,
+        last_line_by_text=_last_line_of_a_make_rule,
+    ),
+    # The outermost bindings of a Nix file: the attributes of its set, and the names above it in `let` (issue #198).
+    "nix": _FormatSymbolSpec(
+        node_types=("binding",),
+        kind="attribute",
+        extract=_nix_binding_name,
+        definition_line_required=True,
+        alone=("{\n", "}\n"),
+    ),
     # G1b: the two census languages whose grammar quirks G1a bounded (cobol
     # wedges its error recovery; test emits a systematic MISSING-at-EOF
     # artifact). Their golden dirs flip from declared holes to exercised ops
@@ -1514,7 +1696,7 @@ def symbol_not_found(symbol: str, file_path, nodes: list[ASTNode], what: str = "
     return f"{what} '{symbol}' not found in {file_path}. Available: {_qualified_symbol_names(nodes)}"
 
 
-def get_ast_map(file_path: str, total_lines: int = 0) -> SymbolMap:
+def get_ast_map(file_path: str, total_lines: int = 0, source: str | None = None) -> SymbolMap:
     """Get AST definitions with line ranges and parent class info.
 
     Primary: tldr structure (has line_start + line_end for most languages),
@@ -1526,15 +1708,13 @@ def get_ast_map(file_path: str, total_lines: int = 0) -> SymbolMap:
        has a well-known file-watcher invalidation race. For callers that
        already hold the source text, prefer get_ast_map_from_source
        -- it parses in-memory and is race-free.
+
+    With *source*, tldr reads that text and not the file on the disk, which the earlier edits of a batch can have left behind.
     """
-    import contextlib
     import logging
-    import os
     import re
     import tempfile
     from pathlib import Path
-
-    from ..io_utils import write_all
 
     _log = logging.getLogger("fastedit.chunked_merge")
 
@@ -1548,17 +1728,21 @@ def get_ast_map(file_path: str, total_lines: int = 0) -> SymbolMap:
     # the real file's own line list -- callers always slice their own
     # in-memory original_lines, never this temp file's content.
     query_path = file_path
-    tmp_path = None
+    folder = None
     try:
-        raw = Path(file_path).read_bytes()
-        if re.search(rb"\r(?!\n)", raw):
-            normalized = re.sub(rb"\r(?!\n)", b"\n", raw)
-            fd, tmp_path = tempfile.mkstemp(suffix=Path(file_path).suffix)
-            write_all(fd, normalized)
-            os.close(fd)
-            query_path = tmp_path
-    except OSError:
-        pass
+        raw = Path(file_path).read_bytes() if source is None else source.encode("utf-8", "surrogateescape")
+        if source is not None or re.search(rb"\r(?!\n)", raw):
+            folder = tempfile.TemporaryDirectory(prefix="fastedit-")
+            copy = Path(folder.name, Path(file_path).name)  # its name can say the type of the file, as `Makefile` does
+            copy.write_bytes(re.sub(rb"\r(?!\n)", b"\n", raw))
+            query_path = str(copy)
+    except OSError as exc:
+        if source is not None:  # the file on the disk can be another text
+            if folder is not None:
+                folder.cleanup()
+            nodes = SymbolMap()
+            nodes.failure = f"the copy of the text for it could not be written ({exc})"
+            return nodes
 
     try:
         nodes = _get_ast_via_structure(query_path)
@@ -1573,9 +1757,8 @@ def get_ast_map(file_path: str, total_lines: int = 0) -> SymbolMap:
         _log.info("get_ast_map: %d nodes via extract for %s", len(nodes), file_path)
         return nodes
     finally:
-        if tmp_path is not None:
-            with contextlib.suppress(OSError):
-                os.unlink(tmp_path)
+        if folder is not None:
+            folder.cleanup()
 
 
 def _enrich_parents_from_extract(nodes: SymbolMap, file_path: str) -> None:
@@ -1628,6 +1811,27 @@ def _leading_width(line: str) -> int:
     return len(line) - len(line.lstrip())
 
 
+_COMMENT_LINE_RE = re.compile(r"\s*(?:/|\*|#|--|\(\*)")
+_CLOSING_LINE_RE = re.compile(r"\s*(?:[])}|;]|\[@|\"{3}|'{3}|end\b)")
+
+
+def _can_end_there(defn: dict, lines: list[str]) -> bool:
+    """Whether the last line that `tldr` gives for a definition can be its own (issue #230).
+
+    It ends a Scala function without braces in the line of the next definition. A last line that stands further left than
+    the line with the name is not its own, and one as far left only when it closes something. Above the name there can be
+    comments and annotations.
+    """
+    start, end = defn["line_start"], defn["line_end"]
+    if not start <= end <= len(lines):
+        return False
+    name = re.compile(rf"(?<!\w){re.escape(defn['name'].rsplit('.', 1)[-1])}(?!\w)")
+    named = (k for k in range(start, end + 1) if name.search(lines[k - 1]) and not _COMMENT_LINE_RE.match(lines[k - 1]))
+    head = next(named, start)
+    deeper = _leading_width(lines[end - 1]) - _leading_width(lines[head - 1])
+    return end == head or deeper > 0 or (deeper == 0 and _CLOSING_LINE_RE.match(lines[end - 1]) is not None)
+
+
 def _get_ast_via_structure(file_path: str) -> SymbolMap:
     """Primary: tldr structure --format compact → definitions with line ranges.
 
@@ -1639,13 +1843,12 @@ def _get_ast_via_structure(file_path: str) -> SymbolMap:
     files = (data or {}).get("files", [])
     if not files:
         return nodes
-    text_lines = None
-    if data.get("language") == "text":
-        try:
-            with open(file_path, encoding="utf-8", errors="replace") as handle:
-                text_lines = split_lines(handle.read())
-        except FileNotFoundError:
-            return nodes
+    try:
+        with open(file_path, encoding="utf-8", errors="replace") as handle:
+            lines = split_lines(handle.read())
+    except FileNotFoundError:
+        return nodes
+    end_is_known = _is_one_line_key if data.get("language") == "text" else _can_end_there
     for defn in files[0].get("definitions", []):
         if defn.get("line_start") and defn.get("line_end"):
             nodes.append(ASTNode(
@@ -1654,7 +1857,7 @@ def _get_ast_via_structure(file_path: str) -> SymbolMap:
                 line_start=defn["line_start"],
                 line_end=defn["line_end"],
                 signature=defn.get("signature", ""),
-                end_known=text_lines is None or _is_one_line_key(defn, text_lines),
+                end_known=end_is_known(defn, lines),
             ))
     return nodes
 
@@ -1941,8 +2144,12 @@ def _matching(name: str, ast_nodes: list[ASTNode]) -> list[ASTNode]:
     """The definitions that *name* stands for. More than one makes it ambiguous."""
     # B3 literal pass: a symbol named exactly `name` wins over every other reading.
     found: dict[tuple[str | None, int, int], ASTNode] = {}
+    names = {node.name for node in ast_nodes}
     for node in ast_nodes:
-        if node.name == name:
+        # A parent that is no symbol itself is a part of the name: `aws_ami.x` is not also `data.aws_ami.x` (issue #198). A
+        # label stays one beside a `variable "aws_ami"` (issue #232).
+        qualified = node.parent and (node.parent_is_label or node.parent not in names) and f"{node.parent}.{node.name}" == name
+        if node.name == name or qualified:
             found.setdefault((node.parent, node.line_start, node.line_end), node)
     # The name as it stands comes first: a key can be called `key@top`. Then the `@top` form.
     for path in dict.fromkeys((name, symbol_name(name))):

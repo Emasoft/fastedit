@@ -7,6 +7,7 @@ import subprocess
 import sys
 
 import pytest
+from time_limit import ENOUGH_TIME
 
 from fastedit.inference.ast_utils import get_ast_map_from_source
 from fastedit.inference.chunked_merge import chunked_merge
@@ -33,7 +34,7 @@ def test_the_blank_line_below_stays(tmp_path, monkeypatch, case):
     args, expected = CASES[case]
     done = subprocess.run(
         [sys.executable, "-m", "fastedit", *(str(path) if arg == "FILE" else arg for arg in args)],
-        capture_output=True, text=True, timeout=120, check=False,
+        capture_output=True, text=True, timeout=ENOUGH_TIME, check=False,
     )
     assert done.returncode == 0, done.stderr
     assert path.read_text() == expected

@@ -7,6 +7,7 @@ import subprocess
 import sys
 
 import pytest
+from time_limit import ENOUGH_TIME
 
 CODE = "def f():\n    return 1\n"
 SAME = {"replace": "f", "snippet": CODE}
@@ -19,7 +20,7 @@ def fastedit(tmp_path, monkeypatch):
     monkeypatch.setenv("FASTEDIT_BACKUP_DIR", str(tmp_path / "backups"))
 
     def run(*arguments):
-        return subprocess.run([sys.executable, "-m", "fastedit", *arguments], capture_output=True, text=True, timeout=120, check=True).stdout
+        return subprocess.run([sys.executable, "-m", "fastedit", *arguments], capture_output=True, text=True, timeout=ENOUGH_TIME, check=True).stdout
 
     return run
 
