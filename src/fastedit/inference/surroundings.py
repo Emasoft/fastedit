@@ -3,9 +3,6 @@
 from __future__ import annotations
 
 import re
-from bisect import bisect_left
-from collections import Counter
-from collections.abc import Iterator
 from functools import cached_property
 from itertools import takewhile
 from pathlib import Path
@@ -50,19 +47,6 @@ _LINK_LABELS = re.compile(
 # Where a mark that touches the next symbol belongs to it, also without a blank line above.
 _TOUCHING_IS_ENOUGH = frozenset({"markdown"})
 
-# Nodes that hold the blocks of a text. A tag in a list or a quote has no partner outside of it, so these are left out.
-_HOLDS_BLOCKS: dict[str, frozenset[str]] = {"markdown": frozenset({"document", "section"})}
-_LINE_WITH_A_TAG = re.compile(rb"^ {0,3}<(?:/?[a-z]|!--)", re.MULTILINE | re.IGNORECASE)
-# The tags of an HTML block. A comment and the content of a script have none, so they come first and are skipped.
-_TAG = re.compile(
-    rb"""<!--.*?-->|<(script|style)\b.*?</\1\s*>
-    |<(?P<closes>/?)(?P<name>[a-z][\w.:-]*)(?:[^<>"']|"[^"]*"|'[^']*')*?(?P<alone>/?)>""", re.DOTALL | re.IGNORECASE | re.VERBOSE)
-_ONLY_CLOSING_TAGS = re.compile(r"\s*(?:(?:</[a-z][\w.:-]*\s*>|<!--(?:(?!-->).)*-->)\s*)+$", re.IGNORECASE)
-# A comment or an anchor below a closing tag without a blank line between them is no block of its own.
-_ONLY_A_MARK = re.compile(r"\s*(?:<!--.*-->|<a\s[^<>]*>\s*</a>)\s*$", re.IGNORECASE)
-_NO_CONTENT = re.compile(rb"(?:\s|<!--.*?-->|</[a-z][\w.:-]*\s*>)*", re.IGNORECASE)
-_NEVER_CLOSED = frozenset(b"area base br col embed hr img input link meta source track wbr".split())
-
 
 class Surroundings:
     """The comments and attributes of one file. Without a parser for its language there are none.
@@ -84,7 +68,10 @@ class Surroundings:
 
     def _nodes_at(self, row: int, column: int):
         """The smallest node at a place, then the ones around it."""
-        return _around(self._root.descendant_for_point_range((row, column), (row, column)) if self._root is not None else None)
+        node = self._root.descendant_for_point_range((row, column), (row, column)) if self._root is not None else None
+        while node is not None:
+            yield node
+            node = node.parent
 
     def _belongs_to_what_follows(self, node: tree_sitter.Node) -> bool:
         from .doc_prefix import is_doc_or_attached
@@ -166,110 +153,12 @@ class Surroundings:
             while not self.lines[end - 1].strip():
                 end -= 1
 
-    def _html_block(self, nodes: Iterator[tree_sitter.Node]) -> tree_sitter.Node | None:
-        """The HTML block among *nodes*, the ones around a place, unless it stands in a list or a quote."""
-        found = next((node for node in nodes if node.type == "html_block"), None)
-        return found if found is not None and found.parent.type in _HOLDS_BLOCKS[self.language] else None
-
-    @cached_property
-    def _pairs(self) -> dict[int, list[int]]:
-        """For each row with tags of HTML blocks whose partners stand in other rows: the rows of those. By row."""
-        pairs: dict[int, list[int]] = {}
-        opened, standing, done = [], Counter(), 0
-        for line in _LINE_WITH_A_TAG.finditer(self._bytes) if self._root is not None and b"</" in self._bytes else ():
-            if line.end() <= done:
-                continue
-            block = self._html_block(_around(self._root.descendant_for_byte_range(line.end() - 1, line.end())))
-            if block is None:
-                continue
-            here, read, done = block.start_point[0], block.start_byte, block.end_byte
-            for tag in _TAG.finditer(self._bytes, read, done):
-                here += self._bytes.count(b"\n", read, tag.start())  # from the tag before, a block can be long
-                read = tag.start()
-                name = (tag["name"] or b"").lower()
-                if not name or tag["alone"] or name in _NEVER_CLOSED:
-                    continue
-                if not tag["closes"]:
-                    opened.append((name, here))
-                    standing[name] += 1
-                while tag["closes"] and standing[name]:  # the tags opened after the partner were never closed
-                    other, there = opened.pop()
-                    standing[other] -= 1
-                    if other == name:
-                        if there != here:
-                            pairs.setdefault(there, []).append(here)
-                            pairs.setdefault(here, []).append(there)
-                        break
-        return dict(sorted(pairs.items()))
-
-    @cached_property
-    def _rows_with_pairs(self) -> list[int]:
-        return list(self._pairs)
-
-    def _opens_what_follows(self, row: int, line_end: int) -> bool:
-        """Whether only tags and comments stand from *row*, with an opening tag, down to *line_end*.
-
-        Then they go with what follows. Closing tags can stand before the opening one: ``</div><div>``.
-        """
-        text = self.lines[row].encode("utf-8")
-        tag = next((tag for tag in _TAG.finditer(text) if tag["name"] and not tag["closes"]), None)
-        if tag is None or not _NO_CONTENT.fullmatch(text, 0, tag.start()):
-            return False
-        end = line_end
-        while (end := blank_lines_around(self.lines, end, end)[0]) > row:
-            block = self._html_block(self._nodes_at(end - 1, _width(self.lines[end - 1])))
-            place = block.start_point if block is not None else self.attached_at(end - 1)
-            if place is None:
-                return False
-            end = place[0]
-        return True
-
-    def tags_apart(self, line_start: int, line_end: int) -> tuple[int, int | None]:
-        """The last line of a section without the tags at its end that belong to a pair around it or below it.
-
-        ``</details>`` and ``<details>`` between two sections stay when one of them goes (issue #240). Where the pairs cannot
-        be kept whole in this way, the last line stays as it is. Also the line below which a new section goes, when that is
-        another one: below the tags that close what is around this section, and above the ones that open around the next.
-        """
-        if self.language not in _HOLDS_BLOCKS or not self._pairs:
-            return line_end, None
-        pairs, rows, first = self._pairs, self._rows_with_pairs, line_start - 1
-        inside = rows[bisect_left(rows, first):bisect_left(rows, line_end)]
-        split = [row for row in inside if any(not first <= other < line_end for other in pairs[row])]
-        if not split:
-            return line_end, None
-        opening = next((row for row in split if any(other >= line_end for other in pairs[row])), line_end)
-        if opening < line_end and (
-            any(first <= other < opening for other in pairs[opening]) or not self._opens_what_follows(opening, line_end)
-        ):
-            return line_end, None
-        # A line that also closes a tag of this section cannot stay without it.
-        closing = [row for row in split if row < opening and not any(first <= other < line_end for other in pairs[row])]
-        for row in range(split[0], opening):  # a line with more than the closing tags belongs to this section
-            line = self.lines[row]
-            if line.strip() and not (_ONLY_CLOSING_TAGS if row in closing else _ONLY_A_MARK).match(line) and self.attached_at(row) is None:
-                break
-        else:
-            last, _ = blank_lines_around(self.lines, split[0], split[0])
-            return last, closing[-1] + 1 if closing else None
-        if opening == line_end:
-            return line_end, None
-        above, _ = blank_lines_around(self.lines, *[self.attached_block(opening, 0)] * 2)
-        return line_end, above
-
     def ends_a_text(self, row: int) -> bool:
         """Whether the last line above *row* belongs to a text that can keep the blank lines below it."""
         while row > 0 and not self.lines[row - 1].strip():
             row -= 1
         types = _TEXT_NODE_TYPES.get(self.language, ())
         return bool(types) and row > 0 and any(node.type in types for node in self._nodes_at(row - 1, _width(self.lines[row - 1])))
-
-
-def _around(node: tree_sitter.Node | None) -> Iterator[tree_sitter.Node]:
-    """*node*, then the ones around it."""
-    while node is not None:
-        yield node
-        node = node.parent
 
 
 def header_length(file_path: str, lines: list[str]) -> int:

@@ -38,13 +38,6 @@ class ASTNode:
     owner: str | None = None
     # *parent* is no symbol but a word before the name, as in Terraform: ``aws_vpc`` of ``resource "aws_vpc" "main"``.
     parent_is_label: bool = False
-    # A new neighbour goes below this line, where that is not *line_end*: a tag below a Markdown section closes what is
-    # around it (issue #240).
-    below_line: int | None = None
-
-    @property
-    def insert_line(self) -> int:
-        return self.below_line or self.line_end
 
 
 @dataclass
@@ -294,7 +287,6 @@ def get_ast_map_from_source(
     def _add(
         name: str, kind: str, start: int, end: int, parent: str | None, node=None,
         definition: tuple[str, int | None] = ("", None), doubtful: bool = False, labelled: bool = False,
-        below_line: int | None = None,
     ) -> None:
         if not name or name == "<anonymous>":
             return
@@ -312,7 +304,6 @@ def get_ast_map_from_source(
             name_line=definition[1],
             owner=_owner_of(node) if parent is None and node is not None else None,
             parent_is_label=labelled,
-            below_line=below_line,
             end_known=not doubtful and (node is None or language not in _MISREADS_VALID_CODE or not _is_misread(node, end)),
         ))
 
@@ -396,21 +387,19 @@ def get_ast_map_from_source(
                     trim_lines = split_lines(source_code)
                 while end > start and not trim_lines[end - 1].strip():
                     end -= 1
-            by_text = below_line = None
+            by_text = None
             if format_spec.last_line_by_text:
                 trim_lines = trim_lines or split_lines(source_code)
                 by_text = format_spec.last_line_by_text(trim_lines, start)
             if format_spec.reaches_the_next:
                 if surroundings is None:
                     surroundings = Surroundings(source_code, language, root)
-                end, below_line = surroundings.tags_apart(start, end)
                 end = surroundings.last_line(start, end, format_spec.deeper_inside)
             _add(
                 name,
                 format_spec.kind_by_node.get(nt, format_spec.kind),
                 start, end, format_spec.owner(node, source_bytes) if format_spec.owner else parent_class,
                 doubtful=by_text is not None and by_text != end, labelled=format_spec.owner is not None,
-                below_line=below_line,
             )
             if format_spec.recurse:
                 for child in node.children:
