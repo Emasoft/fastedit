@@ -264,3 +264,9 @@ def test_content_in_a_block_that_goes_on_is_not_left_behind(run, line):
 def test_a_text_about_the_summary_tag(text):
     """It is never closed, and what stands further down in the file is no summary."""
     assert _ends(f"# T\n\n{text}\n\n{A}\n<div>\n<p>Only in A</p>\n\n{B}\n{CLOSE}")["A"][0] == "<p>Only in A</p>"
+
+
+@pytest.mark.parametrize("summary", ["Using List<String>", "cmd <file>", "a\n<b>b</b>\nc"])
+def test_a_placeholder_in_a_summary(run, summary):
+    second = f"<details>\n<summary>{summary}</summary>\n\n{B}\n</details>\n"
+    assert run(f"{A}\n{second}", "delete", "A", "--force")[:2] == (0, second)

@@ -125,8 +125,6 @@ class TagPairs:
             self._show(row, token.start())
             return
         name = (token["name"] or token["raw"]).lower()
-        if name == b"summary":
-            self._summaries = max(0, self._summaries + (-1 if token["closes"] else 1))
         if name in _SHOWN or token["raw"]:
             self._show(row, token.start())
         if token["raw"] or name in _NEVER_CLOSED:
@@ -137,11 +135,14 @@ class TagPairs:
         if not token["closes"]:
             self._opened.append(_Opened(name, row, token.start()))
             self._standing[name] += 1
+            self._summaries += name == b"summary"
             return
         while (other := self._opened.pop()).name != name:  # opened after the partner and never closed
             self._standing[other.name] -= 1
             self._show(other.row, other.at)
         self._standing[name] -= 1
+        if name == b"summary":  # only now: a placeholder in it, as in ``List<String>``, is a part of it
+            self._summaries = max(0, self._summaries - 1)
         if other.row != row:
             self._tags += (_Tag(other.row, other.at, row, name), _Tag(row, token.start(), other.row, name))
 
