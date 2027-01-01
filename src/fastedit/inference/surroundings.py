@@ -81,7 +81,8 @@ class Surroundings:
     @cached_property
     def _linked(self) -> frozenset[str]:
         """The labels that a link can use: ``[Back][top]`` uses ``[top]: #``, which is no comment then."""
-        names = re.finditer(r"^ {0,3}\[[^\[\]]+\]:|\[([^\[\]]+)\]", self._bytes.decode("utf-8"), re.MULTILINE)
+        # A definition is no use of its label, and neither is one in a list, a quote or a code sample.
+        names = re.finditer(r"^ {0,3}\[[^\[\]]+\]:|\[[^\[\]]+\]:[ \t]*(?:#|<>)|\[([^\[\]]+)\]", self._bytes.decode("utf-8"), re.MULTILINE)
         return frozenset(_label(name[1]) for name in names if name[1])
 
     def attached_at(self, row: int) -> tuple[int, int] | None:
