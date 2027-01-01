@@ -4,7 +4,7 @@ title: Issue 227 a right edit prints that it failed a check and falls through to
 column: todo
 status: tasked
 created: 2026-12-27T21:09:14+0100
-updated: 2027-01-01T12:47:20+0100
+updated: 2027-01-01T12:55:21+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix
@@ -39,3 +39,4 @@ A right edit prints that the text match failed a check and falls through to the 
 
 - 2027-01-01 — 425706f: what an inner step says waits. It is told before the model is asked and before an error, and not after a right edit. Covers edit, batch-edit and multi-edit, six messages in all. The draft first lost the reason of a batch that is refused at its end; that is a test now.
 - 2027-01-01 — A snippet that leaves out one old line is still named by the note after the edit, tried in Python, Kotlin and Go. A line that stands in the place of another one has no note, as before; only the alarming message named it. MCP: after a right edit the message has the level INFO in the log.
+- 2027-01-01 — Exceptions to "before any error": when another program changes the file before the write, and when the encoding of the file lacks a character of the new text in multi-edit, the error stands alone. A step that failed before is no reason for these two. The plan had also said that library use does not change: a caller of chunked_merge without a log set up does not see the message after a right edit any more.

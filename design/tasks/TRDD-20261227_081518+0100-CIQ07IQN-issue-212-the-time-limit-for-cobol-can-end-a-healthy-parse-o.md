@@ -4,7 +4,7 @@ title: Issue 212 the time limit for COBOL can end a healthy parse on a busy mach
 column: todo
 status: tasked
 created: 2026-12-27T08:15:18+0100
-updated: 2026-12-27T08:15:18+0100
+updated: 2027-01-01T12:55:23+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix
@@ -15,6 +15,7 @@ mandated-by: none
 approved: true
 approval-judge: main-agent@fastedit
 approval-datetime: 2026-12-27T08:15:18+0100
+implementation-commits: [6237c3a]
 ---
 
 # Issue 212 the time limit for COBOL can end a healthy parse on a busy machine
@@ -23,10 +24,15 @@ GitHub issue Emasoft/fastedit#212.
 
 ## Acceptance
 
-- [ ] A slow machine is waited for, and a parse that hangs is still ended.
-- [ ] A test fails on the code before the change and passes after it.
+- [x] A slow machine is waited for, and a parse that hangs is still ended.
+- [x] A test fails on the code before the change and passes after it.
 - [ ] The full suite is green and the issue is closed by a pull request.
 
 ## Approval log
 
 - 2026-12-27T08:15:18+0100 — MANDATE issued by main-agent@fastedit (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
+
+## Findings
+
+- 2027-01-01 — The limit is processor time now, set by the worker right before the parse. Probe: a limit of 3 seconds ended a parse that hangs after 16 seconds on the clock with 60 busy processes beside it. Only the soft limit is set, because Linux can end a process at its hard limit with SIGKILL. Tried on macOS only; Docker was not running here. Windows keeps the clock.
+- 2027-01-01 — A worker that uses no processor time is ended by the clock after 40 times the limit, with an error that says so. A limit that is no whole second is rounded up. None is no limit.
