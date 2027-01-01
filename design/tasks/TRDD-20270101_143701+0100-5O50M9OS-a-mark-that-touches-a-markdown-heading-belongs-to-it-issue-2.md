@@ -4,7 +4,7 @@ title: A mark that touches a Markdown heading belongs to it (issue 215)
 column: testing
 status: tasked
 created: 2027-01-01T14:37:01+0100
-updated: 2027-01-01T14:50:19+0100
+updated: 2027-01-01T14:54:57+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix
@@ -15,7 +15,7 @@ mandated-by: none
 approved: true
 approval-judge: main-agent@fastedit
 approval-datetime: 2027-01-01T14:37:01+0100
-implementation-commits: [c6307c8]
+implementation-commits: [c6307c8, 40e2ea6]
 ---
 
 # A mark that touches a Markdown heading belongs to it (issue 215)
@@ -34,11 +34,12 @@ Issue https://github.com/Emasoft/fastedit/issues/215. A comment, a comment writt
 The forms stand in a table for the language. In Markdown a mark that touches the next heading belongs to it, also without a blank line above it. An end marker has no rule of its own: with one, a delete took the end marker of 35 sections in 576 real files with such marks. In 20 of them the start marker stands above the section and was left alone, in 5 it is inside of the section, and in 10 none was found.
 Left as it is: an opening div above a heading, which can hold several sections, and an end marker that touches the next heading, which goes with that heading when it is deleted. The second was not found in 32,602 real files.
 Also left: when the start marker is inside of the deleted section and a blank line stands above the end marker, the end marker stays alone, as before. An end marker above an anchor or a link definition that touches the heading goes with the heading now. The answer names its line. None of 32,602 real files has such a stack, and a rule for it would have to guess what an end marker is.
+A link definition that a link in the file uses is no comment: the review of pull request 238 found that a delete would take it. An end marker right below the text with a blank line under it goes with the section above, as before.
 
 ## Checks
 
 - [x] The new tests and the neighbours pass, and the new tests fail on the code before
 - [x] On the 576 real files with such marks no section gets longer, and each one that gets shorter loses only marks
-- [x] The full suite passes on the commit that is merged
+- [ ] The full suite passes on the commit that is merged
 - [ ] The examples are right on main after the merge, and the issue has a comment
 The full suite on 49763e6: 7,002 passed, 0 failed, 44 skipped, 64 deselected. Small checks ran beside it. Pull request 238.
