@@ -4178,7 +4178,7 @@ def _function_with_new_lines(
     old_ones = _statements_of(target, "".join(original_lines), language)
     new_ones = _statements_of(*_in_its_place(target, original_lines, function), language)
     if new_ones:  # not only a comment
-        if _lacks_the_value(old_ones, new_ones, language) or any(one.has_error for one in old_ones):
+        if _lacks_the_value(old_ones, new_ones, language, complete=True) or any(one.has_error for one in old_ones):
             return None, lines, ""
         alone = len(new_ones) == 1 and not _holds_statements(new_ones[0]) and not _always_exits(new_ones[0])
         if not alone or len(old_ones) < 2:
@@ -4216,7 +4216,11 @@ _LAST_VALUES = {
     **dict.fromkeys(("julia", "scala"), re.compile(
         r".*(?:identifier|literal|string|(?:binary|unary|infix|prefix|field|index|tuple|vector|matrix|range|comprehension|ternary|quote|parenthesized"
         r"|instance|interpolated_string)_expression)$")),
+    "perl": re.compile(r".*(?:scalar|array|hash|number|string|literal|(?:element|binary|unary|conditional|anonymous_\w+)_expression)$"),
 }
+# There a last call is the value of a function as well. In Rust a semicolon behind it says that it is not.
+_CALLS_ARE_VALUES = frozenset(_LAST_VALUES) - {"rust"}
+_RETURNS_A_VALUE_RE = re.compile(r"\breturn\b[ \t]*[^\s;}]")
 _WRAPS_STATEMENTS = frozenset({"statements", "statement_list", "block", "body_statement"})
 
 
@@ -4296,16 +4300,46 @@ def _exits_on_each_way(statement) -> bool:
 
 def _is_a_value(statement, language: str) -> bool:
     value = _LAST_VALUES.get(language)
+    if language == "perl" and statement.type == "expression_statement" and statement.named_children:  # with or without a semicolon
+        statement = statement.named_children[0]
     return bool(value and value.match(statement.type)) and not (statement.type in _IFS and _has_an_exit(statement))
 
 
+def _is_a_compound_value(statement, language: str) -> bool:
+    """Whether *statement* is an `if`, a `case` or the like, where that is an expression and can be the value of the function."""
+    if language not in _LAST_VALUES:
+        return False
+    inner = statement.named_children[0] if statement.type == "expression_statement" and statement.named_children else statement
+    if language == "rust":
+        around = statement
+        while around is not None and around.type != "function_item":
+            around = around.parent
+        if around is None or around.child_by_field_name("return_type") is None:
+            return False
+    if inner.type == "call":  # Elixir: `case x do`
+        return any(child.type == "do_block" for child in inner.children) and language == "elixir"
+    return re.match("if|unless|case|match|begin|cond|try|block|let|compound", inner.type) is not None
+
+
 def _returns_something(statements: list, language: str) -> bool:
-    return _ends_with_an_exit(statements) or bool(statements) and _is_a_value(statements[-1], language)
+    """Whether the function gives back a value, as far as one can see: a `return` with one anywhere, or one at its end."""
+    return bool(statements) and (
+        _ends_with_an_exit(statements) or _is_a_value(statements[-1], language) or _is_a_compound_value(statements[-1], language)
+        or any(_RETURNS_A_VALUE_RE.search(_words_of(one)) for one in statements)
+    )
 
 
-def _lacks_the_value(old_ones: list, new_ones: list, language: str) -> bool:
-    """Whether the old body ends with a `return` or a value, and it is not sure that the new lines do."""
-    return _returns_something(old_ones, language) and not (_is_a_value(new_ones[-1], language) or _exits_on_each_way(new_ones[-1]))
+def _lacks_the_value(old_ones: list, new_ones: list, language: str, *, complete: bool = False) -> bool:
+    """Whether the old body returns something, and it is not sure that the new lines do.
+
+    *complete*: the caller gave the end of the function, so a last call is its value where calls are values.
+    """
+    last = new_ones[-1]
+    call = last.named_children[0] if last.type == "expression_statement" and last.named_children else last
+    return _returns_something(old_ones, language) and not (
+        _is_a_value(last, language) or _exits_on_each_way(last)
+        or (complete and language in _CALLS_ARE_VALUES and "call" in call.type and not _has_an_exit(last))
+    )
 
 
 def _holds_statements(statement) -> bool:

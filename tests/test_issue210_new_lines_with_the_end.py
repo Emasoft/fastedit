@@ -19,12 +19,13 @@ FORMS = {
     "kotlin": ("a.kt", "class C {\n", "    fun a(x: Int) {\n", "%s(x)", "    }\n", "}\n", 8, "if (x > 0) {\n    %s\n}"),
     "swift": ("a.swift", "struct C {\n", "    func a(x: Int) {\n", "%s(x)", "    }\n", "}\n", 8, "if x > 0 {\n    %s\n}"),
     "cpp": ("a.cpp", "", "int a(\n    int x\n) {\n", "%s(x);", "}\n", "int y = 1;\n", 4, "if (x > 0) {\n    %s\n}"),
+    "perl": ("a.pl", "", "sub a {\n", "%s($x);", "}\n", "\n1;\n", 4, "if ($x) {\n    %s\n}"),
     "ruby": ("a.rb", "class C\n", "  def a(x)\n", "%s(x)", "  end\n", "end\n", 4, "if x\n  %s\nend"),
     "elixir": ("a.ex", "defmodule M do\n", "  def a(x) do\n", "%s(x)", "  end\n", "end\n", 4, "case x do\n  1 -> %s\nend"),
     "lua": ("a.lua", "", "local function a(x)\n", "%s(x)", "end\n", "\nreturn a\n", 2, "if x then\n  %s\nend"),
     "julia": ("a.jl", "", "function a(x)\n", "%s(x)", "end\n", "\nb() = 1\n", 4, "if x > 0\n    %s\nend"),
 }
-needs_the_extra = {"lua", "julia", "elixir", "scala"}
+needs_the_extra = {"lua", "julia", "elixir", "scala", "perl"}
 
 
 def _asked(*_args):
@@ -163,6 +164,45 @@ def test_a_shape_that_can_go_on_asks_the_model(name, language, head, end, lines)
 def test_the_value_of_the_old_body_does_not_go_for_a_return_with_a_condition(name, language, source, lines):
     with pytest.raises(ValueError, match="the model was asked"):
         chunked_merge(source, lines, name, _asked, language=language, replace="a")
+
+
+@pytest.mark.parametrize(("name", "language", "head", "end", "old"), [
+    ("a.ts", "typescript", "function a(x: number) {\n", "}\n", "  old(x);\n  if (x > 0) {\n    return 1;\n  } else {\n    return 2;\n  }\n"),
+    ("A.java", "java", "class C {\n  int a(int x) {\n", "  }\n}\n", "    old(x);\n    switch (x) {\n      default: return 1;\n    }\n"),
+    ("a.py.js", "javascript", "function a(x) {\n", "}\n", "  try {\n    return old(x);\n  } finally {\n    two(x);\n  }\n"),
+    ("a.go", "go", "package p\n\nfunc a(x int) int {\n", "}\n", "\tfor {\n\t\treturn old(x)\n\t}\n"),
+    ("a.rs", "rust", "fn a(x: i32) -> i32 {\n", "}\n", "    old(x);\n    if x > 0 { 1 } else { 2 }\n"),
+    ("a.rs", "rust", "fn a(x: i32) -> i32 {\n", "}\n", "    match x {\n        1 => 2,\n        _ => 3,\n    }\n"),
+])
+def test_an_old_body_that_returns_inside_of_a_block(name, language, head, end, old):
+    lines = " " * 4 + "fresh(x);\n" + " " * 4 + "other(x);\n"
+    with pytest.raises(ValueError, match="the model was asked"):
+        chunked_merge(head + old + end, lines + end.split("\n")[0] + "\n", name, _asked, language=language, replace="a")
+
+
+@pytest.mark.parametrize(("name", "language", "head", "end", "old", "call"), [
+    ("a.rb", "ruby", "def a(x)\n", "end\n", "  if x\n    1\n  else\n    2\n  end\n", "  fresh(x)\n  other(x)\n"),
+    ("a.ex", "elixir", "def a(x) do\n", "end\n", "  case x do\n    1 -> 2\n  end\n", "  fresh(x)\n  other(x)\n"),
+    ("a.pl", "perl", "sub a {\n", "}\n", "  old($x);\n  $x;\n", "  fresh($x);\n  other($x);\n"),
+])
+def test_a_last_call_is_a_value_where_all_is_one(name, language, head, end, old, call):
+    if language == "perl":
+        pytest.importorskip("tree_sitter_language_pack")
+    assert chunked_merge(head + old + end, call + end, name, _asked, language=language, replace="a").merged_code == head + call + end
+
+
+@pytest.mark.parametrize("value", ["$x;", "1", "$x + 1;", "$h->{a};", "@x;", "'s';"])
+def test_the_value_of_a_perl_sub(value):
+    pytest.importorskip("tree_sitter_language_pack")
+    for lines in ("  if ($x) {\n    return 1;\n  }\n", "  fresh($x);\n"):
+        with pytest.raises(ValueError, match="the model was asked"):
+            chunked_merge(f"sub a {{\n  old($x);\n  {value}\n}}\n", lines + "}\n", "a.pl", _asked, language="perl", replace="a")
+
+
+def test_a_return_without_a_value_returns_nothing():
+    old, new = "        if (x > 0) {\n            return;\n        }\n        old(x);\n", "        fresh(x);\n        other(x);\n"
+    source = JAVA.replace("int a", "void a")
+    assert chunked_merge(source % old, new + "    }\n", "A.java", _asked, language="java", replace="a").merged_code == source % new
 
 
 JULIA = "function a(x)\n    old(x)\n    %s\nend\n"
