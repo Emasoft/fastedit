@@ -258,3 +258,9 @@ def test_markers_that_touch_the_heading(run):
 def test_content_in_a_block_that_goes_on_is_not_left_behind(run, line):
     """Only a summary stays with the block: it is about all of it. The rest was written above the next heading."""
     assert run(f"{A}\n<div>\n{line}\n\n{B}\n{CLOSE}", "delete", "A", "--force")[:2] == (0, f"{B}\n{CLOSE}")
+
+
+@pytest.mark.parametrize("text", ["Use the <summary> tag.", "<p>Use <summary> here</p>"])
+def test_a_text_about_the_summary_tag(text):
+    """It is never closed, and what stands further down in the file is no summary."""
+    assert _ends(f"# T\n\n{text}\n\n{A}\n<div>\n<p>Only in A</p>\n\n{B}\n{CLOSE}")["A"][0] == "<p>Only in A</p>"

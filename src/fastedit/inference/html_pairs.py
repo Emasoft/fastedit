@@ -59,6 +59,7 @@ class TagPairs:
         self._broken: set[int] = set()  # rows that begin inside of a tag or a comment
         self._opened: list[_Opened] = []
         self._standing: Counter[bytes] = Counter()
+        self._summaries = 0  # the ones open at this place of the block
         self._marked: dict[tuple[int, bytes], list[tuple[_Opened, bytes]]] = {}  # start comments without an end yet, with the next word
         if b"</" in text or text.count(b"<!--") > 1:
             for block in self._blocks():
@@ -86,7 +87,7 @@ class TagPairs:
 
     def _show(self, row: int, at: int) -> None:
         self._shown[row] = min(at, self._shown.get(row, at))
-        if not self._standing[b"summary"]:
+        if not self._summaries:
             self._body.add(row)
 
     def _read(self, block: tree_sitter.Node) -> None:
@@ -96,7 +97,7 @@ class TagPairs:
             return
         ends = [block.start_byte, *(token.end() for token in tokens)]
         starts = [*(token.start() for token in tokens), block.end_byte]
-        row = block.start_point[0]
+        row, self._summaries = block.start_point[0], 0
         for number, (end, start) in enumerate(zip(ends, starts, strict=True)):
             at = end
             for part in self._text[end:start].split(b"\n"):
@@ -110,7 +111,11 @@ class TagPairs:
                 last = row + token[0].count(b"\n")
                 self._broken.update(range(row + 1, last + 1))
                 row = last
-        self._html.update(range(block.start_point[0], block.end_point[0] + bool(block.end_point[1])))
+        rows = range(block.start_point[0], block.end_point[0] + bool(block.end_point[1]))
+        self._html.update(rows)
+        if self._summaries:  # never closed: a text about the tag, not a summary
+            self._body.update(rows)
+            self._summaries = 0
 
     def _take(self, token: re.Match[bytes], row: int) -> None:
         if token["comment"]:
@@ -120,6 +125,8 @@ class TagPairs:
             self._show(row, token.start())
             return
         name = (token["name"] or token["raw"]).lower()
+        if name == b"summary":
+            self._summaries = max(0, self._summaries + (-1 if token["closes"] else 1))
         if name in _SHOWN or token["raw"]:
             self._show(row, token.start())
         if token["raw"] or name in _NEVER_CLOSED:
