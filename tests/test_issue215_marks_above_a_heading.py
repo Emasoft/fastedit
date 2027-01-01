@@ -94,6 +94,13 @@ def test_a_comment_as_a_link_elsewhere_is_no_link(run, sample):
     assert run(title + one + two, "delete", "One", "--force")[:2] == (0, title + two)
 
 
+@pytest.mark.parametrize("link", ["[comment](https://example.com)", '[Comment](a_(b) "title")', "[comment][other]", "[comment]()"])
+def test_the_text_of_a_link_is_not_its_label(run, link):
+    """GitHub issue 239: such a link uses no definition of that name, so the comment stays one."""
+    title, one, two = "# Title\n\n", f"## One\n\nSee {link}.\n\n[other]: https://example.com\n\n", "[comment]: <> (tool:start)\n## Two\n\ntext two\n"
+    assert run(title + one + two, "delete", "One", "--force")[:2] == (0, title + two)
+
+
 @pytest.mark.parametrize("last", ["<!-- tool:start -->\n", "text <a id='x'></a>\n", "[two]: https://example.com\n", "```\n<!-- tool:start -->\n```\n"])
 def test_what_belongs_to_the_section(run, last):
     """A comment below the text with a blank line under it, an anchor in a sentence, a link that is used, and code."""

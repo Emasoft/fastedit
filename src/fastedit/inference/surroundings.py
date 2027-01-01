@@ -36,6 +36,12 @@ _MARKS_IN_TEXT: dict[str, dict[str, re.Pattern[bytes]]] = {
         "link_reference_definition": re.compile(rb"\[(?P<label>[^\]]+)\]:\s*(?:#|<>)(?:\s|$)"),
     },
 }
+# The labels of definitions that links use, as group 1. What comes before it uses none: a definition, also in a list, a
+# quote or a code sample, and the text of ``[text](address)`` and ``[text][label]``.
+_LINK_LABELS = re.compile(
+    r"""^[ ]{0,3}\[[^\[\]]+\]:|\[[^\[\]]+\]:[ \t]*(?:\#|<>)
+    |\[[^\[\]]+\](?=\[[^\[\]]+\]|\([ \t]*(?:[^\s()]|\([^\s()]*\))*(?:[ \t]+(?:"[^"\n]*"|'[^'\n]*'))?[ \t]*\))
+    |\[([^\[\]]+)\]""", re.MULTILINE | re.VERBOSE)
 # Where a mark that touches the next symbol belongs to it, also without a blank line above.
 _TOUCHING_IS_ENOUGH = frozenset({"markdown"})
 
@@ -81,8 +87,7 @@ class Surroundings:
     @cached_property
     def _linked(self) -> frozenset[str]:
         """The labels that a link can use: ``[Back][top]`` uses ``[top]: #``, which is no comment then."""
-        # A definition is no use of its label, and neither is one in a list, a quote or a code sample.
-        names = re.finditer(r"^ {0,3}\[[^\[\]]+\]:|\[[^\[\]]+\]:[ \t]*(?:#|<>)|\[([^\[\]]+)\]", self._bytes.decode("utf-8"), re.MULTILINE)
+        names = _LINK_LABELS.finditer(self._bytes.decode("utf-8"))
         return frozenset(_label(name[1]) for name in names if name[1])
 
     def attached_at(self, row: int) -> tuple[int, int] | None:
