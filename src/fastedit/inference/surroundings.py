@@ -58,7 +58,9 @@ _TAG = re.compile(
     rb"""<!--.*?-->|<(script|style)\b.*?</\1\s*>
     |<(?P<closes>/?)(?P<name>[a-z][\w.:-]*)(?:[^<>"']|"[^"]*"|'[^']*')*?(?P<alone>/?)>""", re.DOTALL | re.IGNORECASE | re.VERBOSE)
 _ONLY_CLOSING_TAGS = re.compile(r"\s*(?:</[a-z][\w.:-]*\s*>\s*)+$", re.IGNORECASE)
-_ONLY_COMMENTS = re.compile(rb"(?:\s|<!--.*?-->)*")
+# A comment or an anchor below a closing tag without a blank line between them is no block of its own.
+_ONLY_A_MARK = re.compile(r"\s*(?:<!--.*-->|<a\s[^<>]*>\s*</a>)\s*$", re.IGNORECASE)
+_NO_CONTENT = re.compile(rb"(?:\s|<!--.*?-->|</[a-z][\w.:-]*\s*>)*", re.IGNORECASE)
 _NEVER_CLOSED = frozenset(b"area base br col embed hr img input link meta source track wbr".split())
 
 
@@ -204,10 +206,13 @@ class Surroundings:
         return list(self._pairs)
 
     def _opens_what_follows(self, row: int, line_end: int) -> bool:
-        """Whether only tags and comments stand from the tag in *row* down to *line_end*, so that they go with what follows."""
+        """Whether only tags and comments stand from *row*, with an opening tag, down to *line_end*.
+
+        Then they go with what follows. Closing tags can stand before the opening one: ``</div><div>``.
+        """
         text = self.lines[row].encode("utf-8")
-        tag = next((tag for tag in _TAG.finditer(text) if tag["name"]), None)
-        if tag is None or tag["closes"] or not _ONLY_COMMENTS.fullmatch(text, 0, tag.start()):
+        tag = next((tag for tag in _TAG.finditer(text) if tag["name"] and not tag["closes"]), None)
+        if tag is None or not _NO_CONTENT.fullmatch(text, 0, tag.start()):
             return False
         end = line_end
         while (end := blank_lines_around(self.lines, end, end)[0]) > row:
@@ -233,12 +238,15 @@ class Surroundings:
         if not split:
             return line_end, None
         opening = next((row for row in split if any(other >= line_end for other in pairs[row])), line_end)
-        if opening < line_end and not self._opens_what_follows(opening, line_end):
+        if opening < line_end and (
+            any(first <= other < line_end for other in pairs[opening]) or not self._opens_what_follows(opening, line_end)
+        ):
             return line_end, None
-        closing = [row for row in split if row < opening]
+        # A line that also closes a tag of this section cannot stay without it.
+        closing = [row for row in split if row < opening and not any(first <= other < line_end for other in pairs[row])]
         for row in range(split[0], opening):  # a line with more than the closing tags belongs to this section
             line = self.lines[row]
-            if line.strip() and not (_ONLY_CLOSING_TAGS.match(line) if row in closing else self.attached_at(row)):
+            if line.strip() and not (_ONLY_CLOSING_TAGS if row in closing else _ONLY_A_MARK).match(line) and self.attached_at(row) is None:
                 break
         else:
             last, _ = blank_lines_around(self.lines, split[0], split[0])

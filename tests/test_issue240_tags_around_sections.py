@@ -104,7 +104,21 @@ def test_closing_and_opening_tag_in_one_block(run):
     assert run(first + second, "edit", "--after", "A", "--snippet", NEW)[:2] == (0, f"{first}\n{NEW}\n{second}")
     assert run(first + second, "delete", "A", "--force")[:2] == (0, f"{DETAILS.format('a')}</details>\n{second}")
     line = first.rstrip("\n") + second
-    assert _ends(line)["A"] == ("<summary>b</summary>", "<summary>b</summary>")
+    assert run(line, "delete", "A", "--force")[:2] == (0, f"{DETAILS.format('a')}</details>{second}")
+
+
+def test_one_line_closes_a_tag_of_the_section_too():
+    source = f"{OPEN}\n{A}\n<section>\n\nx\n\n</section></div>\n\n{B}"
+    assert _ends(source)["A"] == ("</section></div>", "</section></div>")
+    source = f"{A}\n<section>\n\nx\n\n</section><div>\n\n{B}\n</div>\n"
+    assert _ends(source)["A"] == ("</section><div>", "</section><div>")
+
+
+@pytest.mark.parametrize("mark", ['<a id="b"></a>', "<!-- about B -->"])
+def test_a_mark_right_below_the_closing_tag(run, mark):
+    source = f"{OPEN}\n{A}\n</div>\n{mark}\n\n{B}"
+    assert run(source, "delete", "A", "--force")[:2] == (0, f"{OPEN}\n</div>\n{mark}\n\n{B}")
+    assert _ends(source)["A"] == ("text a", "</div>")
 
 
 def test_html_between_the_tags_goes_with_the_section(run):
