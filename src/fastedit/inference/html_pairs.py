@@ -24,10 +24,12 @@ _IN_TEXT = re.compile(rb"(?P<text>\\<|(?<!`)(?P<quote>`+)(?!`).*?(?<!`)(?P=quote
 # Comments that mark the start and the end of a part for a tool: ``x:start`` and ``x:end``, ``BEGIN x`` and ``END x``, ``x``
 # and ``/x``. Only two with the same name are a pair. In the second form a word behind the name counts too, when both have one.
 _START_OR_END = rb"(?:(?P<start>start|begin)|(?P<end>end|stop))"
+_NAME = rb"(?P<name>[a-z0-9@](?:(?!--+>)[^\s,;:])*)"  # also a path: two files in one folder are not the same
 _MARKERS = [re.compile(rb"<!--+\s*" + form, re.IGNORECASE) for form in (
-    rb"(?P<name>[a-z0-9@][\w.:@-]*?)(?:[:_.-]" + _START_OR_END + rb"(?=[\s,;]|--+>)|\s+" + _START_OR_END.replace(b"start>", b"start2>").replace(b"end>", b"end2>") + rb"\s*--+>)",
-    _START_OR_END + rb"(?:\s+of)?(?:\s*[:_-]\s*|\s+)(?P<name>[a-z0-9@][\w.@-]*)(?:[\s:,;-]+(?P<more>\w[\w.@-]*))?",
-    rb"(?P<slash>/)?(?P<name>[a-z0-9@][\w.@-]*)\s*(?:--+>|:\s|[\xe2-]\S*\s)",
+    rb"(?P<name>[a-z0-9@](?:(?!--+>)[^\s,;])*?)(?:[:_.-]" + _START_OR_END + rb"(?=[\s,;]|--+>)|\s+"
+    + _START_OR_END.replace(b"start>", b"start2>").replace(b"end>", b"end2>") + rb"\s*--+>)",
+    _START_OR_END + rb"(?:\s+of)?(?:\s*[:_-]\s*|\s+)" + _NAME + rb"(?:[\s:,;-]+(?P<more>\w(?:(?!--+>)[^\s,;])*))?",
+    rb"(?P<slash>/)?" + _NAME + rb"\s*(?:--+>|:\s|[\xe2-]\S*\s)",
 )]
 _NEVER_CLOSED = frozenset(b"area base br col embed hr img input link meta source track wbr".split())
 _SHOWN = frozenset(name.encode() for name in SHOWN)
@@ -60,6 +62,7 @@ class TagPairs:
         self._opened: list[_Opened] = []
         self._standing: Counter[bytes] = Counter()
         self._summaries = 0  # the ones open at this place of the block
+        self._summary_row = 0  # where the first of them opens
         self._marked: dict[tuple[int, bytes], list[tuple[_Opened, bytes]]] = {}  # start comments without an end yet, with the next word
         if b"</" in text or text.count(b"<!--") > 1:
             for block in self._blocks():
@@ -113,8 +116,8 @@ class TagPairs:
                 row = last
         rows = range(block.start_point[0], block.end_point[0] + bool(block.end_point[1]))
         self._html.update(rows)
-        if self._summaries:  # never closed: a text about the tag, not a summary
-            self._body.update(rows)
+        if self._summaries:  # not closed here: perhaps a text about the tag, see _clean_top
+            self._body.update(range(self._summary_row, rows.stop))
             self._summaries = 0
 
     def _take(self, token: re.Match[bytes], row: int) -> None:
@@ -135,7 +138,9 @@ class TagPairs:
         if not token["closes"]:
             self._opened.append(_Opened(name, row, token.start()))
             self._standing[name] += 1
-            self._summaries += name == b"summary"
+            if name == b"summary":
+                self._summary_row = self._summary_row if self._summaries else row
+                self._summaries += 1
             return
         while (other := self._opened.pop()).name != name:  # opened after the partner and never closed
             self._standing[other.name] -= 1
@@ -233,5 +238,12 @@ class TagPairs:
         if top <= first or any(self._shown.get(row, opening.at) < opening.at for row in range(top, opening.row + 1)):
             return None
         rows = range(opening.row, end)
-        goes_on = all(row in self._html and row not in self._body or not self._lines[row].strip() or is_mark(row) for row in rows)
+        # A summary with blank lines in it is no single block, so its rows are known only from the two tags.
+        in_summary = {
+            row for tag in self._between(opening.row, end) if tag.name == b"summary" and tag.row < tag.partner < end and self._shown.get(tag.row, tag.at) >= tag.at
+            for row in range(tag.row, tag.partner)
+        }
+        goes_on = all(
+            row in in_summary or row in self._html and row not in self._body or not self._lines[row].strip() or is_mark(row) for row in rows
+        )
         return top if goes_on else None
