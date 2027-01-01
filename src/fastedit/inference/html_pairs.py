@@ -22,8 +22,8 @@ _IN_HTML = re.compile(_TOKEN, re.DOTALL | re.IGNORECASE | re.VERBOSE)
 # In a paragraph ``\\<`` and what stands in backquotes are text.
 _IN_TEXT = re.compile(rb"(?P<text>\\<|(?<!`)(?P<quote>`+)(?!`).*?(?<!`)(?P=quote)(?!`))|" + _TOKEN, re.DOTALL | re.IGNORECASE | re.VERBOSE)
 # Comments that mark the start and the end of a part for a tool: ``x:start`` and ``x:end``, ``BEGIN x`` and ``END x``, ``x``
-# and ``/x``. Only two with the same name are a pair. In the second form the words behind the name count too, without versions: those
-# of one have to begin like those of the other.
+# and ``/x``. Only two with the same name are a pair. In the second form the words behind the name count too: those
+# of one have to begin like those of the other. Numbers and versions are compared apart, so one of the two can be without them.
 _START_OR_END = rb"(?:(?P<start>start|begin)|(?P<end>end|stop))"
 _NAME = rb"(?P<name>[a-z0-9@](?:(?!--+>)[^\s,;:])*)"  # also a path: two files in one folder are not the same
 _MARKERS = [re.compile(rb"<!--+\s*" + form, re.IGNORECASE | re.DOTALL) for form in (
@@ -33,7 +33,7 @@ _MARKERS = [re.compile(rb"<!--+\s*" + form, re.IGNORECASE | re.DOTALL) for form 
     rb"(?P<slash>/)?" + _NAME + rb"\s*(?:--+>|:\s|[\xe2-]\S*\s)",
 )]
 _WORD = re.compile(rb"[^\s:,;()]*\w[^\s:,;()]*")
-_VERSION = re.compile(rb"(?:v\d[\d.]*|\d+(?:\.\d+)+)$", re.IGNORECASE)
+_NUMBER = re.compile(rb"v?\d[\d.]*$", re.IGNORECASE)
 _NEVER_CLOSED = frozenset(b"area base br col embed hr img input link meta source track wbr".split())
 _SHOWN = frozenset(name.encode() for name in SHOWN)
 
@@ -49,6 +49,10 @@ class _Opened(NamedTuple):
     name: bytes
     row: int
     at: int
+
+
+def _begin_alike(some: list[bytes], others: list[bytes]) -> bool:
+    return all(a == b for a, b in zip(some, others, strict=False))
 
 
 class TagPairs:
@@ -67,7 +71,7 @@ class TagPairs:
         self._standing: Counter[bytes] = Counter()
         self._summaries = 0  # the ones open at this place of the block
         self._summary_row = 0  # where the first of them opens
-        self._marked: dict[tuple[int, bytes], list[tuple[_Opened, list[bytes]]]] = {}  # start comments without an end yet, with the next words
+        self._marked: dict[tuple[int, bytes], list[tuple[_Opened, list[bytes], list[bytes]]]] = {}  # start comments without an end yet, with the next words
         if b"</" in text or text.count(b"<!--") > 1:
             for block in self._blocks():
                 self._read(block)
@@ -162,17 +166,18 @@ class TagPairs:
             return
         found = marker.groupdict()
         name = found["name"].lower()
-        more = [word for word in _WORD.findall((found.get("more") or b"").lower()) if not _VERSION.match(word)]
+        words = _WORD.findall((found.get("more") or b"").lower())
+        more, numbers = [word for word in words if not _NUMBER.match(word)], [word for word in words if _NUMBER.match(word)]
         standing = self._marked.setdefault((form == 2, name), [])
         if not (found.get("end") or found.get("end2") or found.get("slash")):
-            standing.append((_Opened(name, row, token.start()), more))
+            standing.append((_Opened(name, row, token.start()), more, numbers))
             return
-        number = next((n for n in range(len(standing) - 1, -1, -1) if all(a == b for a, b in zip(more, standing[n][1], strict=False))), None)
+        number = next((n for n in range(len(standing) - 1, -1, -1) if _begin_alike(more, standing[n][1]) and _begin_alike(numbers, standing[n][2])), None)
         if number is None:
             return
-        start, _ = standing.pop(number)
+        start, *words = standing.pop(number)
         if start.row != row:
-            name = b"!" + name
+            name = b" ".join((b"!" + name, *words[0], *words[1]))  # the end of one part is no partner for the start of another
             self._tags += (_Tag(start.row, start.at, row, name), _Tag(row, token.start(), start.row, name))
 
     def _between(self, first: int, end: int) -> list[_Tag]:

@@ -225,7 +225,7 @@ def test_the_tags_are_read_once(monkeypatch):
         assert len(reads) == 1
 
 
-MARKERS = [("x:start", "x:end"), ("BEGIN A.B C.MD V1 BLOCK", "END A.B C.MD BLOCK"), ("Begin section: One", "End section: One"), ("X_START", "X_END"), ("x", "/x"), ("x: rules", "/x"), ("a:b-start - do not edit", "a:b-end"), ("BEGIN docs/a.md", "END docs/a.md"), ("docs/a.md", "/docs/a.md"), ("START x made by y", "END x made by y, keep it"), ("BEGIN x: do not edit", "END x")]
+MARKERS = [("BEGIN step 1.1", "END step 1.1"), ("BEGIN tool 5 block", "END tool block"), ("x:start", "x:end"), ("BEGIN A.B C.MD V1 BLOCK", "END A.B C.MD BLOCK"), ("Begin section: One", "End section: One"), ("X_START", "X_END"), ("x", "/x"), ("x: rules", "/x"), ("a:b-start - do not edit", "a:b-end"), ("BEGIN docs/a.md", "END docs/a.md"), ("docs/a.md", "/docs/a.md"), ("START x made by y", "END x made by y, keep it"), ("BEGIN x: do not edit", "END x")]
 
 
 @pytest.mark.parametrize(("start", "end"), MARKERS)
@@ -242,7 +242,7 @@ def test_start_and_end_comments_are_a_pair(run, start, end):
     assert run(inside, "delete", "A", "--force")[:2] == (0, B)
 
 
-@pytest.mark.parametrize(("start", "end"), [("x:start", "y:end"), ("note", "x:end"), ("x:start", "x:start"), ("the start of it", "the end of it is open"), ("Begin section: One", "End section: Two"), ("x is a note", "/x"), ("BEGIN docs/a.md", "END docs/b.md"), ("docs/a:start", "docs/b:end"), ("docs/a", "/docs/b"), ("BEGIN x#1", "END x#2"), ("BEGIN step 1", "END step 2"), ("BEGIN section: Getting Started", "END section: Getting Help")])
+@pytest.mark.parametrize(("start", "end"), [("x:start", "y:end"), ("note", "x:end"), ("x:start", "x:start"), ("the start of it", "the end of it is open"), ("Begin section: One", "End section: Two"), ("x is a note", "/x"), ("BEGIN docs/a.md", "END docs/b.md"), ("docs/a:start", "docs/b:end"), ("docs/a", "/docs/b"), ("BEGIN x#1", "END x#2"), ("BEGIN step 1", "END step 2"), ("BEGIN step 1.1", "END step 1.2"), ("BEGIN step v1", "END step v2"), ("BEGIN section: Getting Started", "END section: Getting Help")])
 def test_comments_that_are_no_pair(start, end):
     assert _ends(f"<!-- {start} -->\n\n{A}\n<!-- {end} -->\n\n{B}")["A"] == ("text a", "text a")
 
@@ -283,6 +283,15 @@ def test_content_behind_the_end_of_a_summary(run):
     assert "Only in A" not in run(source, "delete", "A", "--force")[1]
 
 
-def test_another_tag_that_opens_on_the_line_of_the_summary(run):
-    source = f"{A}\n<section>\n<div><summary>\n\n**B**\n\n</summary> Only in A </div>\n\n{B}\n</section>\n"
-    assert "Only in A" not in run(source, "delete", "A", "--force")[1]
+@pytest.mark.parametrize("tag", ["div", "details"])
+def test_another_tag_that_opens_on_the_line_of_the_summary(run, tag):
+    source = f"{A}\n<section>\n<{tag}><summary>\n\n**B**\n\n</summary> Only in A </{tag}>\n\n{B}\n</section>\n"
+    assert run(source, "delete", "A", "--force")[:2] == (0, f"{B}\n</section>\n")
+
+
+@pytest.mark.parametrize(("one", "two"), [("section: One", "section: Two"), ("step 3", "step 1.1")])
+def test_the_start_marker_of_another_part_stays(run, one, two):
+    """Content behind the end marker keeps the end of the section down there, so that marker goes with it."""
+    rest = f"<!-- BEGIN {two} -->\n\n{B}\n<!-- END {two} -->\n"
+    source = f"<!-- BEGIN {one} -->\n\n{A}\n<!-- END {one} --> **more**\n\n{rest}"
+    assert run(source, "delete", "A", "--force")[:2] == (0, f"<!-- BEGIN {one} -->\n\n{rest}")
