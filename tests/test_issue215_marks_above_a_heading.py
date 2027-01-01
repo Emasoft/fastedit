@@ -9,9 +9,9 @@ NEW = "## New\n\ntext new\n"
 MARKS = {
     "one line": "<!-- tool:start -->\n", "several lines": "<!--\ntool:start\n\nkeep\n-->\n", "two": "<!-- a -->\n<!-- tool:start -->\n",
     "says end inside": "<!-- the end of the list is open -->\n", "link definition": "[//]: # (tool:start)\n", "comment as a link": "[comment]: <> (tool:start)\n",
-    "anchor": '<a id="two"></a>\n', "anchor with a name": '<a name="two"></a>\n',
+    "anchor": '<a id="two"></a>\n', "anchor with a name": '<a name="two"></a>\n', "comment and anchor": '<!-- TOC --><a name="two"></a>\n',
 }
-RIGHT_BELOW_TEXT = ("one line", "several lines", "two", "says end inside")  # the others are a part of the paragraph there
+RIGHT_BELOW_TEXT = ("one line", "several lines", "two", "says end inside", "comment and anchor")  # the others are a part of the paragraph there
 
 
 @pytest.fixture
@@ -99,6 +99,15 @@ def test_the_text_of_a_link_is_not_its_label(run, link):
     """GitHub issue 239: such a link uses no definition of that name, so the comment stays one."""
     title, one, two = "# Title\n\n", f"## One\n\nSee {link}.\n\n[other]: https://example.com\n\n", "[comment]: <> (tool:start)\n## Two\n\ntext two\n"
     assert run(title + one + two, "delete", "One", "--force")[:2] == (0, title + two)
+
+
+@pytest.mark.parametrize("line", ["<!-- note --><p>Only in One</p>\n", "<!-- a\nb --> Only in One\n", "<!-- note --><p>Only in One</p></div>\n"])
+@pytest.mark.parametrize("gap", ["\n", ""])
+def test_text_behind_a_comment_belongs_to_the_section(run, line, gap):
+    """GitHub issue 242: a block that starts with a comment was taken for one, also with text behind it."""
+    title, one, two = "# Title\n\n", "## One\n\ntext one\n\n", "## Two\n\ntext two\n"
+    assert run(title + one + line + gap + two, "delete", "One", "--force")[:2] == (0, title + two)
+    assert run(title + one + line + gap + two, "delete", "Two", "--force")[1].rstrip("\n") == (title + one + line).rstrip("\n")
 
 
 @pytest.mark.parametrize("last", ["<!-- tool:start -->\n", "text <a id='x'></a>\n", "[two]: https://example.com\n", "```\n<!-- tool:start -->\n```\n"])

@@ -34,7 +34,7 @@ _TEXT_NODE_TYPES: dict[str, frozenset[str]] = {"yaml": frozenset({"block_scalar"
 # tool has no rule of its own: with one, a delete of the section above took it and left the start marker alone.
 _MARKS_IN_TEXT: dict[str, dict[str, re.Pattern[bytes]]] = {
     "markdown": {
-        "html_block": re.compile(rb"<!--|<a\s[^<>]*>\s*</a>\s*$", re.IGNORECASE),
+        "html_block": re.compile(rb"(?:(?:<!--(?:(?!-->).)*-->|<a\s[^<>]*>\s*</a>)\s*)+$", re.IGNORECASE | re.DOTALL),
         "paragraph": re.compile(rb"<a\s[^<>]*>\s*</a>\s*$", re.IGNORECASE),
         "link_reference_definition": re.compile(rb"\[(?P<label>[^\]]+)\]:\s*(?:#|<>)(?:\s|$)"),
     },
