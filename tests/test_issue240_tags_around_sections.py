@@ -225,7 +225,7 @@ def test_the_tags_are_read_once(monkeypatch):
         assert len(reads) == 1
 
 
-MARKERS = [("x:start", "x:end"), ("BEGIN a.b V1 BLOCK", "END a.b BLOCK"), ("X_START", "X_END"), ("x", "/x"), ("x: rules", "/x"), ("a:b-start - do not edit", "a:b-end")]
+MARKERS = [("x:start", "x:end"), ("BEGIN A.B C.MD V1 BLOCK", "END A.B C.MD BLOCK"), ("Begin section: One", "End section: One"), ("X_START", "X_END"), ("x", "/x"), ("x: rules", "/x"), ("a:b-start - do not edit", "a:b-end")]
 
 
 @pytest.mark.parametrize(("start", "end"), MARKERS)
@@ -242,6 +242,19 @@ def test_start_and_end_comments_are_a_pair(run, start, end):
     assert run(inside, "delete", "A", "--force")[:2] == (0, B)
 
 
-@pytest.mark.parametrize(("start", "end"), [("x:start", "y:end"), ("note", "x:end"), ("x:start", "x:start"), ("the start of it", "x:end")])
+@pytest.mark.parametrize(("start", "end"), [("x:start", "y:end"), ("note", "x:end"), ("x:start", "x:start"), ("the start of it", "the end of it is open"), ("Begin section: One", "End section: Two"), ("x is a note", "/x")])
 def test_comments_that_are_no_pair(start, end):
     assert _ends(f"<!-- {start} -->\n\n{A}\n<!-- {end} -->\n\n{B}")["A"] == ("text a", "text a")
+
+
+def test_markers_that_touch_the_heading(run):
+    """The form of issue 215: both markers stay when the section between them goes, as tags do."""
+    start, end = "<!-- x:start -->\n", "<!-- x:end -->\n"
+    assert run(f"{A}\n{start}{B}\n{end}", "delete", "B", "--force")[:2] == (0, f"{A}\n{start}{end}")
+    assert run(f"{A}\n{start}{B}{end}", "delete", "A", "--force")[:2] == (0, f"{start}{B}{end}")
+
+
+@pytest.mark.parametrize("line", ["<p>Only in A</p>", "<img src='a.png'>", "<div>Only in A</div>"])
+def test_content_in_a_block_that_goes_on_is_not_left_behind(run, line):
+    """Only a summary stays with the block: it is about all of it. The rest was written above the next heading."""
+    assert run(f"{A}\n<div>\n{line}\n\n{B}\n{CLOSE}", "delete", "A", "--force")[:2] == (0, f"{B}\n{CLOSE}")

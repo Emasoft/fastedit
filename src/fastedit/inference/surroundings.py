@@ -29,8 +29,8 @@ _INNER_COMMENTS: dict[str, tuple[bytes, ...]] = {"rust": (b"//!", b"/*!")}
 _TEXT_NODE_TYPES: dict[str, frozenset[str]] = {"yaml": frozenset({"block_scalar"})}
 _ANCHOR = rb"""<a\s(?:[^<>"']|"[^"]*"|'[^']*')*>\s*</a>\s*"""
 # Markdown has no comments of its own. These stand for one, or mark the heading below (issue #215): ``<!-- x -->``,
-# ``[//]: # (x)``, which shows nothing, and an anchor alone on its line. The end marker of a
-# tool has no rule of its own: with one, a delete of the section above took it and left the start marker alone.
+# ``[//]: # (x)``, which shows nothing, and an anchor alone on its line. A start and an end
+# marker of a tool are a pair, like tags: see html_pairs.
 _MARKS_IN_TEXT: dict[str, dict[str, re.Pattern[bytes]]] = {
     "markdown": {
         # An anchor alone, or a comment with nothing but tags beside it: text or an image there belongs to the section (issue #242).
