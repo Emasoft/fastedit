@@ -13,6 +13,7 @@ FORMS = {
     "typescript": ("a.ts", "class C {\n", "  a(x: number) {\n", "%s(x);", "  }\n", "}\n", 4, "if (x > 0) {\n  %s\n}"),
     "typescript, decorated": ("a.ts", "class C {\n  @D()\n", "  a(x: number) {\n", "%s(x);", "  }\n", "}\n", 4, "if (x > 0) {\n  %s\n}"),
     "javascript": ("a.js", "", "function a(x) {\n", "%s(x);", "}\n", "\nlet y = 1;\n", 2, "if (x > 0) {\n  %s\n}"),
+    "scala": ("a.scala", "object O {\n", "  def a(x: Int): Unit = {\n", "%s(x)", "  }\n", "}\n", 4, "if (x > 0) {\n  %s\n}"),
     "go": ("a.go", "package p\n\n", "func a(x int) {\n", "%s(x)", "}\n", "\nvar y = 1\n", 4, "if x > 0 {\n    %s\n}"),
     "rust": ("a.rs", "", "fn a(x: i32) {\n", "%s(x);", "}\n", "\nstatic Y: i32 = 1;\n", 4, "if x > 0 {\n    %s\n}"),
     "kotlin": ("a.kt", "class C {\n", "    fun a(x: Int) {\n", "%s(x)", "    }\n", "}\n", 8, "if (x > 0) {\n    %s\n}"),
@@ -23,7 +24,7 @@ FORMS = {
     "lua": ("a.lua", "", "local function a(x)\n", "%s(x)", "end\n", "\nreturn a\n", 2, "if x then\n  %s\nend"),
     "julia": ("a.jl", "", "function a(x)\n", "%s(x)", "end\n", "\nb() = 1\n", 4, "if x > 0\n    %s\nend"),
 }
-needs_the_extra = {"lua", "julia", "elixir"}
+needs_the_extra = {"lua", "julia", "elixir", "scala"}
 
 
 def _asked(*_args):
@@ -162,6 +163,28 @@ def test_a_shape_that_can_go_on_asks_the_model(name, language, head, end, lines)
 def test_the_value_of_the_old_body_does_not_go_for_a_return_with_a_condition(name, language, source, lines):
     with pytest.raises(ValueError, match="the model was asked"):
         chunked_merge(source, lines, name, _asked, language=language, replace="a")
+
+
+JULIA = "function a(x)\n    old(x)\n    %s\nend\n"
+SCALA = "object O {\n  def a(x: Int): Int = {\n    old(x)\n    %s\n  }\n}\n"
+
+
+@pytest.mark.parametrize("value", ["x", "1", "x + 1", "-x", "x[1]", "x.y", "(x, 1)", "[x]", "nothing", "x ? 1 : 2"])
+@pytest.mark.parametrize("lines", ["    if x > 0\n        return 1\n    end\n", "    fresh(x)\n"], ids=["a guard", "a call"])
+def test_the_value_of_a_julia_function(value, lines):
+    pytest.importorskip("tree_sitter_language_pack")
+    with pytest.raises(ValueError, match="the model was asked"):
+        chunked_merge(JULIA % value, lines + "end\n", "a.jl", _asked, language="julia", replace="a")
+    new = "    fresh(x)\n    x + 2\n"
+    assert chunked_merge(JULIA % value, new + "end\n", "a.jl", _asked, language="julia", replace="a").merged_code == "function a(x)\n" + new + "end\n"
+
+
+@pytest.mark.parametrize("value", ["x", "1", "x + 1", "-x", "x.y", "(x, 1)", "null"])
+@pytest.mark.parametrize("lines", ["    if (x > 0) {\n      return 1\n    }\n", "    fresh(x)\n"], ids=["a guard", "a call"])
+def test_the_value_of_a_scala_function(value, lines):
+    pytest.importorskip("tree_sitter_language_pack")
+    with pytest.raises(ValueError, match="the model was asked"):
+        chunked_merge(SCALA % value, lines + "  }\n", "a.scala", _asked, language="scala", replace="a")
 
 
 @pytest.mark.parametrize(("name", "language", "source", "lines"), [

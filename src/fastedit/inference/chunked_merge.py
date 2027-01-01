@@ -4212,7 +4212,10 @@ _LAST_VALUES = {
     "rust": re.compile(r"(?!.*(?:statement|declaration|item)$)"),
     **dict.fromkeys(("ruby", "elixir"), re.compile(
         r".*(?:identifier|variable|literal|string|integer|float|symbol|constant|array|hash|true|false|nil|boolean|atom|tuple|list|map"
-        r"|binary|unary|self|charlist)")),
+        r"|binary|unary|self|charlist|element_reference|conditional)")),
+    **dict.fromkeys(("julia", "scala"), re.compile(
+        r".*(?:identifier|literal|string|(?:binary|unary|infix|prefix|field|index|tuple|vector|matrix|range|comprehension|ternary|quote|parenthesized"
+        r"|instance|interpolated_string)_expression)$")),
 }
 _WRAPS_STATEMENTS = frozenset({"statements", "statement_list", "block", "body_statement"})
 
@@ -4400,7 +4403,8 @@ def _with_new_body(target, original_lines: list[str], body: str, language: str |
     start = len("".join(original_lines[:target.line_start - 1]).encode("utf-8"))
     head = raw[start:old.start_byte].decode("utf-8").rstrip()
     opener = _opener_of(old)
-    if head.endswith(("=", "=>")) or (opener is not None and opener.type in ("=", "=>")):
+    braces = opener is not None and opener.type == "{"  # Scala: ``def a() = {``
+    if (head.endswith(("=", "=>")) and not braces) or (opener is not None and opener.type in ("=", "=>")):
         raise ValueError(f"'{target.name}' is one expression without a body of its own. Give the whole function in the snippet.")
     closing = ""
     if opener is not None:
