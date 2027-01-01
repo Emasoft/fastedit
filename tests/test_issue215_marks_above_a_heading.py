@@ -9,9 +9,9 @@ NEW = "## New\n\ntext new\n"
 MARKS = {
     "one line": "<!-- tool:start -->\n", "several lines": "<!--\ntool:start\n\nkeep\n-->\n", "two": "<!-- a -->\n<!-- tool:start -->\n",
     "says end inside": "<!-- the end of the list is open -->\n", "link definition": "[//]: # (tool:start)\n", "comment as a link": "[comment]: <> (tool:start)\n",
-    "anchor": '<a id="two"></a>\n', "anchor with a name": '<a name="two"></a>\n',
+    "anchor": '<a id="two"></a>\n', "anchor with a name": '<a name="two"></a>\n', "comment and tag": '<!-- box --><div>\n', "comment and quotes": '<!-- box --><span title="a > b"></span>\n', "comment and anchor": '<!-- TOC --><a name="two"></a>\n',
 }
-RIGHT_BELOW_TEXT = ("one line", "several lines", "two", "says end inside")  # the others are a part of the paragraph there
+RIGHT_BELOW_TEXT = ("one line", "several lines", "two", "says end inside", "comment and anchor", "comment and tag", "comment and quotes")  # the others are a part of the paragraph there
 
 
 @pytest.fixture
@@ -76,7 +76,7 @@ def test_an_end_marker_right_below_the_text_goes_with_it(run):
     assert run(source, "delete", "One", "--force")[:2] == (0, "# Title\n\n<!-- tool:start -->\n\n## Two\n\ntext two\n")
 
 
-@pytest.mark.parametrize("link", ["[Back][top]", "[top]", "[TOP][]", "the [top]: a link", "[a\nb][ Top ]"])
+@pytest.mark.parametrize("link", ["[Back][top]", "[top]", "[TOP][]", "the [top]: a link", "[Back][top](note)", "[a][][top](x)", "[![x](y.png)][top](note)", "[![x](y.png)][top]", "[a\nb][ Top ]"])
 @pytest.mark.parametrize("definition", ["[top]: #\n", "[top]: <>\n", '[top]: # "Up"\n'])
 def test_a_definition_that_a_link_uses_is_no_comment(run, link, definition):
     title, one, two = "# Title\n\n", f"## One\n\nSee {link}.\n\n", "## Two\n\ntext two\n"
@@ -92,6 +92,22 @@ def test_the_label_of_a_used_definition_in_another_case(run):
 def test_a_comment_as_a_link_elsewhere_is_no_link(run, sample):
     title, one, two = f"# Title\n\n{sample}\n", "## One\n\ntext one\n\n", "[//]: # (tool:start)\n## Two\n\ntext two\n"
     assert run(title + one + two, "delete", "One", "--force")[:2] == (0, title + two)
+
+
+@pytest.mark.parametrize("link", ["[comment](https://example.com)", '[Comment](a_(b) "title")', "[comment][other]", "[comment][not defined]", "[comment]()"])
+def test_the_text_of_a_link_is_not_its_label(run, link):
+    """GitHub issue 239: such a link uses no definition of that name, so the comment stays one."""
+    title, one, two = "# Title\n\n", f"## One\n\nSee {link}.\n\n[other]: https://example.com\n\n", "[comment]: <> (tool:start)\n## Two\n\ntext two\n"
+    assert run(title + one + two, "delete", "One", "--force")[:2] == (0, title + two)
+
+
+@pytest.mark.parametrize("line", ["<!-- note --><p>Only in One</p>\n", "<!-- logo --><img src='a.png'>\n", "<!-- a\nb --> Only in One\n", "<!-- note --><p>Only in One</p></div>\n"])
+@pytest.mark.parametrize("gap", ["\n", ""])
+def test_text_behind_a_comment_belongs_to_the_section(run, line, gap):
+    """GitHub issue 242: a block that starts with a comment was taken for one, also with text behind it."""
+    title, one, two = "# Title\n\n", "## One\n\ntext one\n\n", "## Two\n\ntext two\n"
+    assert run(title + one + line + gap + two, "delete", "One", "--force")[:2] == (0, title + two)
+    assert run(title + one + line + gap + two, "delete", "Two", "--force")[1].rstrip("\n") == (title + one + line).rstrip("\n")
 
 
 @pytest.mark.parametrize("last", ["<!-- tool:start -->\n", "text <a id='x'></a>\n", "[two]: https://example.com\n", "```\n<!-- tool:start -->\n```\n"])

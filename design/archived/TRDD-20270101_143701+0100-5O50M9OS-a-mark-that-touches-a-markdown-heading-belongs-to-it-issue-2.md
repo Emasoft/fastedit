@@ -1,10 +1,10 @@
 ---
 trdd-id: 5O50M9OS
 title: A mark that touches a Markdown heading belongs to it (issue 215)
-column: testing
-status: tasked
+column: complete
+status: archived
 created: 2027-01-01T14:37:01+0100
-updated: 2027-01-01T15:01:04+0100
+updated: 2027-01-01T15:11:11+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix
@@ -24,6 +24,8 @@ implementation-commits: [c6307c8, 40e2ea6, 74643ae, fe44f9e]
 
 - 2027-01-01T14:37:01+0100 — MANDATE issued by main-agent@fastedit (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
 - 2027-01-01T14:37:48+0100 — column → testing by main-agent@fastedit.
+- 2027-01-01T15:11:11+0100 — Closed by main-agent@fastedit. The GitHub issue stays open until release 0.9.0.
+- 2027-01-01T15:11:11+0100 — COMPLETE by main-agent@fastedit. archived as complete (from column testing).
 
 ## Goal
 
@@ -41,8 +43,9 @@ An anchor goes with its heading also when links point to it, as the own anchor o
 
 - [x] The new tests and the neighbours pass, and the new tests fail on the code before
 - [x] On the 576 real files with such marks no section gets longer, and each one that gets shorter loses only marks
-- [ ] The full suite passes on the commit that is merged
-- [ ] The examples are right on main after the merge, and the issue has a comment
+- [x] The full suite passes on the commit that is merged
+- [x] The examples are right on main after the merge, and the issue has a comment
 The full suite on 49763e6: 7,002 passed, 0 failed, 44 skipped, 64 deselected. Small checks ran beside it. Pull request 238.
 The comparison of the 576 real files and the form check were repeated on the code of 74643ae, with the same result: 574 sections end earlier, each only by marks, and none later.
 No used definition stands above a heading in the 576 files, so the rule for those rests on the new tests alone.
+The full suite on 15047a2: 7,025 passed, 0 failed, 44 skipped, 64 deselected. Merged with pull request 238 as 1e8536c, which has the same files.
