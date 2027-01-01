@@ -1,10 +1,10 @@
 ---
 trdd-id: BAO8TTQK
 title: An opening tag above a Markdown heading stays where it is (issue 240)
-column: testing
+column: backburner
 status: tasked
 created: 2027-01-01T15:13:44+0100
-updated: 2027-01-01T16:33:18+0100
+updated: 2027-01-01T16:38:40+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix
@@ -24,6 +24,7 @@ implementation-commits: [e4815bc, 03be369, a21b6f8, 0788ee7, d639971, 7723494, 6
 
 - 2027-01-01T15:13:44+0100 — MANDATE issued by main-agent@fastedit (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
 - 2027-01-01T15:31:07+0100 — column → testing by main-agent@fastedit.
+- 2027-01-01T16:38:40+0100 — column → backburner by main-agent@fastedit.
 
 ## Goal
 
@@ -43,6 +44,7 @@ d639971 took a block that opens with two tags on one line for a part of the sect
 Stopping rule, set on 2027-01-01 before the third review of pull request 241: when it finds another real fault in the rule for tags, the rule is taken out of the pull request, issue 239 is merged alone, and issue 240 waits until after release 0.9.0.
 6b8f6c3 keeps a closing tag with a comment on its line. The broken pairs of the random layouts, 336 in about 9,000 deletes, 332 of them different, by cause: 248 other text or HTML beside the tags, 45 one line that also closes an inner tag, 15 a closing and an opening tag on one line, 24 a tag behind an inline element. No layout is worse than on 55b7b9a, two are worse than on main, both with a tag behind br. Real files with tags take 4.5 percent more in the section map, counted on 7723494.
 Corrections to the entry above: the causes were assigned by looking at the text. Tested by taking the other content out and deleting again, the 332 different broken pairs are: 172 other text or HTML beside the tags (10 of them a br behind the tag), 79 one line that also closes an inner tag, 49 a closing and an opening tag on one line, 32 a tag behind an inline element. The cost on real files varied between 0 and 4.5 percent over the runs. Stopping rule: a real fault in the rule for tags from any source counts, not only from the third review. Then the rule is taken out in a commit of its own with its own full suite.
+The stopping rule applied on 2027-01-01: with text and an opening tag on one line, as in <p>text</p><div>, a delete leaves the text of the section behind, which main does not. The rule was taken out in 4c11d5e. The work is in the commits up to b6bdc95. To go on: take the tag whose partner is in the next section, not the first one on the line, add such lines and text before closing tags to the random layouts, and compare what is left behind with main for every layout. It goes into a pull request of its own after the release of 0.9.0.
 
 ## Checks
 
