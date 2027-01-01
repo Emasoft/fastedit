@@ -4,6 +4,7 @@ import json
 import pytest
 
 from fastedit import cli
+from fastedit.data_gen.ast_analyzer import parse_code
 from fastedit.inference.ast_utils import get_ast_map_from_source
 
 NEW = "## New\n\ntext new\n"
@@ -107,12 +108,14 @@ def test_closing_and_opening_tag_in_one_block(run):
     assert run(line, "delete", "A", "--force")[:2] == (0, f"{DETAILS.format('a')}</details>{second}")
 
 
-@pytest.mark.parametrize("inner", ["\n\nx\n\n", "\n"])
-def test_one_line_closes_a_tag_of_the_section_too(inner):
-    source = f"{OPEN}\n{A}\n<section>{inner}</section></div>\n\n{B}"
+def test_one_line_closes_a_tag_of_the_section_too(run):
+    """With a text between them the two tags of the section cannot stay, so the line goes with it."""
+    source = f"{OPEN}\n{A}\n<section>\n\nx\n\n</section></div>\n\n{B}"
     assert _ends(source)["A"] == ("</section></div>", "</section></div>")
-    source = f"{A}\n<section>{inner}</section><div>\n\n{B}\n</div>\n"
+    source = f"{A}\n<section>\n\nx\n\n</section><div>\n\n{B}\n</div>\n"
     assert _ends(source)["A"] == ("</section><div>", "</section><div>")
+    empty = f"<section>\n</section></div>\n\n{B}"
+    assert run(f"{OPEN}\n{A}\n{empty}", "delete", "A", "--force")[:2] == (0, f"{OPEN}\n{empty}")
 
 
 @pytest.mark.parametrize("mark", ['<a id="b"></a>', "<!-- about B -->"])
@@ -120,6 +123,75 @@ def test_a_mark_right_below_the_closing_tag(run, mark):
     source = f"{OPEN}\n{A}\n</div>\n{mark}\n\n{B}"
     assert run(source, "delete", "A", "--force")[:2] == (0, f"{OPEN}\n</div>\n{mark}\n\n{B}")
     assert _ends(source)["A"] == ("text a", "</div>")
+
+
+def test_the_line_that_opens_has_another_tag(run):
+    """Its partner stands below it and goes with the block."""
+    second = f"<details><summary>\nB\n</summary>\n\n{B}\n</details>\n"
+    assert run(f"{A}\n{second}", "delete", "A", "--force")[:2] == (0, second)
+    assert run(f"{A}\n{second}", "edit", "--after", "A", "--snippet", NEW)[:2] == (0, f"{A}\n{NEW}\n{second}")
+
+
+@pytest.mark.parametrize("line", ["<p>Only in A</p><div>", "<p>Only in A</p></div><div>", "<img src='a.png'><div>", "<!-- c --><progress></progress><div>", "<ul><li></li></ul><div>"])
+def test_content_before_the_opening_tag_is_not_left_behind(run, line):
+    before = f"{OPEN}\n" if "</div>" in line else ""
+    assert run(f"{before}{A}\n{line}\n\n{B}\n{CLOSE}", "delete", "A", "--force")[:2] == (0, f"{before}{B}\n{CLOSE}")
+
+
+@pytest.mark.parametrize(("text", "last"), [
+    (f"<x-box>\n\n{A.rstrip()}\n</x-box>\n\n{B}", "text a"),
+    (f"{A.rstrip()}\n<x-box>\n\n{B}\n</x-box>\n", "text a"),
+    (f"{A}\n<br><div>\n\n{B}\n{CLOSE}", "text a"),
+    (f"{OPEN}\n{A}\nUse `</div>` here\n\n{B}\n{CLOSE}", "Use `</div>` here"),
+    (f"{OPEN}\n{A}\nUse \\</div> here\n\n{B}\n{CLOSE}", "Use \\</div> here"),
+    (f"{A}\n{OPEN}\nplain\n\n{B}\n{CLOSE}", '<div class="x">\n\nplain'),
+], ids=["closes below a text", "opens below a text", "behind a line break", "code", "escaped", "text in the next block"])
+def test_tags_in_a_paragraph(text, last):
+    assert _ends(text)["A"][0] == last.rsplit("\n", 1)[-1]
+
+
+def test_a_comment_over_several_lines_before_the_tag(run):
+    second = f"<!-- a\n\nb --> <div>\n\n{B}\n{CLOSE}"
+    assert run(f"{A}\n{second}", "delete", "A", "--force")[:2] == (0, second)
+
+
+def test_a_comment_and_a_tag_right_above_the_heading(run):
+    """They go with the section when the partner does, and stay when that stays."""
+    line = "<!-- c --><table>\n"
+    assert run(f"{A}\n{line}{B}\n</table>\n\nmore\n", "delete", "B", "--force")[:2] == (0, A)
+    assert run(f"{A}\n{line}{B}\n</table>\n", "delete", "B", "--force")[:2] == (0, f"{A}\n{line}</table>\n")
+
+
+def test_a_new_section_does_not_go_into_a_pair_on_the_line_of_the_closing_tag(run):
+    source = f"{OPEN}\n{A}\n</div><table>\n\n</table>\n"
+    assert run(source, "edit", "--after", "A", "--snippet", NEW)[:2] == (0, f"{source}\n{NEW}")
+
+
+def test_a_long_block_takes_time_in_proportion():
+    """The line of each tag was counted from the start of its block, which took 9 seconds for 20,000 rows."""
+    from fastedit.inference import html_pairs
+
+    class Counting(bytes):
+        read = 0
+
+        def __getitem__(self, part):
+            found = super().__getitem__(part)
+            if isinstance(part, slice):
+                Counting.read += len(found)
+            return found
+
+    text = f"{A}\n<table>\n" + "<tr>\n<td>x</td>\n</tr>\n" * 200 + f"</table>\n\n{B}"
+    root = parse_code(text, "markdown").root_node
+    pairs = html_pairs.TagPairs(Counting(text.encode()), text.split("\n"), root, "markdown")
+    assert len(pairs._tags) == 402
+    assert Counting.read <= 2 * len(text)
+
+
+@pytest.mark.parametrize("last", ["</div> <!-- end of x -->", "<!-- end of x --></div>"])
+def test_a_comment_on_the_line_of_the_closing_tag(run, last):
+    source = f"{OPEN}\n{A}\n{last}\n\n{B}"
+    assert run(source, "delete", "A", "--force")[:2] == (0, f"{OPEN}\n{last}\n\n{B}")
+    assert _ends(source)["A"] == ("text a", last)
 
 
 def test_html_between_the_tags_goes_with_the_section(run):
@@ -141,17 +213,71 @@ def test_the_answer_names_the_tags_that_stay(tmp_path, monkeypatch, capsys, comm
     assert "The tags around it stay, line 7 of the old file closes them." in capsys.readouterr().out
 
 
-def test_many_tags_are_read_once(monkeypatch):
+def test_the_tags_are_read_once(monkeypatch):
     """The search for a closing tag in the whole file once ran again for every section."""
-    from functools import cached_property
+    from fastedit.inference import surroundings
 
-    from fastedit.inference.surroundings import Surroundings
-
-    reads, read = [], Surroundings.__dict__["_pairs"].func
-    counting = cached_property(lambda self: (reads.append(1), read(self))[1])
-    counting.__set_name__(Surroundings, "_pairs")
-    monkeypatch.setattr(Surroundings, "_pairs", counting)
+    reads, read = [], surroundings.TagPairs
+    monkeypatch.setattr(surroundings, "TagPairs", lambda *arguments: (reads.append(1), read(*arguments))[1])
     for text in (f"{OPEN}\n{A}\n{CLOSE}\n" * 50, A * 50 + "<b></b>\n"):
         reads.clear()
         assert len(get_ast_map_from_source(text, "a.md", "markdown")) == 50
         assert len(reads) == 1
+
+
+MARKERS = [("x:start", "x:end"), ("BEGIN A.B C.MD V1 BLOCK", "END A.B C.MD BLOCK"), ("Begin section: One", "End section: One"), ("X_START", "X_END"), ("x", "/x"), ("x: rules", "/x"), ("a:b-start - do not edit", "a:b-end"), ("BEGIN docs/a.md", "END docs/a.md"), ("docs/a.md", "/docs/a.md"), ("START x made by y", "END x made by y, keep it"), ("BEGIN x: do not edit", "END x")]
+
+
+@pytest.mark.parametrize(("start", "end"), MARKERS)
+def test_start_and_end_comments_are_a_pair(run, start, end):
+    """A tool replaces what stands between them, so both stay and a new section goes below the second."""
+    start, end = f"<!-- {start} -->\n", f"<!-- {end} -->\n"
+    for gap in ("\n", ""):
+        source = f"{start}\n{A}{gap}{end}\n{B}"
+        assert run(source, "delete", "A", "--force")[:2] == (0, f"{start}\n{end}\n{B}")
+        assert run(source, "edit", "--after", "A", "--snippet", NEW)[:2] == (0, f"{start}\n{A}{gap}{end}\n{NEW}\n{B}")
+    source = f"{start}\n{A}\n{end}<a id=\"b\"></a>\n{B}"
+    assert run(source, "delete", "B", "--force")[1].rstrip("\n") == f"{start}\n{A}\n{end}".rstrip("\n")
+    inside = f"{A}\n{start}\nx\n\n{end}\n{B}"
+    assert run(inside, "delete", "A", "--force")[:2] == (0, B)
+
+
+@pytest.mark.parametrize(("start", "end"), [("x:start", "y:end"), ("note", "x:end"), ("x:start", "x:start"), ("the start of it", "the end of it is open"), ("Begin section: One", "End section: Two"), ("x is a note", "/x"), ("BEGIN docs/a.md", "END docs/b.md"), ("docs/a:start", "docs/b:end"), ("docs/a", "/docs/b"), ("BEGIN x#1", "END x#2"), ("BEGIN section: Getting Started", "END section: Getting Help")])
+def test_comments_that_are_no_pair(start, end):
+    assert _ends(f"<!-- {start} -->\n\n{A}\n<!-- {end} -->\n\n{B}")["A"] == ("text a", "text a")
+
+
+def test_markers_that_touch_the_heading(run):
+    """The form of issue 215: both markers stay when the section between them goes, as tags do."""
+    start, end = "<!-- x:start -->\n", "<!-- x:end -->\n"
+    assert run(f"{A}\n{start}{B}\n{end}", "delete", "B", "--force")[:2] == (0, f"{A}\n{start}{end}")
+    assert run(f"{A}\n{start}{B}{end}", "delete", "A", "--force")[:2] == (0, f"{start}{B}{end}")
+
+
+@pytest.mark.parametrize("line", ["<p>Only in A</p>", "<img src='a.png'>", "<div>Only in A</div>"])
+def test_content_in_a_block_that_goes_on_is_not_left_behind(run, line):
+    """Only a summary stays with the block: it is about all of it. The rest was written above the next heading."""
+    assert run(f"{A}\n<div>\n{line}\n\n{B}\n{CLOSE}", "delete", "A", "--force")[:2] == (0, f"{B}\n{CLOSE}")
+
+
+@pytest.mark.parametrize("text", ["Use the <summary> tag.", "<p>Use <summary> here</p>"])
+def test_a_text_about_the_summary_tag(text):
+    """It is never closed, and what stands further down in the file is no summary."""
+    assert _ends(f"# T\n\n{text}\n\n{A}\n<div>\n<p>Only in A</p>\n\n{B}\n{CLOSE}")["A"][0] == "<p>Only in A</p>"
+
+
+@pytest.mark.parametrize("summary", ["Using List<String>", "cmd <file>", "a\n<b>b</b>\nc", "\n\n**B** and more\n\n", "\n\n<b>B</b>\n\n", "\n\nSome **bold** title", "\n\n<b>B</b> and"])
+def test_a_placeholder_in_a_summary(run, summary):
+    second = f"<details>\n<summary>{summary}</summary>\n\n{B}\n</details>\n"
+    assert run(f"{A}\n{second}", "delete", "A", "--force")[:2] == (0, second)
+
+
+def test_content_beside_a_summary_with_blank_lines(run):
+    block = "<details>\n{}<summary>\n\n**B**\n\n</summary>\n{}\n"
+    for before, after in (("<p>Only in A</p>\n", ""), ("", "<p>Only in A</p>\n"), ("", "\nOnly in A\n"), ("", "<b></b> Only in A\n")):
+        assert "Only in A" not in run(f"{A}\n{block.format(before, after)}{B}\n</details>\n", "delete", "A", "--force")[1]
+
+
+def test_content_behind_the_end_of_a_summary(run):
+    source = f"{A}\n<details>\n<summary>\n\n**B**\n\nmore</summary> Only in A\n\n{B}\n</details>\n"
+    assert "Only in A" not in run(source, "delete", "A", "--force")[1]
