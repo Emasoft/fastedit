@@ -13,6 +13,7 @@ from pathlib import Path
 from ..data_gen.ast_analyzer import detect_language
 from .ast_utils import (
     _IMPORTS_SYMBOL_KIND,
+    ASTNode,
     BatchEdit,
     ChunkedMergeResult,
     DeleteResult,
@@ -129,11 +130,18 @@ def delete_symbol(
         deleted_kind=target.kind,
         deleted_lines=(first_line, target.line_end),
         lines_removed=lines_removed,
-        note=note_on_attached(first_line, target.line_start) + (
+        note=note_on_attached(first_line, target.line_start) + _note_on_tags(target) + (
             f"\nnote: {behind!r} stood behind '{target.name}' on line {target.line_end} and is gone too."
             if (behind := code_behind(target, original_lines)) else ""
         ),
     )
+
+
+def _note_on_tags(section: ASTNode) -> str:
+    """A sentence for the answer when a block of tags around a Markdown section stays, which can be empty then."""
+    if section.insert_line <= section.line_end:
+        return ""
+    return f" The tags around it stay, line {section.insert_line} of the old file closes them."
 
 
 def _gap_that_goes(around: Surroundings, lines: list[str], start: int, end: int) -> range:
@@ -311,7 +319,7 @@ def move_symbol(
         parse_valid=parse_valid,
         moved_symbol=source_node.name,
         moved_kind=source_node.kind,
-        note=note_on_attached(first_line, source_node.line_start),
+        note=note_on_attached(first_line, source_node.line_start) + _note_on_tags(source_node),
         from_lines=(first_line, source_node.line_end),
         after_symbol=target_node.name,
         new_lines=(new_start, new_end),

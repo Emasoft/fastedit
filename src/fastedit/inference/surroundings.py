@@ -50,7 +50,7 @@ _TOUCHING_IS_ENOUGH = frozenset({"markdown"})
 
 # Nodes that hold the blocks of a text. A tag in a list or a quote has no partner outside of it, so these are left out.
 _HOLDS_BLOCKS: dict[str, frozenset[str]] = {"markdown": frozenset({"document", "section"})}
-_LINE_WITH_A_TAG = re.compile(rb"^ {0,3}</?[a-z]", re.MULTILINE | re.IGNORECASE)
+_LINE_WITH_A_TAG = re.compile(rb"^ {0,3}<(?:/?[a-z]|!--)", re.MULTILINE | re.IGNORECASE)
 # The tags of an HTML block. A comment and the content of a script have none, so they come first and are skipped.
 _TAG = re.compile(
     rb"""<!--.*?-->|<(script|style)\b.*?</\1\s*>
@@ -165,9 +165,6 @@ class Surroundings:
         found = next((node for node in nodes if node.type == "html_block"), None)
         return found if found is not None and found.parent.type in _HOLDS_BLOCKS[self.language] else None
 
-    def _html_block_at(self, row: int) -> tree_sitter.Node | None:
-        return self._html_block(self._nodes_at(row, _width(self.lines[row])))
-
     @cached_property
     def _pairs(self) -> dict[int, list[int]]:
         """For the first row of each HTML block that shares a pair of tags with others: the first rows of those. By row."""
@@ -198,37 +195,47 @@ class Surroundings:
         return dict(sorted(pairs.items()))
 
     @cached_property
-    def _rows_with_pairs(self) -> list[int]:
-        return list(self._pairs)
+    def _places_of_pairs(self) -> tuple[list[int], dict[int, int], dict[int, int]]:
+        """The first rows of the blocks with pairs, the last line of each by its first row, and the other way round."""
+        ends = {}
+        for row in self._pairs:
+            block = self._html_block(self._nodes_at(row, _width(self.lines[row])))
+            ends[row], _ = blank_lines_around(self.lines, *[block.end_point[0] + bool(block.end_point[1])] * 2)
+        return list(ends), ends, {end: row for row, end in ends.items()}
 
     def tags_apart(self, line_start: int, line_end: int) -> tuple[int, int | None]:
         """The last line of a section without the tags at its end that belong to a pair around it or below it.
 
         ``</details>`` and ``<details>`` between two sections stay when one of them goes (issue #240). Where the pairs cannot
         be kept whole in this way, the last line stays as it is. Also the line below which a new section goes, when that is
-        another one: below the tags that close what is around this section.
+        another one: below the tags that close what is around this section, and above the ones that open around the next.
         """
         if self.language not in _HOLDS_BLOCKS or not self._pairs:
             return line_end, None
-        first, end, rows = line_start - 1, line_end, self._rows_with_pairs
+        first, end = line_start - 1, line_end
+        rows, ends, starts = self._places_of_pairs
         inside = rows[bisect_left(rows, first):bisect_left(rows, line_end)]
         split = sum(not first <= other < line_end for row in inside for other in self._pairs[row])
         if not split:
             return line_end, None
         while split:
             end, _ = blank_lines_around(self.lines, end, end)
-            block = self._html_block_at(end - 1)
-            place = block.start_point if block is not None else self.attached_at(end - 1)
-            if place is None:
-                return line_end, None
-            end = place[0]
+            if (row := starts.get(end)) is None:
+                block = self._html_block(self._nodes_at(end - 1, _width(self.lines[end - 1])))
+                place = block.start_point if block is not None else self.attached_at(end - 1)
+                if place is None:
+                    break
+                row = place[0]
+            end = row
             split += sum(1 if first <= other < end else -1 for other in self._pairs.get(end, ()))
-        below = None
+        last = below = line_end if split else blank_lines_around(self.lines, end, end)[0]
         for row in inside[bisect_left(inside, end):]:
-            if any(other > row for other in self._pairs[row]):
+            if any(other >= line_end for other in self._pairs[row]):  # it opens around what follows
+                if split:
+                    below, _ = blank_lines_around(self.lines, *[self.attached_block(row, 0)] * 2)
                 break
-            below, _ = blank_lines_around(self.lines, *[self._html_block_at(row).end_point[0]] * 2)
-        return blank_lines_around(self.lines, end, end)[0], below
+            below = below if split else ends[row]
+        return last, below if below != last else None
 
     def ends_a_text(self, row: int) -> bool:
         """Whether the last line above *row* belongs to a text that can keep the blank lines below it."""

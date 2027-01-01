@@ -70,28 +70,53 @@ def test_where_a_section_ends(source, last, insert):
     (f"{A}\n{OPEN}\n{B}", '<div class="x">'),
     (f"{A}\n<explain WHY this changes>\n\n{B}", "<explain WHY this changes>"),
     (f"{A}\n{OPEN}\nx\n\n{CLOSE}\n{B}", "</div>"),
-    (f"{OPEN}\n{A}\n{CLOSE}\nmore\n\n{OPEN}\n{B}\n{CLOSE}", '<div class="x">'),
     (f"{A}\n- item\n\n  {OPEN}\n  x\n\n  {CLOSE}\n{B}", "  </div>"),
+    (f"{OPEN}\n{A}\n- item\n\n  x\n\n  {CLOSE}\n{B}", "  </div>"),
+    (f"{OPEN}\n{A}\n> x\n>\n> {CLOSE}\n{B}", "> </div>"),
     (f"{A}\n```html\n<div>\n```\n\n{B}\n{CLOSE}", "```"),
     (f"{A}\n<br>\n\n{B}\n</br>\n", "<br>"),
+    (f"{OPEN}\n{A}\n{CLOSE}\nmore\n\n<b></b>\n\n{B}", "<b></b>"),
+    (f"{OPEN}\n<p>\n\n{A}\n</p>\n\nmore\n\n{CLOSE}\n<x>\ny\n</x>\n", "</x>"),
     (f"{A}\n<script>\nlet x = '<div>'\n</script>\n\n{B}\n{CLOSE}", "</script>"),
     (f"{A}\n<!-- <div> -->\n<b></b>\n\n{B}\n{CLOSE}", "<b></b>"),
-], ids=["no partner", "placeholder", "whole pair", "text between", "list", "code", "never closed", "script", "comment"])
+], ids=["no partner", "placeholder", "whole pair", "list", "end in a list", "end in a quote", "code", "never closed", "tags of its own below text", "closing tags below text", "script", "comment"])
 def test_what_stays_in_the_section(source, last):
     """As before: these tags share no pair with another section, or the pairs cannot be kept whole."""
     assert _ends(source)["A"] == (last, last)
 
 
+def test_text_between_two_blocks(run):
+    """The pairs cannot be kept whole, so a delete takes both tags as before. A new section still goes above the second block."""
+    first, second = f"{OPEN}\n{A}\n{CLOSE}\nmore\n", f"{OPEN}\n{B}\n{CLOSE}"
+    assert _ends(f"{first}\n{second}")["A"] == ('<div class="x">', "more")
+    assert run(f"{first}\n{second}", "edit", "--after", "A", "--snippet", NEW)[:2] == (0, f"{first}\n{NEW}\n{second}")
+
+
+def test_a_tag_behind_a_comment(run):
+    source = f"<!-- box --><div>\n\n{A}\n{CLOSE}"
+    assert run(source, "delete", "A", "--force")[:2] == (0, f"<!-- box --><div>\n\n{CLOSE}")
+
+
+@pytest.mark.parametrize("command", [("delete", "A", "--force"), ("move", "A", "--after", "B")])
+def test_the_answer_names_the_tags_that_stay(tmp_path, monkeypatch, capsys, command):
+    path = tmp_path / "a.md"
+    path.write_text(f"{OPEN}\n{A}\n{CLOSE}\n{B}")
+    monkeypatch.setattr("sys.argv", ["fastedit", command[0], str(path), *command[1:]])
+    cli.main()
+    assert "The tags around it stay, line 7 of the old file closes them." in capsys.readouterr().out
+
+
 def test_many_tags_are_read_once(monkeypatch):
-    from fastedit.inference import surroundings
+    """The search for a closing tag in the whole file once ran again for every section."""
+    from functools import cached_property
 
-    reads, pattern = [], surroundings._LINE_WITH_A_TAG
+    from fastedit.inference.surroundings import Surroundings
 
-    class Counting:
-        def finditer(self, text):
-            reads.append(len(text))
-            return pattern.finditer(text)
-
-    monkeypatch.setattr(surroundings, "_LINE_WITH_A_TAG", Counting())
-    assert len(get_ast_map_from_source(f"{OPEN}\n{A}\n{CLOSE}\n" * 50, "a.md", "markdown")) == 50
-    assert len(reads) == 1
+    reads, read = [], Surroundings.__dict__["_pairs"].func
+    counting = cached_property(lambda self: (reads.append(1), read(self))[1])
+    counting.__set_name__(Surroundings, "_pairs")
+    monkeypatch.setattr(Surroundings, "_pairs", counting)
+    for text in (f"{OPEN}\n{A}\n{CLOSE}\n" * 50, A * 50 + "<b></b>\n"):
+        reads.clear()
+        assert len(get_ast_map_from_source(text, "a.md", "markdown")) == 50
+        assert len(reads) == 1
