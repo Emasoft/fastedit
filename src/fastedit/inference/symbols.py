@@ -13,6 +13,7 @@ from pathlib import Path
 from ..data_gen.ast_analyzer import detect_language
 from .ast_utils import (
     _IMPORTS_SYMBOL_KIND,
+    ASTNode,
     BatchEdit,
     ChunkedMergeResult,
     DeleteResult,
@@ -102,7 +103,7 @@ def delete_symbol(
     # For methods, delete just the method. For top-level items, find
     # enclosing boundaries to clean up properly.
     around = Surroundings(original_code, language or detect_language(file_path))
-    first_line = around.first_line(target.line_start, header_length(file_path, original_lines))
+    first_line = around.first_line(target.line_start, header_length(file_path, original_lines), target.line_end)
     start_idx, end_idx = first_line - 1, target.line_end  # 0-indexed, exclusive end
     while end_idx > target.line_start and not original_lines[end_idx - 1].strip():
         end_idx -= 1  # the range of a YAML key can hold the blank lines below it
@@ -129,11 +130,18 @@ def delete_symbol(
         deleted_kind=target.kind,
         deleted_lines=(first_line, target.line_end),
         lines_removed=lines_removed,
-        note=note_on_attached(first_line, target.line_start) + (
+        note=note_on_attached(first_line, target.line_start) + _note_on_tags(target) + (
             f"\nnote: {behind!r} stood behind '{target.name}' on line {target.line_end} and is gone too."
             if (behind := code_behind(target, original_lines)) else ""
         ),
     )
+
+
+def _note_on_tags(section: ASTNode) -> str:
+    """A sentence for the answer when a block of tags around a Markdown section stays, which can be empty then."""
+    if section.insert_line <= section.line_end:
+        return ""
+    return f" The tags around it stay, line {section.insert_line} of the old file closes them."
 
 
 def _gap_that_goes(around: Surroundings, lines: list[str], start: int, end: int) -> range:
@@ -240,7 +248,7 @@ def move_symbol(
             "Delete it first, then insert its code with `edit --after`."
         )
     around = Surroundings(original_code, language or detect_language(file_path))
-    first_line = around.first_line(source_node.line_start, header_length(file_path, original_lines))
+    first_line = around.first_line(source_node.line_start, header_length(file_path, original_lines), source_node.line_end)
     src_start = first_line - 1
     moved = original_lines[src_start:src_end]
     # Line numbers of the original, so that every line can be found again in the result.
@@ -248,8 +256,10 @@ def move_symbol(
     leaving = {*gap, *range(src_start, src_end)}
     order = [line for line in range(total_lines) if line not in leaving]
     remaining = [original_lines[line] for line in order]
+    if not gap and source_node.insert_line != source_node.line_end:  # a closing tag touches the section (issue #240)
+        gap = range(blank_lines_around(original_lines, src_start, src_start)[0], src_start)
 
-    target_start, target_end = order.index(target_node.line_start - 1), target_node.line_end
+    target_start, target_end = order.index(target_node.line_start - 1), target_node.insert_line
     if target_end >= src_end:  # also when the target holds the symbol
         target_end -= total_lines - len(order)
     _, below = blank_lines_around(remaining, target_start, target_end)
@@ -311,7 +321,7 @@ def move_symbol(
         parse_valid=parse_valid,
         moved_symbol=source_node.name,
         moved_kind=source_node.kind,
-        note=note_on_attached(first_line, source_node.line_start),
+        note=note_on_attached(first_line, source_node.line_start) + _note_on_tags(source_node),
         from_lines=(first_line, source_node.line_end),
         after_symbol=target_node.name,
         new_lines=(new_start, new_end),

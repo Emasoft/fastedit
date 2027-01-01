@@ -1,10 +1,10 @@
 ---
 trdd-id: BAO8TTQK
 title: An opening tag above a Markdown heading stays where it is (issue 240)
-column: backburner
+column: testing
 status: tasked
 created: 2027-01-01T15:13:44+0100
-updated: 2027-01-01T16:38:40+0100
+updated: 2027-01-01T21:06:14+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix
@@ -15,7 +15,7 @@ mandated-by: none
 approved: true
 approval-judge: main-agent@fastedit
 approval-datetime: 2027-01-01T15:13:44+0100
-implementation-commits: [e4815bc, 03be369, a21b6f8, 0788ee7, d639971, 7723494, 6b8f6c3]
+implementation-commits: [ec3e5b0, 7059960, 11f89f6, d678188, 5940f23, 252696c, 6d16159, dccf677, 8fdf1f5, 65aafe5]
 ---
 
 # An opening tag above a Markdown heading stays where it is (issue 240)
@@ -25,6 +25,7 @@ implementation-commits: [e4815bc, 03be369, a21b6f8, 0788ee7, d639971, 7723494, 6
 - 2027-01-01T15:13:44+0100 — MANDATE issued by main-agent@fastedit (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
 - 2027-01-01T15:31:07+0100 — column → testing by main-agent@fastedit.
 - 2027-01-01T16:38:40+0100 — column → backburner by main-agent@fastedit.
+- 2027-01-01T17:29:45+0100 — column → testing by main-agent@fastedit.
 
 ## Goal
 
@@ -45,6 +46,15 @@ Stopping rule, set on 2027-01-01 before the third review of pull request 241: wh
 6b8f6c3 keeps a closing tag with a comment on its line. The broken pairs of the random layouts, 336 in about 9,000 deletes, 332 of them different, by cause: 248 other text or HTML beside the tags, 45 one line that also closes an inner tag, 15 a closing and an opening tag on one line, 24 a tag behind an inline element. No layout is worse than on 55b7b9a, two are worse than on main, both with a tag behind br. Real files with tags take 4.5 percent more in the section map, counted on 7723494.
 Corrections to the entry above: the causes were assigned by looking at the text. Tested by taking the other content out and deleting again, the 332 different broken pairs are: 172 other text or HTML beside the tags (10 of them a br behind the tag), 79 one line that also closes an inner tag, 49 a closing and an opening tag on one line, 32 a tag behind an inline element. The cost on real files varied between 0 and 4.5 percent over the runs. Stopping rule: a real fault in the rule for tags from any source counts, not only from the third review. Then the rule is taken out in a commit of its own with its own full suite.
 The stopping rule applied on 2027-01-01: with text and an opening tag on one line, as in <p>text</p><div>, a delete leaves the text of the section behind, which main does not. The rule was taken out in 4c11d5e. The work is in the commits up to b6bdc95. To go on: take the tag whose partner is in the next section, not the first one on the line, add such lines and text before closing tags to the random layouts, and compare what is left behind with main for every layout. It goes into a pull request of its own after the release of 0.9.0.
+The user asked on 2027-01-01 to fix all issues, so this is done before the release. New rule in html_pairs.py (ec3e5b0, 7059960): the end of a section moves up only over lines that show nothing, and over the block that opens around the next section, to the place where the fewest tags lose their partner. Start and end comments with the same name are pairs too, so the end marker is no longer declined. Numbers on fresh seeds: 15,886 sections, 4,874 broken pairs on main and 1,623 here, no text left behind, no new section deeper, 3 worse than on main with a tag that opens in a list or quote and closes outside. Real files: 69 different sections in 38 files of 32,575 change. Cost of the section map: 2 to 3.5 percent on real files with tags, 1.9 on plain text, 50 percent on an artificial file with 6,500 blocks, growing evenly.
+Made stricter in 11f89f6: only a summary stays in a block that opens around the next section, and markers are compared by their whole name. Fresh seeds, 14,304 sections: 4,377 broken pairs on main, 1,648 here, none worse, nothing but a summary left behind, no new section deeper. Content between is the tested cause of 1,172. Real files: 69 different sections in 37 files. Artificial files: 44 and 52 percent more, twice as much for twice the size. Both miss the limit of 5 percent.
+d678188: a summary tag in prose, never closed, made all content below it count as a summary. Found by reading the code. Random layouts below such a text, 11,060 sections: nothing left behind, one delete worse than on main with a marker that starts in a quote and ends outside.
+5940f23: a placeholder in a summary is a part of it; d678188 had that wrong. All numbers on this commit, 12,953 sections of random layouts: 3,901 broken pairs on main, 1,448 here, one worse than on main, nothing but a summary left behind, no new section deeper. The same test finds the faults of 11f89f6 and d678188.
+The review of pull request 243 found that a marker name ended at a slash; corrected in 252696c, which also keeps a summary with blank lines in it. 5,350 sections of random layouts with such summaries: 1,630 broken pairs on main, 606 here, none worse, nothing but a summary left behind. On main 38 of the 70 tests of 069f8fb fail. The note at the ticked box (8 of 17) is from the first version of the tests. Real files with tags cost 2 to 5 percent more, counted on 5940f23.
+6d16159 compares all words of a marker and accepts text before the end of a summary. All 314,822 sections of the real files are as on 069f8fb. The cost on real files with tags was between 2 percent less and 5 percent more in seven runs, three of them on 6d16159.
+8fdf1f5: the end of a summary is found by its name, and only v1, v1.2 and 1.2 are versions in marker names, not every number. The first was found by the second review of pull request 243. Random layouts with fresh seeds, 5,350 sections: 1,630 broken pairs on main, 606 here, none worse, nothing but a summary left behind. All 314,822 sections of the real files are as before. Corrected count of the tests on main: 75 of 87 fail there, 32 with a wrong result and 43 only because they use fields or a module that main does not have; the earlier 38 of 70 did not make this difference.
+Corrected: the 5,350 layouts of the entry above were the same ones as for 6d16159, not fresh seeds, and they could not reach the two changed lines. A wider test (harsh4.py) has other tags on the line of a summary and markers with numbers. 4,715 new sections, seeds 4201 to 4204: broken pairs 1,447 on main, 514 on dccf677, 524 on 65aafe5; text left behind in 10 on dccf677, in none on main and 65aafe5. One delete is worse than on main, with two markers of the same name inside each other, where the test cannot tell the partners.
+65aafe5: numbers and versions of two markers have to be the same when both have them, and a pair of markers is known by all its words when the cost is counted; before, a delete could take the start marker of the next part along. The real files are as before: 69 different sections in 37 files, 105 in 63 with the copies of the same file. On main 79 of the 94 tests fail, 34 with a wrong result.
 
 ## Checks
 

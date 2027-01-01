@@ -19,6 +19,9 @@ needs_the_limit = pytest.mark.skipif(importlib.util.find_spec("resource") is Non
 def worker(monkeypatch):
     """Put *code* into the program of the worker: before all of it, or in the place of the parse."""
     assert PROGRAM.count(PARSE) == 1
+    # The limits here are short. On an overloaded machine the worker gets a second of processor time only after more
+    # than the 20 to 40 seconds that the clock would allow, and it is the processor time that is tested.
+    monkeypatch.setattr(ast_analyzer, "_CLOCK_PER_PROCESSOR_SECOND", 600)
 
     def change(before="", parse=PARSE):
         monkeypatch.setattr(ast_analyzer, "_WATCHDOG_WORKER_PROGRAM", before + PROGRAM.replace(PARSE, parse))

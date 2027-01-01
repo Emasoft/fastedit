@@ -9,7 +9,7 @@ NEW = "## New\n\ntext new\n"
 MARKS = {
     "one line": "<!-- tool:start -->\n", "several lines": "<!--\ntool:start\n\nkeep\n-->\n", "two": "<!-- a -->\n<!-- tool:start -->\n",
     "says end inside": "<!-- the end of the list is open -->\n", "link definition": "[//]: # (tool:start)\n", "comment as a link": "[comment]: <> (tool:start)\n",
-    "anchor": '<a id="two"></a>\n', "anchor with a name": '<a name="two"></a>\n', "comment and tag": '<!-- box --><div>\n', "comment and quotes": '<!-- box --><span title="a > b"></span>\n', "comment and anchor": '<!-- TOC --><a name="two"></a>\n',
+    "anchor": '<a id="two"></a>\n', "anchor with quotes": '<a id="two" title="a > b"></a>\n', "anchor with a name": '<a name="two"></a>\n', "comment and tag": '<!-- box --><div>\n', "comment and quotes": '<!-- box --><span title="a > b"></span>\n', "comment and anchor": '<!-- TOC --><a name="two"></a>\n',
 }
 RIGHT_BELOW_TEXT = ("one line", "several lines", "two", "says end inside", "comment and anchor", "comment and tag", "comment and quotes")  # the others are a part of the paragraph there
 
@@ -33,7 +33,7 @@ def run(tmp_path, monkeypatch, capsys):
 
 
 def _parts(mark):
-    return "# Title\n\n", "## One\n\ntext one\n", f"{mark}## Two\n\ntext two\n<!-- tool:end -->\n"
+    return "# Title\n\n", "## One\n\ntext one\n", f"{mark}## Two\n\ntext two\n<!-- last -->\n"
 
 
 CASES = [(name, gap) for name in MARKS for gap in ("\n", "") if gap or name in RIGHT_BELOW_TEXT]
@@ -71,9 +71,9 @@ def test_an_end_marker_stays_when_the_section_above_goes(run, mark, above, below
 
 
 def test_an_end_marker_right_below_the_text_goes_with_it(run):
-    """With a blank line below it, it is the last line of the section, like any comment there."""
-    source = "# Title\n\n<!-- tool:start -->\n\n## One\n\ntext one\n<!-- tool:end -->\n\n## Two\n\ntext two\n"
-    assert run(source, "delete", "One", "--force")[:2] == (0, "# Title\n\n<!-- tool:start -->\n\n## Two\n\ntext two\n")
+    """With a blank line below it, it is the last line of the section, like any comment there. Without its start it is no pair."""
+    source = "# Title\n\n<!-- start -->\n\n## One\n\ntext one\n<!-- tool:end -->\n\n## Two\n\ntext two\n"
+    assert run(source, "delete", "One", "--force")[:2] == (0, "# Title\n\n<!-- start -->\n\n## Two\n\ntext two\n")
 
 
 @pytest.mark.parametrize("link", ["[Back][top]", "[top]", "[TOP][]", "the [top]: a link", "[Back][top](note)", "[a][][top](x)", "[![x](y.png)][top](note)", "[![x](y.png)][top]", "[a\nb][ Top ]"])
@@ -101,7 +101,7 @@ def test_the_text_of_a_link_is_not_its_label(run, link):
     assert run(title + one + two, "delete", "One", "--force")[:2] == (0, title + two)
 
 
-@pytest.mark.parametrize("line", ["<!-- note --><p>Only in One</p>\n", "<!-- logo --><img src='a.png'>\n", "<!-- a\nb --> Only in One\n", "<!-- note --><p>Only in One</p></div>\n"])
+@pytest.mark.parametrize("line", ["<!-- note --><p>Only in One</p>\n", "<!-- logo --><img src='a.png'>\n", "<!-- a --><hr>\n", "<!-- a --><input>\n", "<!-- a --><video src='a.mp4'></video>\n", "<!-- a --><meter></meter>\n", "<!-- a -->&nbsp;\n", "<!-- a\nb --> Only in One\n", "<!-- note --><p>Only in One</p></div>\n"])
 @pytest.mark.parametrize("gap", ["\n", ""])
 def test_text_behind_a_comment_belongs_to_the_section(run, line, gap):
     """GitHub issue 242: a block that starts with a comment was taken for one, also with text behind it."""
