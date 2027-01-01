@@ -1,10 +1,10 @@
 ---
 trdd-id: BAO8TTQK
 title: An opening tag above a Markdown heading stays where it is (issue 240)
-column: backburner
+column: testing
 status: tasked
 created: 2027-01-01T15:13:44+0100
-updated: 2027-01-01T16:38:40+0100
+updated: 2027-01-01T17:29:45+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix
@@ -15,7 +15,7 @@ mandated-by: none
 approved: true
 approval-judge: main-agent@fastedit
 approval-datetime: 2027-01-01T15:13:44+0100
-implementation-commits: [e4815bc, 03be369, a21b6f8, 0788ee7, d639971, 7723494, 6b8f6c3]
+implementation-commits: [ec3e5b0, 7059960]
 ---
 
 # An opening tag above a Markdown heading stays where it is (issue 240)
@@ -25,6 +25,7 @@ implementation-commits: [e4815bc, 03be369, a21b6f8, 0788ee7, d639971, 7723494, 6
 - 2027-01-01T15:13:44+0100 — MANDATE issued by main-agent@fastedit (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
 - 2027-01-01T15:31:07+0100 — column → testing by main-agent@fastedit.
 - 2027-01-01T16:38:40+0100 — column → backburner by main-agent@fastedit.
+- 2027-01-01T17:29:45+0100 — column → testing by main-agent@fastedit.
 
 ## Goal
 
@@ -45,6 +46,7 @@ Stopping rule, set on 2027-01-01 before the third review of pull request 241: wh
 6b8f6c3 keeps a closing tag with a comment on its line. The broken pairs of the random layouts, 336 in about 9,000 deletes, 332 of them different, by cause: 248 other text or HTML beside the tags, 45 one line that also closes an inner tag, 15 a closing and an opening tag on one line, 24 a tag behind an inline element. No layout is worse than on 55b7b9a, two are worse than on main, both with a tag behind br. Real files with tags take 4.5 percent more in the section map, counted on 7723494.
 Corrections to the entry above: the causes were assigned by looking at the text. Tested by taking the other content out and deleting again, the 332 different broken pairs are: 172 other text or HTML beside the tags (10 of them a br behind the tag), 79 one line that also closes an inner tag, 49 a closing and an opening tag on one line, 32 a tag behind an inline element. The cost on real files varied between 0 and 4.5 percent over the runs. Stopping rule: a real fault in the rule for tags from any source counts, not only from the third review. Then the rule is taken out in a commit of its own with its own full suite.
 The stopping rule applied on 2027-01-01: with text and an opening tag on one line, as in <p>text</p><div>, a delete leaves the text of the section behind, which main does not. The rule was taken out in 4c11d5e. The work is in the commits up to b6bdc95. To go on: take the tag whose partner is in the next section, not the first one on the line, add such lines and text before closing tags to the random layouts, and compare what is left behind with main for every layout. It goes into a pull request of its own after the release of 0.9.0.
+The user asked on 2027-01-01 to fix all issues, so this is done before the release. New rule in html_pairs.py (ec3e5b0, 7059960): the end of a section moves up only over lines that show nothing, and over the block that opens around the next section, to the place where the fewest tags lose their partner. Start and end comments with the same name are pairs too, so the end marker is no longer declined. Numbers on fresh seeds: 15,886 sections, 4,874 broken pairs on main and 1,623 here, no text left behind, no new section deeper, 3 worse than on main with a tag that opens in a list or quote and closes outside. Real files: 69 different sections in 38 files of 32,575 change. Cost of the section map: 2 to 3.5 percent on real files with tags, 1.9 on plain text, 50 percent on an artificial file with 6,500 blocks, growing evenly.
 
 ## Checks
 
