@@ -93,7 +93,12 @@ RETURNS = "        old(x);\n        return x;\n"
 @pytest.mark.parametrize("lines", [
     "        fresh(x);\n", "        fresh(x);\n        other(x);\n", "        if (x < 0) {\n            return 0;\n        }\n",
     "        fresh(x);\n        if (x < 0) {\n            return 0;\n        }\n",
-], ids=["one line", "two lines", "a guard", "a line and a guard"])
+    "        if (x > 0) {\n            return 1;\n        } else {\n            fresh(x);\n        }\n",
+    "        if (x > 0) {\n            fresh(x);\n        } else {\n            return 1;\n        }\n",
+    "        if (x > 0) {\n            return 1;\n        } else if (x < 0) {\n            return 2;\n        }\n",
+    "        for (int y : z) {\n            return 1;\n        }\n",
+    "        switch (x) {\n            case 1: return 1;\n        }\n",
+], ids=["one line", "two lines", "a guard", "a line and a guard", "no return in else", "no return in if", "no last else", "a loop", "a switch"])
 def test_without_the_return_of_the_old_body_it_is_not_clear(lines):
     """Added at the end they would stand below the `return`."""
     with pytest.raises(ValueError, match="the model was asked"):
@@ -102,12 +107,27 @@ def test_without_the_return_of_the_old_body_it_is_not_clear(lines):
 
 @pytest.mark.parametrize("lines", [
     "        fresh(x);\n        return 2;\n", "        return 2;\n",
-    "        switch (x) {\n            default: return 1;\n        }\n",
+    "        if (x > 0) {\n            return 1;\n        } else if (x < 0) {\n            return 2;\n        } else {\n            return 3;\n        }\n",
     "        if (x > 0) {\n            return 1;\n        } else {\n            return 2;\n        }\n",
 ])
 def test_with_a_return_they_are_the_whole_body(lines):
     merged = chunked_merge(JAVA % RETURNS, lines + "    }\n", "A.java", _asked, language="java", replace="a").merged_code
     assert merged == JAVA % lines
+
+
+@pytest.mark.parametrize(("name", "language", "head", "end", "lines"), [
+    ("a.go", "go", "package p\n\nfunc a(x int) int {\n", "}\n", "\tif x > 0 {\n\t\treturn 1\n\t} else {\n\t\t%s\n\t}\n"),
+    ("a.ts", "typescript", "function a(x: number) {\n", "}\n", "  if (x > 0) {\n    return 1;\n  } else {\n    %s;\n  }\n"),
+    ("a.rs", "rust", "fn a(x: i32) -> i32 {\n", "}\n", "    if x > 0 {\n        return 1;\n    } else {\n        %s;\n    }\n"),
+    ("a.rb", "ruby", "def a(x)\n", "end\n", "  if x\n    return 1\n  else\n    %s\n  end\n"),
+])
+def test_each_way_has_to_return(name, language, head, end, lines):
+    lead = lines[:len(lines) - len(lines.lstrip())]
+    source = f"{head}{lead}old(x)\n{lead}return x\n{end}"
+    want = head + lines % "return 2" + end
+    assert chunked_merge(source, lines % "return 2" + end, name, _asked, language=language, replace="a").merged_code == want
+    with pytest.raises(ValueError, match="the model was asked"):
+        chunked_merge(source, lines % "fresh(x)" + end, name, _asked, language=language, replace="a")
 
 
 def test_an_old_line_makes_them_a_part_of_the_body():

@@ -4179,7 +4179,7 @@ def _function_with_new_lines(
     new_ones = _statements_of(*_in_its_place(target, original_lines, function), language)
     if new_ones:  # not only a comment
         if _lacks_the_value(old_ones, new_ones, language) or (
-            _ends_with_an_exit(old_ones) and _has_an_exit(new_ones[-1]) and not _always_exits(new_ones[-1]) and not _has_branches(new_ones[-1])
+            _ends_with_an_exit(old_ones) and _has_an_exit(new_ones[-1]) and not _exits_on_each_way(new_ones[-1])
         ):
             return None, lines, ""
         alone = len(new_ones) == 1 and not _holds_statements(new_ones[0]) and not _always_exits(new_ones[0])
@@ -4271,14 +4271,19 @@ def _ends_with_an_exit(statements: list) -> bool:
     return bool(statements) and _leading_token(_words_of(statements[-1])) in _EXITS
 
 
-def _has_branches(statement) -> bool:
-    """Whether *statement* has an `else` or is a `switch`, so that it can end the function on each way. A lone `if` cannot."""
-    waiting = [statement]
-    while waiting:
-        node = waiting.pop()
-        if re.search("else|switch|match|case|when|try", node.type):
-            return True
-        waiting.extend(node.children)
+def _exits_on_each_way(statement) -> bool:
+    """Whether *statement* ends the function whatever happens: a `return`, or an `if` whose branches all end with one.
+
+    A `switch` or a `try` can too, but what that needs differs between languages, so they do not count.
+    """
+    if _always_exits(statement):
+        return True
+    held = [child for child in statement.named_children if "comment" not in child.type]
+    if re.match("if", statement.type):
+        branches = statement.child_by_field_name("consequence"), statement.child_by_field_name("alternative")
+        return None not in branches and all(map(_exits_on_each_way, branches))
+    if re.search("block|body|statement|clause|then|else", statement.type) and not re.search("for|while|loop|switch|try|case|match|catch|do_", statement.type):
+        return bool(held) and _exits_on_each_way(held[-1])
     return False
 
 
