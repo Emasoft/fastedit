@@ -34,7 +34,7 @@ _MARKS_IN_TEXT: dict[str, dict[str, re.Pattern[bytes]]] = {
         # An anchor alone, or a comment with nothing but tags beside it: text or an image there belongs to the section (issue #242).
         "html_block": re.compile(
             rb"""(?:<a\s[^<>]*>\s*</a>\s*)*(?:$|<!--(?:(?!-->).)*-->
-            (?:<!--(?:(?!-->).)*-->|</?(?!(?:audio|embed|hr|iframe|img|input|object|svg|video)\b)[a-z][^<>]*>|\s)*$)""",
+            (?:<!--(?:(?!-->).)*-->|</?(?!(?:audio|embed|hr|iframe|img|input|object|svg|video)\b)[a-z](?:[^<>"']|"[^"]*"|'[^']*')*>|\s)*$)""",
             re.IGNORECASE | re.DOTALL | re.VERBOSE),
         "paragraph": re.compile(rb"<a\s[^<>]*>\s*</a>\s*$", re.IGNORECASE),
         "link_reference_definition": re.compile(rb"\[(?P<label>[^\]]+)\]:\s*(?:#|<>)(?:\s|$)"),

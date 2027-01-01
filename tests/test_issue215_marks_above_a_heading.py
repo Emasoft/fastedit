@@ -9,9 +9,9 @@ NEW = "## New\n\ntext new\n"
 MARKS = {
     "one line": "<!-- tool:start -->\n", "several lines": "<!--\ntool:start\n\nkeep\n-->\n", "two": "<!-- a -->\n<!-- tool:start -->\n",
     "says end inside": "<!-- the end of the list is open -->\n", "link definition": "[//]: # (tool:start)\n", "comment as a link": "[comment]: <> (tool:start)\n",
-    "anchor": '<a id="two"></a>\n', "anchor with a name": '<a name="two"></a>\n', "comment and tag": '<!-- box --><div>\n', "comment and anchor": '<!-- TOC --><a name="two"></a>\n',
+    "anchor": '<a id="two"></a>\n', "anchor with a name": '<a name="two"></a>\n', "comment and tag": '<!-- box --><div>\n', "comment and quotes": '<!-- box --><span title="a > b"></span>\n', "comment and anchor": '<!-- TOC --><a name="two"></a>\n',
 }
-RIGHT_BELOW_TEXT = ("one line", "several lines", "two", "says end inside", "comment and anchor", "comment and tag")  # the others are a part of the paragraph there
+RIGHT_BELOW_TEXT = ("one line", "several lines", "two", "says end inside", "comment and anchor", "comment and tag", "comment and quotes")  # the others are a part of the paragraph there
 
 
 @pytest.fixture
