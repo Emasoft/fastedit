@@ -249,7 +249,7 @@ def move_symbol(
     order = [line for line in range(total_lines) if line not in leaving]
     remaining = [original_lines[line] for line in order]
 
-    target_start, target_end = order.index(target_node.line_start - 1), target_node.line_end
+    target_start, target_end = order.index(target_node.line_start - 1), target_node.insert_line
     if target_end >= src_end:  # also when the target holds the symbol
         target_end -= total_lines - len(order)
     _, below = blank_lines_around(remaining, target_start, target_end)

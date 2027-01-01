@@ -1,0 +1,97 @@
+"""Issue 240: a pair of tags that reaches across the end of a Markdown section stays whole when the section is edited."""
+import json
+
+import pytest
+
+from fastedit import cli
+from fastedit.inference.ast_utils import get_ast_map_from_source
+
+NEW = "## New\n\ntext new\n"
+A, B = "## A\n\ntext a\n", "## B\n\ntext b\n"
+DETAILS = "<details>\n<summary>{}</summary>\n\n"
+OPEN, CLOSE = '<div class="x">\n', "</div>\n"
+
+
+@pytest.fixture
+def run(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("FASTEDIT_MODEL_PATH", str(tmp_path / "no-model"))
+
+    def command(text, *arguments):
+        path = tmp_path / "a.md"
+        path.write_text(text)
+        monkeypatch.setattr("sys.argv", ["fastedit", arguments[0], str(path), *arguments[1:]])
+        code = 0
+        try:
+            cli.main()
+        except SystemExit as stopped:
+            code = stopped.code
+        return code, path.read_text(), capsys.readouterr().err
+
+    return command
+
+
+def _ends(text):
+    lines = text.split("\n")
+    return {n.name: (lines[n.line_end - 1], lines[n.insert_line - 1]) for n in get_ast_map_from_source(text, "a.md", "markdown")}
+
+
+def test_an_opening_tag_above_the_next_section(run):
+    rest = f"{OPEN}\n{B}\n{CLOSE}"
+    source = f"{A}\n{rest}"
+    for how in (("edit", "--after", "A", "--snippet", NEW), ("batch-edit", "--edits", json.dumps([{"after": "A", "snippet": NEW}]))):
+        assert run(source, *how)[:2] == (0, f"{A}\n{NEW}\n{rest}")
+    assert run(source, "delete", "A", "--force")[:2] == (0, rest)
+    assert run(source, "edit", "--replace", "A", "--snippet", "## A\n\nfresh\n")[:2] == (0, f"## A\n\nfresh\n\n{rest}")
+    assert run(source, "move", "A", "--after", "B")[:2] == (0, f"{rest}\n{A}")
+
+
+def test_each_section_in_its_own_details(run):
+    """The space between two sections holds the end of one block and the start of the next."""
+    first, second = DETAILS.format("a"), DETAILS.format("b")
+    source = f"{first}{A}\n</details>\n\n{second}{B}\n</details>\n"
+    assert run(source, "delete", "A", "--force")[:2] == (0, f"{first}</details>\n\n{second}{B}\n</details>\n")
+    assert run(source, "edit", "--after", "A", "--snippet", NEW)[:2] == (0, f"{first}{A}\n</details>\n\n{NEW}\n{second}{B}\n</details>\n")
+    assert run(source, "edit", "--after", "B", "--snippet", NEW)[:2] == (0, f"{source}\n{NEW}")
+    assert run(source, "move", "A", "--after", "B")[:2] == (0, f"{first}</details>\n\n{second}{B}\n</details>\n\n{A}")
+
+
+@pytest.mark.parametrize(("source", "last", "insert"), [
+    (f"{A}\n{OPEN}\n<!-- m -->\n<a id=\"b\"></a>\n{B}\n{CLOSE}", "text a", "text a"),
+    (f"{A}\n<!-- box -->\n{OPEN}\n{B}\n{CLOSE}", "text a", "text a"),
+    (f"{A}\n{OPEN}\n{B}\n## C\n\n{CLOSE}", "text a", "text a"),
+    (f"{OPEN}\n{A}\n{CLOSE}", "text a", "</div>"),
+    (f"{OPEN}\n{A}\n### A1\n\nx\n\n{CLOSE}\n{B}", "x", "</div>"),
+], ids=["comment and anchor below", "comment above", "around two sections", "end of the file", "sub section"])
+def test_where_a_section_ends(source, last, insert):
+    assert _ends(source)["A"] == (last, insert)
+
+
+@pytest.mark.parametrize(("source", "last"), [
+    (f"{A}\n{OPEN}\n{B}", '<div class="x">'),
+    (f"{A}\n<explain WHY this changes>\n\n{B}", "<explain WHY this changes>"),
+    (f"{A}\n{OPEN}\nx\n\n{CLOSE}\n{B}", "</div>"),
+    (f"{OPEN}\n{A}\n{CLOSE}\nmore\n\n{OPEN}\n{B}\n{CLOSE}", '<div class="x">'),
+    (f"{A}\n- item\n\n  {OPEN}\n  x\n\n  {CLOSE}\n{B}", "  </div>"),
+    (f"{A}\n```html\n<div>\n```\n\n{B}\n{CLOSE}", "```"),
+    (f"{A}\n<br>\n\n{B}\n</br>\n", "<br>"),
+    (f"{A}\n<script>\nlet x = '<div>'\n</script>\n\n{B}\n{CLOSE}", "</script>"),
+    (f"{A}\n<!-- <div> -->\n<b></b>\n\n{B}\n{CLOSE}", "<b></b>"),
+], ids=["no partner", "placeholder", "whole pair", "text between", "list", "code", "never closed", "script", "comment"])
+def test_what_stays_in_the_section(source, last):
+    """As before: these tags share no pair with another section, or the pairs cannot be kept whole."""
+    assert _ends(source)["A"] == (last, last)
+
+
+def test_many_tags_are_read_once(monkeypatch):
+    from fastedit.inference import surroundings
+
+    reads, pattern = [], surroundings._LINE_WITH_A_TAG
+
+    class Counting:
+        def finditer(self, text):
+            reads.append(len(text))
+            return pattern.finditer(text)
+
+    monkeypatch.setattr(surroundings, "_LINE_WITH_A_TAG", Counting())
+    assert len(get_ast_map_from_source(f"{OPEN}\n{A}\n{CLOSE}\n" * 50, "a.md", "markdown")) == 50
+    assert len(reads) == 1
