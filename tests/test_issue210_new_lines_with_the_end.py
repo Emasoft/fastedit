@@ -165,6 +165,18 @@ def test_the_value_of_the_old_body_does_not_go_for_a_return_with_a_condition(nam
 
 
 @pytest.mark.parametrize(("name", "language", "source", "lines"), [
+    ("a.rb", "ruby", "def a(x)\n  old(x)\n  x\nend\n", "  nil\nend\n"),
+    ("a.rb", "ruby", "def a(x)\n  old(x)\n  return x\nend\n", "  nil\nend\n"),
+    ("a.rs", "rust", "fn a(x: i32) -> i32 {\n    old(x);\n    x\n}\n", "    x + 1\n}\n"),
+    ("a.rs", "rust", "fn a(x: i32) -> i32 {\n    old(x);\n    return x;\n}\n", "    x + 1\n}\n"),
+])
+def test_one_value_does_not_go_below_what_returns(name, language, source, lines):
+    """It would never run there, and two values one below the other do not compile in Rust."""
+    with pytest.raises(ValueError, match="the model was asked"):
+        chunked_merge(source, lines, name, _asked, language=language, replace="a")
+
+
+@pytest.mark.parametrize(("name", "language", "source", "lines"), [
     ("a.rb", "ruby", "def a(x)\n  old(x)\n  x\nend\n", "  fresh(x)\n  nil\nend\n"),
     ("a.rb", "ruby", "def a(x)\n  old(x)\n  x\nend\n", "  fresh(x)\n  return 1\nend\n"),
     ("a.rs", "rust", "fn a(x: i32) -> i32 {\n    old(x);\n    x\n}\n", "    fresh(x);\n    x + 1\n}\n"),

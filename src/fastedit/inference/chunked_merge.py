@@ -4183,8 +4183,8 @@ def _function_with_new_lines(
         alone = len(new_ones) == 1 and not _holds_statements(new_ones[0]) and not _always_exits(new_ones[0])
         if not alone or len(old_ones) < 2:
             return function, lines, _removed_lines_note(target.name, target.kind, old, function, each=True)
-        if _has_an_exit(new_ones[0]):  # `return nil if x.nil?`, a guard
-            return None, lines, ""
+        if _has_an_exit(new_ones[0]) or _returns_something(old_ones, language):
+            return None, lines, ""  # a guard, `return nil if x.nil?`, or a line that would never run below the old `return`
     *above, closing = original_lines[target.line_start - 1:target.line_end]
     added = _at_the_level_of_the_body(target, original_lines, first_lines.count("\n"), lines)
     return "".join([*above, added, closing]), lines, (
@@ -4291,15 +4291,18 @@ def _exits_on_each_way(statement) -> bool:
     return statement.type in _HOLDS_A_BRANCH and bool(held) and _exits_on_each_way(held[-1])
 
 
+def _is_a_value(statement, language: str) -> bool:
+    value = _LAST_VALUES.get(language)
+    return bool(value and value.match(statement.type)) and not (statement.type in _IFS and _has_an_exit(statement))
+
+
+def _returns_something(statements: list, language: str) -> bool:
+    return _ends_with_an_exit(statements) or bool(statements) and _is_a_value(statements[-1], language)
+
+
 def _lacks_the_value(old_ones: list, new_ones: list, language: str) -> bool:
     """Whether the old body ends with a `return` or a value, and it is not sure that the new lines do."""
-    def is_a_value(statement) -> bool:
-        value = _LAST_VALUES.get(language)
-        return bool(value and value.match(statement.type)) and not (statement.type in _IFS and _has_an_exit(statement))
-
-    return bool(old_ones) and (_ends_with_an_exit(old_ones) or is_a_value(old_ones[-1])) and not (
-        is_a_value(new_ones[-1]) or _exits_on_each_way(new_ones[-1])
-    )
+    return _returns_something(old_ones, language) and not (_is_a_value(new_ones[-1], language) or _exits_on_each_way(new_ones[-1]))
 
 
 def _holds_statements(statement) -> bool:
