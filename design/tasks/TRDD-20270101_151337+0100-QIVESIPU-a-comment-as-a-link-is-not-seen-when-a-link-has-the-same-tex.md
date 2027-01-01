@@ -4,7 +4,7 @@ title: A comment as a link is not seen when a link has the same text (issue 239)
 column: testing
 status: tasked
 created: 2027-01-01T15:13:37+0100
-updated: 2027-01-01T15:15:56+0100
+updated: 2027-01-01T15:57:42+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix
@@ -15,7 +15,7 @@ mandated-by: none
 approved: true
 approval-judge: main-agent@fastedit
 approval-datetime: 2027-01-01T15:13:37+0100
-implementation-commits: [8b27986]
+implementation-commits: [8b27986, a21b6f8]
 ---
 
 # A comment as a link is not seen when a link has the same text (issue 239)
