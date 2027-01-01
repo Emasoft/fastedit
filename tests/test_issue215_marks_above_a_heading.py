@@ -70,6 +70,19 @@ def test_an_end_marker_stays_when_the_section_above_goes(run, mark, above, below
     assert run(f"{start}## One\n\ntext one\n{above}{rest}", "delete", "One", "--force")[:2] == (0, start + rest)
 
 
+def test_an_end_marker_right_below_the_text_goes_with_it(run):
+    """With a blank line below it, it is the last line of the section, like any comment there."""
+    source = "# Title\n\n<!-- tool:start -->\n\n## One\n\ntext one\n<!-- tool:end -->\n\n## Two\n\ntext two\n"
+    assert run(source, "delete", "One", "--force")[:2] == (0, "# Title\n\n<!-- tool:start -->\n\n## Two\n\ntext two\n")
+
+
+@pytest.mark.parametrize("link", ["[Back][top]", "[top]", "[TOP][]", "the [top]: a link", "[a\nb][ Top ]"])
+@pytest.mark.parametrize("definition", ["[top]: #\n", "[top]: <>\n", '[top]: # "Up"\n'])
+def test_a_definition_that_a_link_uses_is_no_comment(run, link, definition):
+    title, one, two = "# Title\n\n", f"## One\n\nSee {link}.\n\n", "## Two\n\ntext two\n"
+    assert run(title + one + definition + two, "delete", "Two", "--force")[:2] == (0, title + one + definition)
+
+
 @pytest.mark.parametrize("last", ["<!-- tool:start -->\n", "text <a id='x'></a>\n", "[two]: https://example.com\n", "```\n<!-- tool:start -->\n```\n"])
 def test_what_belongs_to_the_section(run, last):
     """A comment below the text with a blank line under it, an anchor in a sentence, a link that is used, and code."""

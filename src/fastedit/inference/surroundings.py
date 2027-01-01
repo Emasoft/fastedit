@@ -32,7 +32,7 @@ _MARKS_IN_TEXT: dict[str, dict[str, re.Pattern[bytes]]] = {
     "markdown": {
         "html_block": re.compile(rb"<!--|<a\s[^<>]*>\s*</a>\s*$", re.IGNORECASE),
         "paragraph": re.compile(rb"<a\s[^<>]*>\s*</a>\s*$", re.IGNORECASE),
-        "link_reference_definition": re.compile(rb"\[[^\]]+\]:\s*(?:#|<>)(?:\s|$)"),
+        "link_reference_definition": re.compile(rb"\[(?P<label>[^\]]+)\]:\s*(?:#|<>)(?:\s|$)"),
     },
 }
 # Where a mark that touches the next symbol belongs to it, also without a blank line above.
@@ -71,8 +71,17 @@ class Surroundings:
         if "comment" in node.type or node.type in _ATTACHED_NODE_TYPES.get(self.language, ()):
             return True
         if (mark := _MARKS_IN_TEXT.get(self.language, {}).get(node.type)) is not None:
-            return mark.match(self._bytes[node.start_byte:node.end_byte].strip()) is not None
+            found = mark.match(self._bytes[node.start_byte:node.end_byte].strip())
+            return found is not None and not self._is_linked(found.groupdict().get("label"))
         return is_doc_or_attached(node, self._bytes, self.language)
+
+    def _is_linked(self, label: bytes | None) -> bool:
+        """Whether a link in the file uses the definition of *label*: ``[top]: #`` with ``[Back][top]`` is no comment."""
+        if label is None:
+            return False
+        name = rb"\[\s*" + rb"\s+".join(re.escape(word) for word in label.split()) + rb"\s*\]"
+        links = re.finditer(rb"^ {0,3}" + name + rb":|(" + name + rb")", self._bytes, re.IGNORECASE | re.MULTILINE)
+        return any(link[1] for link in links)
 
     def attached_at(self, row: int) -> tuple[int, int] | None:
         """The first row and the column of the comment or attribute that fills *row* alone; None for other lines."""
