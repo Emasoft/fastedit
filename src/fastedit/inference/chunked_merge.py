@@ -4178,9 +4178,7 @@ def _function_with_new_lines(
     old_ones = _statements_of(target, "".join(original_lines), language)
     new_ones = _statements_of(*_in_its_place(target, original_lines, function), language)
     if new_ones:  # not only a comment
-        if _lacks_the_value(old_ones, new_ones, language) or (
-            _ends_with_an_exit(old_ones) and _has_an_exit(new_ones[-1]) and not _exits_on_each_way(new_ones[-1])
-        ):
+        if _lacks_the_value(old_ones, new_ones, language) or any(one.has_error for one in old_ones):
             return None, lines, ""
         alone = len(new_ones) == 1 and not _holds_statements(new_ones[0]) and not _always_exits(new_ones[0])
         if not alone or len(old_ones) < 2:
@@ -4294,14 +4292,13 @@ def _exits_on_each_way(statement) -> bool:
 
 
 def _lacks_the_value(old_ones: list, new_ones: list, language: str) -> bool:
-    """Whether the old body ends with a `return` or a value, and the last new statement has neither."""
+    """Whether the old body ends with a `return` or a value, and it is not sure that the new lines do."""
     def is_a_value(statement) -> bool:
         value = _LAST_VALUES.get(language)
-        return bool(value and value.match(statement.type))
+        return bool(value and value.match(statement.type)) and not (statement.type in _IFS and _has_an_exit(statement))
 
-    last = new_ones[-1]
-    return bool(old_ones) and not _has_an_exit(last) and not is_a_value(last) and (
-        _ends_with_an_exit(old_ones) or is_a_value(old_ones[-1])
+    return bool(old_ones) and (_ends_with_an_exit(old_ones) or is_a_value(old_ones[-1])) and not (
+        is_a_value(new_ones[-1]) or _exits_on_each_way(new_ones[-1])
     )
 
 

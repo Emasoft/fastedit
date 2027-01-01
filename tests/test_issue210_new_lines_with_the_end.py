@@ -129,7 +129,7 @@ def test_each_way_has_to_return(name, language, head, end, lines):
     if language == "lua":
         pytest.importorskip("tree_sitter_language_pack")
     lead = lines[:len(lines) - len(lines.lstrip())]
-    stop = ";" if language == "cpp" else ""
+    stop = ";" if language in ("cpp", "rust") else ""
     source = f"{head}{lead}old(x){stop}\n{lead}return x{stop}\n{end}"
     want = head + lines % "return 2" + end
     assert chunked_merge(source, lines % "return 2" + end, name, _asked, language=language, replace="a").merged_code == want
@@ -151,6 +151,33 @@ def test_a_shape_that_can_go_on_asks_the_model(name, language, head, end, lines)
         pytest.importorskip("tree_sitter_language_pack")
     with pytest.raises(ValueError, match="the model was asked"):
         chunked_merge(head + OLD_OF.get(language, "    old(x)\n    return x\n") + end, lines + end, name, _asked, language=language, replace="a")
+
+
+@pytest.mark.parametrize(("name", "language", "source", "lines"), [
+    ("a.rb", "ruby", "def a(x)\n  old(x)\n  x\nend\n", "  if y\n    return 1\n  end\nend\n"),
+    ("a.rb", "ruby", "def a(x)\n  old(x)\n  x\nend\n", "  fresh(x)\n  return 1 if y\nend\n"),
+    ("a.rs", "rust", "fn a(x: i32) -> i32 {\n    old(x);\n    x\n}\n", "    if x > 0 {\n        return 1;\n    }\n}\n"),
+    ("a.rs", "rust", "fn a(x: i32) -> i32 {\n    old(x);\n    x\n}\n", "    fresh(x);\n    while x > 0 {\n        return 1;\n    }\n}\n"),
+])
+def test_the_value_of_the_old_body_does_not_go_for_a_return_with_a_condition(name, language, source, lines):
+    with pytest.raises(ValueError, match="the model was asked"):
+        chunked_merge(source, lines, name, _asked, language=language, replace="a")
+
+
+@pytest.mark.parametrize(("name", "language", "source", "lines"), [
+    ("a.rb", "ruby", "def a(x)\n  old(x)\n  x\nend\n", "  fresh(x)\n  nil\nend\n"),
+    ("a.rb", "ruby", "def a(x)\n  old(x)\n  x\nend\n", "  fresh(x)\n  return 1\nend\n"),
+    ("a.rs", "rust", "fn a(x: i32) -> i32 {\n    old(x);\n    x\n}\n", "    fresh(x);\n    x + 1\n}\n"),
+])
+def test_a_new_value_takes_the_place_of_the_old_one(name, language, source, lines):
+    assert chunked_merge(source, lines, name, _asked, language=language, replace="a").merged_code == source.splitlines(True)[0] + lines
+
+
+def test_an_old_body_that_does_not_parse_is_not_clear():
+    """What it ends with is not known then."""
+    source = "int a(int x) {\n    old(x)\n    return x\n}\n"
+    with pytest.raises(ValueError, match="the model was asked"):
+        chunked_merge(source, "    while (x) {\n        return 1;\n    }\n}\n", "a.c", _asked, language="c", replace="a")
 
 
 def test_an_old_line_makes_them_a_part_of_the_body():
