@@ -57,7 +57,7 @@ _LINE_WITH_A_TAG = re.compile(rb"^ {0,3}<(?:/?[a-z]|!--)", re.MULTILINE | re.IGN
 _TAG = re.compile(
     rb"""<!--.*?-->|<(script|style)\b.*?</\1\s*>
     |<(?P<closes>/?)(?P<name>[a-z][\w.:-]*)(?:[^<>"']|"[^"]*"|'[^']*')*?(?P<alone>/?)>""", re.DOTALL | re.IGNORECASE | re.VERBOSE)
-_ONLY_CLOSING_TAGS = re.compile(r"\s*(?:</[a-z][\w.:-]*\s*>\s*)+$", re.IGNORECASE)
+_ONLY_CLOSING_TAGS = re.compile(r"\s*(?:(?:</[a-z][\w.:-]*\s*>|<!--(?:(?!-->).)*-->)\s*)+$", re.IGNORECASE)
 # A comment or an anchor below a closing tag without a blank line between them is no block of its own.
 _ONLY_A_MARK = re.compile(r"\s*(?:<!--.*-->|<a\s[^<>]*>\s*</a>)\s*$", re.IGNORECASE)
 _NO_CONTENT = re.compile(rb"(?:\s|<!--.*?-->|</[a-z][\w.:-]*\s*>)*", re.IGNORECASE)

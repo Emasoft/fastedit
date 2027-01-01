@@ -146,6 +146,13 @@ def test_a_long_block_is_read_once():
     assert Counting.searched <= len(around._bytes)
 
 
+@pytest.mark.parametrize("last", ["</div> <!-- end of x -->", "<!-- end of x --></div>"])
+def test_a_comment_on_the_line_of_the_closing_tag(run, last):
+    source = f"{OPEN}\n{A}\n{last}\n\n{B}"
+    assert run(source, "delete", "A", "--force")[:2] == (0, f"{OPEN}\n{last}\n\n{B}")
+    assert _ends(source)["A"] == ("text a", last)
+
+
 def test_html_between_the_tags_goes_with_the_section(run):
     source = f"{OPEN}\n{A}\n{CLOSE}\n<p>more</p>\n\n{OPEN}\n{B}\n{CLOSE}"
     assert _ends(source)["A"] == ('<div class="x">', "<p>more</p>")
