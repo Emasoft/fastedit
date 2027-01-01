@@ -173,7 +173,7 @@ class Surroundings:
 
     @cached_property
     def _pairs(self) -> dict[int, list[int]]:
-        """For each row with tags of HTML blocks whose partners stand in other blocks: the rows of those. By row."""
+        """For each row with tags of HTML blocks whose partners stand in other rows: the rows of those. By row."""
         pairs: dict[int, list[int]] = {}
         opened, standing, done = [], Counter(), 0
         for line in _LINE_WITH_A_TAG.finditer(self._bytes) if self._root is not None and b"</" in self._bytes else ():
@@ -182,20 +182,21 @@ class Surroundings:
             block = self._html_block(_around(self._root.descendant_for_byte_range(line.end() - 1, line.end())))
             if block is None:
                 continue
-            start, done = block.start_byte, block.end_byte
-            for tag in _TAG.finditer(self._bytes, start, done):
+            here, read, done = block.start_point[0], block.start_byte, block.end_byte
+            for tag in _TAG.finditer(self._bytes, read, done):
+                here += self._bytes.count(b"\n", read, tag.start())  # from the tag before, a block can be long
+                read = tag.start()
                 name = (tag["name"] or b"").lower()
                 if not name or tag["alone"] or name in _NEVER_CLOSED:
                     continue
-                here = block.start_point[0] + self._bytes.count(b"\n", start, tag.start())
                 if not tag["closes"]:
-                    opened.append((name, here, start))
+                    opened.append((name, here))
                     standing[name] += 1
                 while tag["closes"] and standing[name]:  # the tags opened after the partner were never closed
-                    other, there, its_block = opened.pop()
+                    other, there = opened.pop()
                     standing[other] -= 1
                     if other == name:
-                        if its_block != start:
+                        if there != here:
                             pairs.setdefault(there, []).append(here)
                             pairs.setdefault(here, []).append(there)
                         break
