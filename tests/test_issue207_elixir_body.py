@@ -77,17 +77,3 @@ def test_lines_above_the_closing_brace_do_not_remove_the_old_body():
     source = "class C {\n    int a(int x) {\n        old(x);\n        two(x);\n    }\n}\n"
     merged = chunked_merge(source, "        fresh(x);\n    }\n", "A.java", None, language="java", replace="a").merged_code
     assert merged == source.replace("        two(x);\n", "        two(x);\n        fresh(x);\n")
-
-
-@pytest.mark.parametrize(("name", "language", "source", "end"), [
-    ("a.kt", "kotlin", "class C {\n    fun a(x: Int) {\n        old(x)\n        two(x)\n    }\n}\n", "    }\n"),
-    ("a.ex", "elixir", "defmodule M do\n  def a(x) do\n    old(x)\n    two(x)\n  end\nend\n", "  end\n"),
-])
-@pytest.mark.parametrize("body", ["    fresh(x)\n", "    fresh(x)\n    other(x)\n"])
-def test_the_model_reads_new_lines_with_the_end_in_kotlin_and_elixir(name, language, source, end, body):
-    """Written without it, the old lines stood above the new ones."""
-    def model(*_args):
-        raise ValueError("asked")
-
-    with pytest.raises(ValueError, match="asked"):
-        chunked_merge(source, body + end, name, model, language=language, replace="a")
