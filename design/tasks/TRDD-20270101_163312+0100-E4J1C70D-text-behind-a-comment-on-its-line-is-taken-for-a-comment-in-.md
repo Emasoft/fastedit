@@ -4,7 +4,7 @@ title: Text behind a comment on its line is taken for a comment in Markdown (iss
 column: testing
 status: tasked
 created: 2027-01-01T16:33:12+0100
-updated: 2027-01-01T16:42:53+0100
+updated: 2027-01-01T16:47:55+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix
@@ -15,7 +15,7 @@ mandated-by: none
 approved: true
 approval-judge: main-agent@fastedit
 approval-datetime: 2027-01-01T16:33:12+0100
-implementation-commits: [316f483, 1cfcdfd]
+implementation-commits: [316f483, 1cfcdfd, 276c2b2]
 ---
 
 # Text behind a comment on its line is taken for a comment in Markdown (issue 242)
@@ -27,6 +27,7 @@ implementation-commits: [316f483, 1cfcdfd]
 ## Goal
 
 Issue https://github.com/Emasoft/fastedit/issues/242. Only a block of comments and anchors alone is a mark of the next Markdown heading.
+Made exact in 276c2b2: with text or an image beside the comment the line belongs to the section. A comment with only anchors or other tags beside it stays a mark of the next heading, as before.
 
 ## Checks
 
