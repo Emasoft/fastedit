@@ -4,7 +4,7 @@ title: An opening tag above a Markdown heading stays where it is (issue 240)
 column: testing
 status: tasked
 created: 2027-01-01T15:13:44+0100
-updated: 2027-01-01T16:18:29+0100
+updated: 2027-01-01T16:22:10+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix
@@ -15,7 +15,7 @@ mandated-by: none
 approved: true
 approval-judge: main-agent@fastedit
 approval-datetime: 2027-01-01T15:13:44+0100
-implementation-commits: [e4815bc, 03be369, a21b6f8, 0788ee7, d639971]
+implementation-commits: [e4815bc, 03be369, a21b6f8, 0788ee7, d639971, 7723494]
 ---
 
 # An opening tag above a Markdown heading stays where it is (issue 240)
@@ -39,6 +39,7 @@ Corrected: three artificial files miss the 5 percent, not one: 8 percent more wi
 The review of pull request 241 found three faults, corrected in a21b6f8: the tags are paired by line and not by block now, and the label of a link is read with its text. Random layouts judged by the HTML parser of Python: 4,497 deletes break a pair 2,244 times on main, 85 times on 1922bb3 and 53 times on a21b6f8. No text of the section is left behind, and no new section stands deeper than its neighbours.
 Corrected in 0788ee7: several tags on one line, and a mark right below a closing tag. The random test before could not see a new section inside of the wrong block, because main passed it too, and it cut lines without the real command. The stricter one calls delete, puts tags on one line too and compares with the outermost place: of 4,496 sections main breaks a pair in 2,156 deletes and puts 950 new sections too deep, 1922bb3 162 and 121, 0788ee7 166 and 82. Of 40 breaks that were looked at, 35 have other text or HTML beside the tags, and in 5 the tag follows an inline element on its line, which is a paragraph in Markdown.
 The second review of pull request 241 found two faults, corrected in d639971: pairs inside of one block were left out, and the line of a tag was counted from the start of its block for every tag, 9 seconds for a table of 20,000 rows and 0.05 now. The real files and the random layouts give the same numbers as before.
+d639971 took a block that opens with two tags on one line for a part of the section above, corrected in 7723494. The random layouts have such lines, summaries over several lines and tables now. Broken pairs in two series of about 4,500 deletes each: main 2,176 and 2,170, 55b7b9a 171 and 176, d639971 409 and 408, 7723494 169 and 173. Another limit: when one line closes a tag of the section and the one around it, as in </section></div>, the line goes with the section and the tag around it stays open.
 
 ## Checks
 
