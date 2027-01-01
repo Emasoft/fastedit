@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from itertools import takewhile
 from pathlib import Path
 
@@ -24,6 +25,18 @@ _WRAPPER_NODE_TYPES: dict[str, frozenset[str]] = {"cpp": frozenset({"template_de
 _INNER_COMMENTS: dict[str, tuple[bytes, ...]] = {"rust": (b"//!", b"/*!")}
 # Texts whose last blank lines can be part of the value: YAML ``|+``.
 _TEXT_NODE_TYPES: dict[str, frozenset[str]] = {"yaml": frozenset({"block_scalar"})}
+# Markdown has no comments of its own. These stand for one, or mark the heading below (issue #215): ``<!-- x -->``,
+# ``[//]: # (x)``, which shows nothing, and an anchor alone on its line. The end marker of a
+# tool has no rule of its own: with one, a delete of the section above took it and left the start marker alone.
+_MARKS_IN_TEXT: dict[str, dict[str, re.Pattern[bytes]]] = {
+    "markdown": {
+        "html_block": re.compile(rb"<!--|<a\s[^<>]*>\s*</a>\s*$", re.IGNORECASE),
+        "paragraph": re.compile(rb"<a\s[^<>]*>\s*</a>\s*$", re.IGNORECASE),
+        "link_reference_definition": re.compile(rb"\[[^\]]+\]:\s*(?:#|<>)(?:\s|$)"),
+    },
+}
+# Where a mark that touches the next symbol belongs to it, also without a blank line above.
+_TOUCHING_IS_ENOUGH = frozenset({"markdown"})
 
 
 class Surroundings:
@@ -57,8 +70,8 @@ class Surroundings:
             return False
         if "comment" in node.type or node.type in _ATTACHED_NODE_TYPES.get(self.language, ()):
             return True
-        if node.type == "html_block":  # a comment in Markdown
-            return self._bytes[node.start_byte:node.end_byte].strip().startswith(b"<!--")
+        if (mark := _MARKS_IN_TEXT.get(self.language, {}).get(node.type)) is not None:
+            return mark.match(self._bytes[node.start_byte:node.end_byte].strip()) is not None
         return is_doc_or_attached(node, self._bytes, self.language)
 
     def attached_at(self, row: int) -> tuple[int, int] | None:
@@ -102,6 +115,7 @@ class Surroundings:
         A comment below a blank line does not belong to it: it can describe the next symbol, and a delete must not
         take it (issue #135). One right below a value, such as a disabled entry, does, and so does a deeper one.
         With *deeper_inside* the entries stand deeper than the symbol, so one that does not is about the next symbol.
+        In Markdown one that touches the next heading belongs to that.
         """
         column, end = _width(self.lines[line_start - 1]), line_end
         while True:
@@ -113,7 +127,8 @@ class Surroundings:
                 return end
             first = self.attached_block(last, place[1])
             above = self.lines[first - 1]
-            of_the_next = deeper_inside and (first == line_start or _width(above) > place[1])
+            touches = self.language in _TOUCHING_IS_ENOUGH and last == line_end < len(self.lines) and bool(self.lines[last].strip())
+            of_the_next = touches or (deeper_inside and (first == line_start or _width(above) > place[1]))
             if first < line_start or (above.strip() and not of_the_next):
                 return end
             end = first
