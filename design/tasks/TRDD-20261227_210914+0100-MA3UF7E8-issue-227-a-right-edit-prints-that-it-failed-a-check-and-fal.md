@@ -4,7 +4,7 @@ title: Issue 227 a right edit prints that it failed a check and falls through to
 column: todo
 status: tasked
 created: 2026-12-27T21:09:14+0100
-updated: 2026-12-27T21:09:14+0100
+updated: 2027-01-01T12:47:20+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix
@@ -15,6 +15,7 @@ mandated-by: none
 approved: true
 approval-judge: main-agent@fastedit
 approval-datetime: 2026-12-27T21:09:14+0100
+implementation-commits: [425706f]
 ---
 
 # Issue 227 a right edit prints that it failed a check and falls through to the model
@@ -25,11 +26,16 @@ A right edit prints that the text match failed a check and falls through to the 
 
 ## Acceptance
 
-- [ ] An edit that succeeds without the model prints no message about an inner step.
-- [ ] When the model is asked or the edit is refused, the reason is still printed.
-- [ ] A test fails on the code before the change and passes after it.
+- [x] An edit that succeeds without the model prints no message about an inner step.
+- [x] When the model is asked or the edit is refused, the reason is still printed.
+- [x] A test fails on the code before the change and passes after it.
 - [ ] The full suite is green and the issue is closed by a pull request.
 
 ## Approval log
 
 - 2026-12-27T21:09:14+0100 — MANDATE issued by main-agent@fastedit (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
+
+## Findings
+
+- 2027-01-01 — 425706f: what an inner step says waits. It is told before the model is asked and before an error, and not after a right edit. Covers edit, batch-edit and multi-edit, six messages in all. The draft first lost the reason of a batch that is refused at its end; that is a test now.
+- 2027-01-01 — A snippet that leaves out one old line is still named by the note after the edit, tried in Python, Kotlin and Go. A line that stands in the place of another one has no note, as before; only the alarming message named it. MCP: after a right edit the message has the level INFO in the log.
