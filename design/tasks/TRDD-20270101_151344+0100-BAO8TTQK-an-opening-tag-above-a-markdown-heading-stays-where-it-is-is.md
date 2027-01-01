@@ -4,7 +4,7 @@ title: An opening tag above a Markdown heading stays where it is (issue 240)
 column: testing
 status: tasked
 created: 2027-01-01T15:13:44+0100
-updated: 2027-01-01T17:38:03+0100
+updated: 2027-01-01T17:41:05+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix
@@ -15,7 +15,7 @@ mandated-by: none
 approved: true
 approval-judge: main-agent@fastedit
 approval-datetime: 2027-01-01T15:13:44+0100
-implementation-commits: [ec3e5b0, 7059960, 11f89f6]
+implementation-commits: [ec3e5b0, 7059960, 11f89f6, d678188]
 ---
 
 # An opening tag above a Markdown heading stays where it is (issue 240)
@@ -48,6 +48,7 @@ Corrections to the entry above: the causes were assigned by looking at the text.
 The stopping rule applied on 2027-01-01: with text and an opening tag on one line, as in <p>text</p><div>, a delete leaves the text of the section behind, which main does not. The rule was taken out in 4c11d5e. The work is in the commits up to b6bdc95. To go on: take the tag whose partner is in the next section, not the first one on the line, add such lines and text before closing tags to the random layouts, and compare what is left behind with main for every layout. It goes into a pull request of its own after the release of 0.9.0.
 The user asked on 2027-01-01 to fix all issues, so this is done before the release. New rule in html_pairs.py (ec3e5b0, 7059960): the end of a section moves up only over lines that show nothing, and over the block that opens around the next section, to the place where the fewest tags lose their partner. Start and end comments with the same name are pairs too, so the end marker is no longer declined. Numbers on fresh seeds: 15,886 sections, 4,874 broken pairs on main and 1,623 here, no text left behind, no new section deeper, 3 worse than on main with a tag that opens in a list or quote and closes outside. Real files: 69 different sections in 38 files of 32,575 change. Cost of the section map: 2 to 3.5 percent on real files with tags, 1.9 on plain text, 50 percent on an artificial file with 6,500 blocks, growing evenly.
 Made stricter in 11f89f6: only a summary stays in a block that opens around the next section, and markers are compared by their whole name. Fresh seeds, 14,304 sections: 4,377 broken pairs on main, 1,648 here, none worse, nothing but a summary left behind, no new section deeper. Content between is the tested cause of 1,172. Real files: 69 different sections in 37 files. Artificial files: 44 and 52 percent more, twice as much for twice the size. Both miss the limit of 5 percent.
+d678188: a summary tag in prose, never closed, made all content below it count as a summary. Found by reading the code. Random layouts below such a text, 11,060 sections: nothing left behind, one delete worse than on main with a marker that starts in a quote and ends outside.
 
 ## Checks
 
