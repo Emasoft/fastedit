@@ -86,6 +86,7 @@ def test_a_block_that_closes_itself_is_no_end_of_the_function(form, old):
     assert (result.merged_code, result.chunks_rejected, len(seen)) == (head + lines + end + after, 0, 1)
 
 
+OLD_OF = {"c": "    old(x);\n    return x;\n"}
 JAVA = "class C {\n    int a(int x) {\n%s    }\n}\n"
 RETURNS = "        old(x);\n        return x;\n"
 
@@ -120,14 +121,36 @@ def test_with_a_return_they_are_the_whole_body(lines):
     ("a.ts", "typescript", "function a(x: number) {\n", "}\n", "  if (x > 0) {\n    return 1;\n  } else {\n    %s;\n  }\n"),
     ("a.rs", "rust", "fn a(x: i32) -> i32 {\n", "}\n", "    if x > 0 {\n        return 1;\n    } else {\n        %s;\n    }\n"),
     ("a.rb", "ruby", "def a(x)\n", "end\n", "  if x\n    return 1\n  else\n    %s\n  end\n"),
+    ("a.js", "javascript", "function a(x) {\n", "}\n", "  if (x) {\n    return 1;\n  } else if (y) {\n    return 2;\n  } else {\n    %s;\n  }\n"),
+    ("a.cpp", "cpp", "int a(int x) {\n", "}\n", "    if (x) {\n        return 1;\n    } else {\n        %s;\n    }\n"),
+    ("a.lua", "lua", "local function a(x)\n", "end\n", "  if x then\n    return 1\n  else\n    %s\n  end\n"),
 ])
 def test_each_way_has_to_return(name, language, head, end, lines):
+    if language == "lua":
+        pytest.importorskip("tree_sitter_language_pack")
     lead = lines[:len(lines) - len(lines.lstrip())]
-    source = f"{head}{lead}old(x)\n{lead}return x\n{end}"
+    stop = ";" if language == "cpp" else ""
+    source = f"{head}{lead}old(x){stop}\n{lead}return x{stop}\n{end}"
     want = head + lines % "return 2" + end
     assert chunked_merge(source, lines % "return 2" + end, name, _asked, language=language, replace="a").merged_code == want
     with pytest.raises(ValueError, match="the model was asked"):
         chunked_merge(source, lines % "fresh(x)" + end, name, _asked, language=language, replace="a")
+
+
+@pytest.mark.parametrize(("name", "language", "head", "end", "lines"), [
+    ("a.lua", "lua", "local function a(x)\n", "end\n", "  if x then\n    return 1\n  elseif y then\n    return 2\n  end\n"),
+    ("a.lua", "lua", "local function a(x)\n", "end\n", "  if x then\n    return 1\n  elseif y then\n    return 2\n  else\n    fresh(x)\n  end\n"),
+    ("a.swift", "swift", "func a(x: Int) -> Int {\n", "}\n", "    guard x > 0 else {\n        return 0\n    }\n"),
+    ("a.rb", "ruby", "def a(x)\n", "end\n", "  if x\n    return 1\n  elsif y\n    return 2\n  end\n"),
+    ("a.js", "javascript", "function a(x) {\n", "}\n", "  if (x) {\n    return 1;\n  } else if (y) {\n    return 2;\n  }\n"),
+    ("a.kt", "kotlin", "fun a(x: Int): Int {\n", "}\n", "    if (x > 0) {\n        return 1\n    } else {\n        fresh(x)\n    }\n"),
+    ("a.c", "c", "int a(int x) {\n", "}\n", "    while (x) {\n        return 1;\n    }\n"),
+], ids=["lua elseif", "lua elseif and else", "swift guard", "ruby elsif", "javascript else if", "kotlin else", "c loop"])
+def test_a_shape_that_can_go_on_asks_the_model(name, language, head, end, lines):
+    if language == "lua":
+        pytest.importorskip("tree_sitter_language_pack")
+    with pytest.raises(ValueError, match="the model was asked"):
+        chunked_merge(head + OLD_OF.get(language, "    old(x)\n    return x\n") + end, lines + end, name, _asked, language=language, replace="a")
 
 
 def test_an_old_line_makes_them_a_part_of_the_body():

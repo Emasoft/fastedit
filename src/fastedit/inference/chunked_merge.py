@@ -4271,20 +4271,26 @@ def _ends_with_an_exit(statements: list) -> bool:
     return bool(statements) and _leading_token(_words_of(statements[-1])) in _EXITS
 
 
-def _exits_on_each_way(statement) -> bool:
-    """Whether *statement* ends the function whatever happens: a `return`, or an `if` whose branches all end with one.
+# Only these are read, so that a shape of another grammar is not taken for one that returns: Lua lists its `elseif` and its
+# `else` side by side, and a Swift `guard` has an `else` that is not the end.
+_IFS = frozenset({"if", "if_statement", "if_expression"})
+_HOLDS_A_BRANCH = frozenset({
+    "block", "statement_block", "compound_statement", "statement_list", "statements", "expression_statement", "then", "else", "else_clause", "else_statement",
+})
 
-    A `switch` or a `try` can too, but what that needs differs between languages, so they do not count.
+
+def _exits_on_each_way(statement) -> bool:
+    """Whether *statement* ends the function whatever happens: a `return`, or an `if` with one `else` where both end with one.
+
+    False also means "not known". Then the merge model is asked.
     """
     if _always_exits(statement):
         return True
+    if statement.type in _IFS:
+        branches = [*statement.children_by_field_name("consequence"), *statement.children_by_field_name("alternative")]
+        return len(branches) == 2 and statement.child_by_field_name("alternative") is not None and all(map(_exits_on_each_way, branches))
     held = [child for child in statement.named_children if "comment" not in child.type]
-    if re.match("if", statement.type):
-        branches = statement.child_by_field_name("consequence"), statement.child_by_field_name("alternative")
-        return None not in branches and all(map(_exits_on_each_way, branches))
-    if re.search("block|body|statement|clause|then|else", statement.type) and not re.search("for|while|loop|switch|try|case|match|catch|do_", statement.type):
-        return bool(held) and _exits_on_each_way(held[-1])
-    return False
+    return statement.type in _HOLDS_A_BRANCH and bool(held) and _exits_on_each_way(held[-1])
 
 
 def _lacks_the_value(old_ones: list, new_ones: list, language: str) -> bool:
