@@ -76,7 +76,7 @@ def test_an_end_marker_right_below_the_text_goes_with_it(run):
     assert run(source, "delete", "One", "--force")[:2] == (0, "# Title\n\n<!-- tool:start -->\n\n## Two\n\ntext two\n")
 
 
-@pytest.mark.parametrize("link", ["[Back][top]", "[top]", "[TOP][]", "the [top]: a link", "[Back][top](note)", "[top][not defined]", "[a][][top](x)", "[![x](y.png)][top](note)", "[![x](y.png)][top]", "[a\nb][ Top ]"])
+@pytest.mark.parametrize("link", ["[Back][top]", "[top]", "[TOP][]", "the [top]: a link", "[Back][top](note)", "[a][][top](x)", "[![x](y.png)][top](note)", "[![x](y.png)][top]", "[a\nb][ Top ]"])
 @pytest.mark.parametrize("definition", ["[top]: #\n", "[top]: <>\n", '[top]: # "Up"\n'])
 def test_a_definition_that_a_link_uses_is_no_comment(run, link, definition):
     title, one, two = "# Title\n\n", f"## One\n\nSee {link}.\n\n", "## Two\n\ntext two\n"
@@ -94,14 +94,14 @@ def test_a_comment_as_a_link_elsewhere_is_no_link(run, sample):
     assert run(title + one + two, "delete", "One", "--force")[:2] == (0, title + two)
 
 
-@pytest.mark.parametrize("link", ["[comment](https://example.com)", '[Comment](a_(b) "title")', "[comment][other]", "[comment]()"])
+@pytest.mark.parametrize("link", ["[comment](https://example.com)", '[Comment](a_(b) "title")', "[comment][other]", "[comment][not defined]", "[comment]()"])
 def test_the_text_of_a_link_is_not_its_label(run, link):
     """GitHub issue 239: such a link uses no definition of that name, so the comment stays one."""
     title, one, two = "# Title\n\n", f"## One\n\nSee {link}.\n\n[other]: https://example.com\n\n", "[comment]: <> (tool:start)\n## Two\n\ntext two\n"
     assert run(title + one + two, "delete", "One", "--force")[:2] == (0, title + two)
 
 
-@pytest.mark.parametrize("line", ["<!-- note --><p>Only in One</p>\n", "<!-- a\nb --> Only in One\n", "<!-- note --><p>Only in One</p></div>\n"])
+@pytest.mark.parametrize("line", ["<!-- note --><p>Only in One</p>\n", "<!-- logo --><img src='a.png'>\n", "<!-- a\nb --> Only in One\n", "<!-- note --><p>Only in One</p></div>\n"])
 @pytest.mark.parametrize("gap", ["\n", ""])
 def test_text_behind_a_comment_belongs_to_the_section(run, line, gap):
     """GitHub issue 242: a block that starts with a comment was taken for one, also with text behind it."""

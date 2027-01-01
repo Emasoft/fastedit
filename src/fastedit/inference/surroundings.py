@@ -31,21 +31,24 @@ _TEXT_NODE_TYPES: dict[str, frozenset[str]] = {"yaml": frozenset({"block_scalar"
 # tool has no rule of its own: with one, a delete of the section above took it and left the start marker alone.
 _MARKS_IN_TEXT: dict[str, dict[str, re.Pattern[bytes]]] = {
     "markdown": {
-        # An anchor alone, or a comment with nothing but anchors and tags beside it: text there belongs to the section (issue #242).
+        # An anchor alone, or a comment with nothing but tags beside it: text or an image there belongs to the section (issue #242).
         "html_block": re.compile(
-            rb"(?:<a\s[^<>]*>\s*</a>\s*)*(?:$|<!--(?:(?!-->).)*-->(?:<!--(?:(?!-->).)*-->|</?[a-z][^<>]*>|\s)*$)", re.IGNORECASE | re.DOTALL),
+            rb"""(?:<a\s[^<>]*>\s*</a>\s*)*(?:$|<!--(?:(?!-->).)*-->
+            (?:<!--(?:(?!-->).)*-->|</?(?!(?:audio|embed|hr|iframe|img|input|object|svg|video)\b)[a-z][^<>]*>|\s)*$)""",
+            re.IGNORECASE | re.DOTALL | re.VERBOSE),
         "paragraph": re.compile(rb"<a\s[^<>]*>\s*</a>\s*$", re.IGNORECASE),
         "link_reference_definition": re.compile(rb"\[(?P<label>[^\]]+)\]:\s*(?:#|<>)(?:\s|$)"),
     },
 }
-# Brackets in a text, in this order: a definition, also in a list, a quote or a code sample; ``[text][label]``, read as one
-# because ``(more)`` can follow it; ``[text](address)``, which uses no definition; and a label alone. Right behind a ``]``
-# it is not clear what belongs together, so each label counts there.
+# Brackets in a text, in this order: a definition, also in a list, a quote or a code sample; ``[text][label]``, which uses
+# the label only, also when that has no definition, and is read as one because ``(more)`` can follow it;
+# ``[text](address)``, which uses none; and a label alone. Right behind a ``]`` it is not clear what belongs together, so
+# each label counts there. Group 1 or 2 is the label.
 _BRACKETS = re.compile(
-    r"""^[ ]{0,3}\[(?P<defined>[^\[\]]+)\]:|\[[^\[\]]+\]:[ \t]*(?:\#|<>)
-    |(?<!\])\[(?P<text>[^\[\]]+)\]\[(?P<label>[^\[\]]+)\]
+    r"""^[ ]{0,3}\[[^\[\]]+\]:|\[[^\[\]]+\]:[ \t]*(?:\#|<>)
+    |(?<!\])\[[^\[\]]+\]\[([^\[\]]+)\]
     |(?<!\])\[[^\[\]]+\]\([ \t]*(?:[^\s()]|\([^\s()]*\))*(?:[ \t]+(?:"[^"\n]*"|'[^'\n]*'))?[ \t]*\)
-    |\[(?P<alone>[^\[\]]+)\]""", re.MULTILINE | re.VERBOSE)
+    |\[([^\[\]]+)\]""", re.MULTILINE | re.VERBOSE)
 # Where a mark that touches the next symbol belongs to it, also without a blank line above.
 _TOUCHING_IS_ENOUGH = frozenset({"markdown"})
 
@@ -91,12 +94,8 @@ class Surroundings:
     @cached_property
     def _linked(self) -> frozenset[str]:
         """The labels that a link can use: ``[Back][top]`` uses ``[top]: #``, which is no comment then."""
-        found = [{name: _label(text) for name, text in match.groupdict().items() if text} for match in _BRACKETS.finditer(self._bytes.decode("utf-8"))]
-        defined = {names["defined"] for names in found if "defined" in names}
-        # Without a definition of the label, ``[text][label]`` is a link by its text.
-        return frozenset(
-            names["text"] if "text" in names and names["label"] not in defined else names.get("label") or names.get("alone", "") for names in found
-        )
+        names = _BRACKETS.finditer(self._bytes.decode("utf-8"))
+        return frozenset(_label(name[1] or name[2]) for name in names if name[1] or name[2])
 
     def attached_at(self, row: int) -> tuple[int, int] | None:
         """The first row and the column of the comment or attribute that fills *row* alone; None for other lines."""
