@@ -80,6 +80,7 @@ from .indent import (
     _realign_output,
     _unescape_tags,
 )
+from .inner_steps import holds_inner_steps, inner_step
 from .markers import (  # noqa: F401  -- re-exported for backward compat
     _MARKER_PHRASES,
     is_marker_line,
@@ -5159,6 +5160,7 @@ def _on_lf_copy(edit):
     return on_lf_copy
 
 
+@holds_inner_steps
 @_on_lf_copy
 @_guard_snippet_fan_out
 def chunked_merge(
@@ -5900,7 +5902,8 @@ def chunked_merge(
                     # — or the validated model path — produce a writable
                     # merge, instead of returning output the tool gates
                     # would only refuse.
-                    _log.warning(
+                    inner_step(
+                        _log,
                         "Deterministic text-match for replace='%s' produced "
                         "a relatively parse-invalid merge; discarding it "
                         "and falling through to direct-swap/model",
@@ -5934,7 +5937,8 @@ def chunked_merge(
                 # depth: discard it and take the ordinary direct-swap /
                 # model route below — the deterministic path never
                 # bypasses the validator.
-                _log.warning(
+                inner_step(
+                    _log,
                     "Deterministic result for replace='%s' failed the "
                     "content-faithfulness check (%s); discarding it and "
                     "falling through to the model path",
@@ -5987,7 +5991,8 @@ def chunked_merge(
                 )
             )
             if partial_body_snippet:
-                _log.warning(
+                inner_step(
+                    _log,
                     "Direct-swap declined for replace='%s': the body-only "
                     "snippet %s; falling through to the model. To "
                     "replace the whole body, include the definition line in "
@@ -6143,7 +6148,8 @@ def chunked_merge(
                             original_func, _part_of_the_target(snippet_text, file_path, language),
                         )
                     ):
-                        _log.warning(
+                        inner_step(
+                            _log,
                             "Direct-swap for replace='%s' would delete "
                             "original lines the snippet does not restate; "
                             "discarding it and falling through to the "
