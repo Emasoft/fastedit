@@ -4,7 +4,7 @@ title: An opening tag above a Markdown heading stays where it is (issue 240)
 column: testing
 status: tasked
 created: 2027-01-01T15:13:44+0100
-updated: 2027-01-01T15:39:54+0100
+updated: 2027-01-01T15:51:54+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix
@@ -35,6 +35,7 @@ The tags of the HTML blocks outside of lists and quotes are paired once per file
 Values set before the work, and what came out: no section ends later (0 of 43,554); the ones that end earlier lose only HTML blocks, comments and anchors (44 different ones in 20 files of 32,602, details, summary and div); no delete leaves more tags without a partner than there were before it; placeholders stay. The map of a file of 1 MB may take 5 percent longer: counted in instructions it takes 2 percent more without tags, 4 with one, and 4.4 on real files with tags. An artificial file with 6,500 blocks around as many sections takes 30 percent more, about 0.1 seconds. That one misses the value and was accepted.
 Not done: a tag that is never closed, which looks like a placeholder, and the end marker that touches the next heading. None of 32,602 files has such a marker, a rule would have to guess which comments are end markers, and the answer of delete names the line.
 Corrections after a review, in 03be369. The last real-file run read 32,575 files with 43,503 sections; 27 files of the list were gone by then. The result is the same as in the first run. An artificial file with 13,000 blocks costs twice as much as one with 6,500, so the cost grows evenly; it stays about 28 percent above the code before, and whether that miss is acceptable is for the owner to say. With text between two blocks a delete still takes the closing tag of the first and the opening tag of the second.
+Corrected: three artificial files miss the 5 percent, not one: 8 percent more with 6,500 comments, 25 with 25,000 sections between tags without partners, 28 with 6,500 collapsible sections. Real files with tags take 4.0 percent more on the final code. main against 1922bb3 in separate trees: 314,822 sections of 32,575 files, and the same 44 end earlier.
 
 ## Checks
 
