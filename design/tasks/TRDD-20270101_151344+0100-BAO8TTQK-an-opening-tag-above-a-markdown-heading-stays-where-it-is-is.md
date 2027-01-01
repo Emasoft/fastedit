@@ -4,7 +4,7 @@ title: An opening tag above a Markdown heading stays where it is (issue 240)
 column: testing
 status: tasked
 created: 2027-01-01T15:13:44+0100
-updated: 2027-01-01T15:57:43+0100
+updated: 2027-01-01T16:02:48+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix
@@ -15,7 +15,7 @@ mandated-by: none
 approved: true
 approval-judge: main-agent@fastedit
 approval-datetime: 2027-01-01T15:13:44+0100
-implementation-commits: [e4815bc, 03be369, a21b6f8]
+implementation-commits: [e4815bc, 03be369, a21b6f8, 0788ee7]
 ---
 
 # An opening tag above a Markdown heading stays where it is (issue 240)
@@ -37,6 +37,7 @@ Not done: a tag that is never closed, which looks like a placeholder, and the en
 Corrections after a review, in 03be369. The last real-file run read 32,575 files with 43,503 sections; 27 files of the list were gone by then. The result is the same as in the first run. An artificial file with 13,000 blocks costs twice as much as one with 6,500, so the cost grows evenly; it stays about 28 percent above the code before, and whether that miss is acceptable is for the owner to say. With text between two blocks a delete still takes the closing tag of the first and the opening tag of the second.
 Corrected: three artificial files miss the 5 percent, not one: 8 percent more with 6,500 comments, 25 with 25,000 sections between tags without partners, 28 with 6,500 collapsible sections. Real files with tags take 4.0 percent more on the final code. main against 1922bb3 in separate trees: 314,822 sections of 32,575 files, and the same 44 end earlier.
 The review of pull request 241 found three faults, corrected in a21b6f8: the tags are paired by line and not by block now, and the label of a link is read with its text. Random layouts judged by the HTML parser of Python: 4,497 deletes break a pair 2,244 times on main, 85 times on 1922bb3 and 53 times on a21b6f8. No text of the section is left behind, and no new section stands deeper than its neighbours.
+Corrected in 0788ee7: several tags on one line, and a mark right below a closing tag. The random test before could not see a new section inside of the wrong block, because main passed it too, and it cut lines without the real command. The stricter one calls delete, puts tags on one line too and compares with the outermost place: of 4,496 sections main breaks a pair in 2,156 deletes and puts 950 new sections too deep, 1922bb3 162 and 121, 0788ee7 166 and 82. Of 40 breaks that were looked at, 35 have other text or HTML beside the tags, and in 5 the tag follows an inline element on its line, which is a paragraph in Markdown.
 
 ## Checks
 
