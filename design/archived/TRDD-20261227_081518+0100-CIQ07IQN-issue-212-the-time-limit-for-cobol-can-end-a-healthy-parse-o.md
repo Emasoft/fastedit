@@ -1,10 +1,10 @@
 ---
 trdd-id: CIQ07IQN
 title: Issue 212 the time limit for COBOL can end a healthy parse on a busy machine
-column: todo
-status: tasked
+column: complete
+status: archived
 created: 2026-12-27T08:15:18+0100
-updated: 2027-01-01T13:10:40+0100
+updated: 2027-01-01T13:20:34+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix
@@ -26,11 +26,13 @@ GitHub issue Emasoft/fastedit#212.
 
 - [x] A slow machine is waited for, and a parse that hangs is still ended.
 - [x] A test fails on the code before the change and passes after it.
-- [ ] The full suite is green and the issue is closed by a pull request.
+- [x] The full suite is green and the issue is closed by a pull request.
 
 ## Approval log
 
 - 2026-12-27T08:15:18+0100 — MANDATE issued by main-agent@fastedit (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
+- 2027-01-01 — Merged to main with pull request 234 (80f2e43); the examples were run on that commit. Full suite on ddb983a, the same files: 6,590 passed, 0 failed. Closed by main-agent@fastedit.
+- 2027-01-01T13:20:34+0100 — COMPLETE by main-agent@fastedit. archived as complete (from column todo).
 
 ## Findings
 

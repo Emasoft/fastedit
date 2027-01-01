@@ -4,7 +4,7 @@ title: Issue 210 batch and MCP replace reads new lines with the closing line of 
 column: todo
 status: tasked
 created: 2026-12-27T06:09:59+0100
-updated: 2026-12-27T06:09:59+0100
+updated: 2027-01-01T13:20:30+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix
@@ -15,6 +15,7 @@ mandated-by: none
 approved: true
 approval-judge: main-agent@fastedit
 approval-datetime: 2026-12-27T06:09:59+0100
+implementation-commits: [c1f4791]
 ---
 
 # Issue 210 batch and MCP replace reads new lines with the closing line of the function in different ways
@@ -30,3 +31,8 @@ GitHub issue Emasoft/fastedit#210. Related to TRDD-YZYX9IM2. It has to be decide
 ## Approval log
 
 - 2026-12-27T06:09:59+0100 — MANDATE issued by main-agent@fastedit (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
+
+## Findings
+
+- 2027-01-01 — c1f4791. Decision: new lines with the closing line of the function are the whole new body, in all languages, without the model. The tool text says that lines to add come with a marker. Two or more plain lines were added before in most languages. One statement or a comment is still added. Where the old body returns and the new lines do not, the model is asked.
+- 2027-01-01 — Real model on the unclear cases in Java: two lines and a guard are put above the old lines, one line is rejected and the file stays. They were put below the return before, and a guard replaced the whole body. Not covered: a JavaScript method in an object, which is no symbol of fastedit, still goes to the model.
