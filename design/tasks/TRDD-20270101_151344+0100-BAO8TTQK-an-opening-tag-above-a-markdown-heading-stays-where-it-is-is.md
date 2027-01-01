@@ -4,7 +4,7 @@ title: An opening tag above a Markdown heading stays where it is (issue 240)
 column: testing
 status: tasked
 created: 2027-01-01T15:13:44+0100
-updated: 2027-01-01T17:53:33+0100
+updated: 2027-01-01T18:35:19+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix
@@ -15,7 +15,7 @@ mandated-by: none
 approved: true
 approval-judge: main-agent@fastedit
 approval-datetime: 2027-01-01T15:13:44+0100
-implementation-commits: [ec3e5b0, 7059960, 11f89f6, d678188, 5940f23]
+implementation-commits: [ec3e5b0, 7059960, 11f89f6, d678188, 5940f23, 252696c]
 ---
 
 # An opening tag above a Markdown heading stays where it is (issue 240)
@@ -50,6 +50,7 @@ The user asked on 2027-01-01 to fix all issues, so this is done before the relea
 Made stricter in 11f89f6: only a summary stays in a block that opens around the next section, and markers are compared by their whole name. Fresh seeds, 14,304 sections: 4,377 broken pairs on main, 1,648 here, none worse, nothing but a summary left behind, no new section deeper. Content between is the tested cause of 1,172. Real files: 69 different sections in 37 files. Artificial files: 44 and 52 percent more, twice as much for twice the size. Both miss the limit of 5 percent.
 d678188: a summary tag in prose, never closed, made all content below it count as a summary. Found by reading the code. Random layouts below such a text, 11,060 sections: nothing left behind, one delete worse than on main with a marker that starts in a quote and ends outside.
 5940f23: a placeholder in a summary is a part of it; d678188 had that wrong. All numbers on this commit, 12,953 sections of random layouts: 3,901 broken pairs on main, 1,448 here, one worse than on main, nothing but a summary left behind, no new section deeper. The same test finds the faults of 11f89f6 and d678188.
+The review of pull request 243 found that a marker name ended at a slash; corrected in 252696c, which also keeps a summary with blank lines in it. 5,350 sections of random layouts with such summaries: 1,630 broken pairs on main, 606 here, none worse, nothing but a summary left behind. On main 38 of the 70 tests of 069f8fb fail. The note at the ticked box (8 of 17) is from the first version of the tests. Real files with tags cost 2 to 5 percent more, counted on 5940f23.
 
 ## Checks
 
