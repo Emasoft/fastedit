@@ -4,7 +4,7 @@ title: Text behind a comment on its line is taken for a comment in Markdown (iss
 column: testing
 status: tasked
 created: 2027-01-01T16:33:12+0100
-updated: 2027-01-01T16:33:18+0100
+updated: 2027-01-01T16:42:53+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix
@@ -15,7 +15,7 @@ mandated-by: none
 approved: true
 approval-judge: main-agent@fastedit
 approval-datetime: 2027-01-01T16:33:12+0100
-implementation-commits: [316f483]
+implementation-commits: [316f483, 1cfcdfd]
 ---
 
 # Text behind a comment on its line is taken for a comment in Markdown (issue 242)
@@ -33,3 +33,4 @@ Issue https://github.com/Emasoft/fastedit/issues/242. Only a block of comments a
 - [x] The 6 new tests fail on 7723494 and pass now, and in 32,575 real files only the two sections with such text change
 - [ ] The full suite passes on the commit that is merged
 - [ ] The example is right on main after the merge
+2,920 generated lines with comments, tags, anchors and text above a heading: only lines with text differ from main.
