@@ -4,7 +4,7 @@ title: Text behind a comment on its line is taken for a comment in Markdown (iss
 column: testing
 status: tasked
 created: 2027-01-01T16:33:12+0100
-updated: 2027-01-01T16:47:55+0100
+updated: 2027-01-01T16:57:19+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix
@@ -15,7 +15,7 @@ mandated-by: none
 approved: true
 approval-judge: main-agent@fastedit
 approval-datetime: 2027-01-01T16:33:12+0100
-implementation-commits: [316f483, 1cfcdfd, 276c2b2]
+implementation-commits: [316f483, 1cfcdfd, 276c2b2, 8093b3a]
 ---
 
 # Text behind a comment on its line is taken for a comment in Markdown (issue 242)
@@ -35,3 +35,4 @@ Made exact in 276c2b2: with text or an image beside the comment the line belongs
 - [ ] The full suite passes on the commit that is merged
 - [ ] The example is right on main after the merge
 2,920 generated lines with comments, tags, anchors and text above a heading: only lines with text differ from main.
+The third review of pull request 241 found a tag with > in a quoted value, corrected in 8093b3a. 10,432 generated lines: only those with text, an image or an attribute that is no valid HTML differ from main.
