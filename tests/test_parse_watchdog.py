@@ -24,9 +24,9 @@ Two mechanisms, both born from the Phase F 175-language census:
    a .test file still rejects the merge.
 
 The wedge tests use the REAL hang — the only honest test — bounded by the
-subprocess's own timeout (no pytest-timeout involvement). They check that this
-timeout ended the parse. None limits the total time: that depends on how busy
-the machine is (issue #211), and a wedge without a timeout never returns.
+worker's own limit (no pytest-timeout involvement). They check that this limit
+ended the parse. None checks the total time: that depends on how busy the
+machine is (issue #211), and a wedge without a limit never returns.
 """
 
 from __future__ import annotations

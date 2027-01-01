@@ -1051,12 +1051,23 @@ Members are canonical language names (:func:`canonical_language_name`).
 """
 
 PARSE_WATCHDOG_TIMEOUT_SECONDS = 15.0
-"""Hard deadline for one bounded subprocess parse.
+"""Processor time for one bounded subprocess parse, in seconds.
+
+A parse that hangs uses the processor all the time, and a healthy one on a
+busy machine waits for it, so the clock cannot tell them apart (issue #212).
+Windows has no such limit: there it is the time on the clock.
 
 Generous over the census's 10 s probe cap so a slow-but-terminating
 recovery on a large healthy file is never misclassified as a wedge —
 while still bounded, which is the point. Bounded is the contract;
 precision is not.
+"""
+
+_CLOCK_PER_PROCESSOR_SECOND = 40
+"""How much longer the clock may run than the processor time allowed.
+
+For a worker that uses no processor time and so never reaches that limit: one
+that is stopped, or that waits while it starts.
 """
 
 
@@ -1078,7 +1089,7 @@ class ParseWatchdogTimeout(RuntimeError):
 
     Attributes:
         language: The canonical language whose parse was bounded.
-        timeout_seconds: The deadline that was exceeded.
+        timeout_seconds: The limit that was exceeded.
     """
 
     def __init__(self, language: str, timeout_seconds: float) -> None:
@@ -1097,16 +1108,27 @@ class ParseWatchdogTimeout(RuntimeError):
 # travel through argv or a pipe), parses with the UNGUARDED in-process
 # path — never the routing wrapper, so a guarded grammar cannot spawn
 # watchdogs recursively — and writes one JSON document (UTF-8 bytes) with
-# the parse diagnostics. The parent imposes the hard deadline via
-# subprocess.run(timeout=...) and kills the wedged child on expiry.
+# the parse diagnostics. It limits its own processor time right before the
+# parse, so its start does not count. Only the soft limit is set: the system
+# then sends SIGXCPU, while a hard limit can end the process with SIGKILL on
+# Linux, which looks like a crash.
 _WATCHDOG_WORKER_PROGRAM = """\
 import json
+import math
 import sys
 
 import fastedit.data_gen.ast_analyzer as analyzer
 
 with open(sys.argv[1], "rb") as fh:
     source = fh.read().decode("utf-8")
+if sys.argv[3]:
+    import resource
+    used = resource.getrusage(resource.RUSAGE_SELF)
+    allowed = math.ceil(used.ru_utime + used.ru_stime + float(sys.argv[3]))
+    _soft, hard = resource.getrlimit(resource.RLIMIT_CPU)
+    if hard != resource.RLIM_INFINITY:
+        allowed = min(allowed, hard)
+    resource.setrlimit(resource.RLIMIT_CPU, (allowed, hard))
 diagnostics = analyzer._parse_diagnostics_unguarded(source, sys.argv[2])
 payload = {
     "errors": [list(span) for span in diagnostics.errors],
@@ -1119,37 +1141,46 @@ sys.stdout.buffer.write(json.dumps(payload).encode("utf-8"))
 """
 
 
+def _can_limit_processor_time() -> bool:
+    import importlib.util
+
+    return importlib.util.find_spec("resource") is not None  # not on Windows
+
+
 def bounded_parse_diagnostics(
     source: str,
     language: str,
-    timeout_seconds: float = PARSE_WATCHDOG_TIMEOUT_SECONDS,
+    timeout_seconds: float | None = PARSE_WATCHDOG_TIMEOUT_SECONDS,
 ) -> ParseDiagnostics:
-    """Parse *source* under a hard deadline in a killable subprocess.
+    """Parse *source* with a limit in a killable subprocess.
 
     The bounded path for :data:`PATHOLOGICAL_RECOVERY_GRAMMARS` members —
     callers route ONLY listed grammars here (:func:`parse_diagnostics`
     and :func:`validate_parse` do exactly that). The parse runs in a
     fresh ``python -c`` worker that reads the text from a temp file and
     writes JSON diagnostics, so a grammar whose error recovery wedges on
-    unrecoverable input is killed at the deadline instead of hanging the
-    pipeline forever. The worker reuses
+    unrecoverable input is killed at the limit instead of hanging the
+    pipeline forever. *timeout_seconds* is processor time, rounded up to a
+    whole second; None is no limit. The worker reuses
     :func:`_parse_diagnostics_unguarded`, so the subprocess verdict is
     byte-identical to the in-process one for healthy input — one code
     path, no drift.
 
     Returns:
         Real :class:`ParseDiagnostics` for input that parses within the
-        deadline.
+        limit.
 
     Raises:
-        ParseWatchdogTimeout: the deadline expired — the measured
+        ParseWatchdogTimeout: the limit was reached — the measured
             "error recovery wedged" verdict; no honest diagnostics exist.
         GrammarUnavailableError: the grammar itself cannot be resolved
             (checked in THIS process first, so the typed error survives).
-        RuntimeError: the worker crashed or produced malformed output
-            (its stderr tail is included) — a loud failure, never silence.
+        RuntimeError: the worker crashed, never used its processor time or
+            produced malformed output (its stderr tail is included) — a loud
+            failure, never silence.
     """
     import os
+    import signal
     import subprocess
     import sys
     import tempfile
@@ -1173,19 +1204,26 @@ def bounded_parse_diagnostics(
             f"{package_root}{os.pathsep}{python_path}"
             if python_path else package_root
         )
+        by_processor_time = timeout_seconds is not None and _can_limit_processor_time()
+        on_the_clock = timeout_seconds * _CLOCK_PER_PROCESSOR_SECOND if by_processor_time else timeout_seconds
         try:
             proc = subprocess.run(
                 [
                     sys.executable, "-c", _WATCHDOG_WORKER_PROGRAM,
-                    temp_path, language,
+                    temp_path, language, str(timeout_seconds) if by_processor_time else "",
                 ],
                 capture_output=True,
                 encoding="utf-8",
-                timeout=timeout_seconds,
+                timeout=on_the_clock,
                 env=env,
                 check=False,
             )
         except subprocess.TimeoutExpired as exc:
+            if by_processor_time:
+                raise RuntimeError(
+                    f"parse watchdog worker for '{language}' did not end in {on_the_clock:g} seconds, "
+                    f"without using the {timeout_seconds:g} seconds of processor time it may use"
+                ) from exc
             raise ParseWatchdogTimeout(language, timeout_seconds) from exc
     finally:
         try:
@@ -1193,6 +1231,8 @@ def bounded_parse_diagnostics(
         except OSError:
             pass
 
+    if by_processor_time and proc.returncode == -signal.SIGXCPU:
+        raise ParseWatchdogTimeout(language, timeout_seconds)
     if proc.returncode != 0:
         tail = (proc.stderr or "").strip().splitlines()[-3:]
         raise RuntimeError(
