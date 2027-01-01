@@ -85,6 +85,19 @@ def test_types_that_can_be_the_same(one, two):
     assert not _different(one, two)
 
 
+@pytest.mark.parametrize("line", ["type u8 = u16;", "use crate::Other as u8;", "use crate::u8;", "use crate::{u8, Other};"])
+def test_a_primitive_name_can_be_any_type(line):
+    source = f"{line}\nstruct C<T>(T);\nimpl C<u8> {{\n    fn a() {{}}\n}}\nimpl C<u16> {{\n    fn b() {{}}\n}}\n"
+    assert lines_in_other_impls(source, 4, [7]) == set()
+    assert lines_in_other_impls(source.replace(line, "// none"), 4, [7]) == {7}
+
+
+def test_a_parameter_with_the_name_of_a_primitive():
+    source = "struct C<T>(T);\nimpl<u8> C<u8> {\n    fn a() {}\n}\nimpl C<u16> {\n    fn b() {}\n}\n"
+    assert lines_in_other_impls(source, 3, [6]) == set()
+    assert lines_in_other_impls(source.replace("impl<u8> ", "impl "), 3, [6]) == {6}
+
+
 @pytest.mark.parametrize("line", ["use crate::String;", "use crate::{String, Other};", "use crate::Other as String;", "type String = Vec<u8>;"])
 def test_an_imported_name_can_be_any_type(line):
     source = f"{line}\nstruct C<T>(T);\nimpl C<String> {{\n    fn a() {{}}\n}}\nimpl C<Vec<u8>> {{\n    fn b() {{}}\n}}\n"

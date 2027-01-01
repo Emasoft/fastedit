@@ -1,5 +1,6 @@
 """Issue 212: a parse that hangs is ended by its processor time, and a slow machine is waited for."""
 import importlib.util
+import signal
 
 import pytest
 
@@ -44,6 +45,24 @@ def test_a_parse_that_hangs_is_ended(worker, limit):
     with pytest.raises(ParseWatchdogTimeout) as caught:
         bounded_parse_diagnostics("x = 1\n", "python", timeout_seconds=limit)
     assert caught.value.timeout_seconds == limit
+
+
+@needs_the_limit
+@pytest.mark.parametrize("how", ["ignored", "blocked"])
+def test_a_parse_that_hangs_is_ended_when_the_program_keeps_the_signal_away(worker, how):
+    """The worker inherits both from the program that holds fastedit."""
+    worker(parse="while True:\n    pass\n")
+    before = signal.getsignal(signal.SIGXCPU)
+    try:
+        if how == "ignored":
+            signal.signal(signal.SIGXCPU, signal.SIG_IGN)
+        else:
+            signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGXCPU})
+        with pytest.raises(ParseWatchdogTimeout):
+            bounded_parse_diagnostics("x = 1\n", "python", timeout_seconds=1)
+    finally:
+        signal.signal(signal.SIGXCPU, before)
+        signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGXCPU})
 
 
 @pytest.mark.parametrize("parse", ["import os, signal\nos.kill(os.getpid(), signal.SIGTERM)\n", "raise SystemExit(3)\n"])

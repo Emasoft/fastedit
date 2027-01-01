@@ -1123,6 +1123,10 @@ with open(sys.argv[1], "rb") as fh:
     source = fh.read().decode("utf-8")
 if sys.argv[3]:
     import resource
+    import signal
+    # A program that ignores or blocks this signal hands that on to its children.
+    signal.signal(signal.SIGXCPU, signal.SIG_DFL)
+    signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGXCPU})
     used = resource.getrusage(resource.RUSAGE_SELF)
     allowed = math.ceil(used.ru_utime + used.ru_stime + float(sys.argv[3]))
     _soft, hard = resource.getrlimit(resource.RLIMIT_CPU)

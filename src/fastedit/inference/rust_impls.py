@@ -35,7 +35,9 @@ def _types_of_the_file(root: tree_sitter.Node) -> tuple[frozenset[str], frozense
     """The names that stand for a type or a trait of their own, and the aliases. An imported name can be either."""
     own, aliases, imported = set(_PRELUDE), set(), set()
     for node in _nodes(root):
-        if node.type in _DECLARATIONS:
+        if node.type == "primitive_type":  # certain too, but `type u8 = u16;` is allowed
+            own.add(node.text.decode("utf-8", errors="replace"))
+        elif node.type in _DECLARATIONS:
             own.add(_named(node, "name"))
         elif node.type == "type_item":
             aliases.add(_named(node, "name"))
@@ -55,7 +57,7 @@ def _shape(node: tree_sitter.Node, own: frozenset[str]) -> tuple[str, bool, list
     parts = [part for part in node.named_children if "comment" not in part.type]
     if node.type in ("primitive_type", "type_identifier"):
         name = node.text.decode("utf-8", errors="replace")
-        return name, node.type == "primitive_type" or name in own, []
+        return name, name in own, []
     if node.type == "generic_type":
         head, inside = node.child_by_field_name("type"), node.child_by_field_name("type_arguments")
         if head is None or inside is None or head.type != "type_identifier":
@@ -102,6 +104,8 @@ def _may_share_names(
     traits = [block.child_by_field_name("trait") for block in (one, two)]
     if (traits[0] is None) != (traits[1] is None):
         return True  # a method of the type itself, and one of a trait
+    if any(part.type == "ERROR" or part.has_error for block in (one, two) for part in block.children if part.type != "declaration_list"):
+        return False  # `impl<u8> C<u8>`: what the parser cannot read is not certain
     parameters = {
         name.text.decode("utf-8", errors="replace")
         for block in (one, two) if (listed := block.child_by_field_name("type_parameters")) is not None
