@@ -9,9 +9,9 @@ NEW = "## New\n\ntext new\n"
 MARKS = {
     "one line": "<!-- tool:start -->\n", "several lines": "<!--\ntool:start\n\nkeep\n-->\n", "two": "<!-- a -->\n<!-- tool:start -->\n",
     "says end inside": "<!-- the end of the list is open -->\n", "link definition": "[//]: # (tool:start)\n", "comment as a link": "[comment]: <> (tool:start)\n",
-    "anchor": '<a id="two"></a>\n', "anchor with a name": '<a name="two"></a>\n', "comment and anchor": '<!-- TOC --><a name="two"></a>\n',
+    "anchor": '<a id="two"></a>\n', "anchor with a name": '<a name="two"></a>\n', "comment and tag": '<!-- box --><div>\n', "comment and anchor": '<!-- TOC --><a name="two"></a>\n',
 }
-RIGHT_BELOW_TEXT = ("one line", "several lines", "two", "says end inside", "comment and anchor")  # the others are a part of the paragraph there
+RIGHT_BELOW_TEXT = ("one line", "several lines", "two", "says end inside", "comment and anchor", "comment and tag")  # the others are a part of the paragraph there
 
 
 @pytest.fixture
@@ -76,7 +76,7 @@ def test_an_end_marker_right_below_the_text_goes_with_it(run):
     assert run(source, "delete", "One", "--force")[:2] == (0, "# Title\n\n<!-- tool:start -->\n\n## Two\n\ntext two\n")
 
 
-@pytest.mark.parametrize("link", ["[Back][top]", "[top]", "[TOP][]", "the [top]: a link", "[Back][top](note)", "[![x](y.png)][top]", "[a\nb][ Top ]"])
+@pytest.mark.parametrize("link", ["[Back][top]", "[top]", "[TOP][]", "the [top]: a link", "[Back][top](note)", "[top][not defined]", "[a][][top](x)", "[![x](y.png)][top](note)", "[![x](y.png)][top]", "[a\nb][ Top ]"])
 @pytest.mark.parametrize("definition", ["[top]: #\n", "[top]: <>\n", '[top]: # "Up"\n'])
 def test_a_definition_that_a_link_uses_is_no_comment(run, link, definition):
     title, one, two = "# Title\n\n", f"## One\n\nSee {link}.\n\n", "## Two\n\ntext two\n"
