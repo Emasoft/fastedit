@@ -4,7 +4,7 @@ title: Issue 210 batch and MCP replace reads new lines with the closing line of 
 column: todo
 status: tasked
 created: 2026-12-27T06:09:59+0100
-updated: 2027-01-01T13:39:57+0100
+updated: 2027-01-01T13:44:30+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix
@@ -15,7 +15,7 @@ mandated-by: none
 approved: true
 approval-judge: main-agent@fastedit
 approval-datetime: 2026-12-27T06:09:59+0100
-implementation-commits: [c1f4791, d4a5ba5, 8737563]
+implementation-commits: [c1f4791, d4a5ba5, 8737563, 88d5c0d]
 ---
 
 # Issue 210 batch and MCP replace reads new lines with the closing line of the function in different ways
@@ -38,3 +38,4 @@ GitHub issue Emasoft/fastedit#210. Related to TRDD-YZYX9IM2. It has to be decide
 - 2027-01-01 — Real model on the unclear cases in Java: two lines and a guard are put above the old lines, one line is rejected and the file stays. They were put below the return before, and a guard replaced the whole body. Not covered: a JavaScript method in an object, which is no symbol of fastedit, still goes to the model.
 - 2027-01-01 — d4a5ba5: an else does not prove that each way returns. Only an if whose branches all end with an exit counts, a switch or a try asks the model. Found by the review of pull request 236.
 - 2027-01-01 — 8737563: the check of d4a5ba5 took a Lua elseif without an else and a Swift guard for statements that always return. It lists now what counts, and an unknown shape asks the model. d4a5ba5 was not pushed. Where the last expression is the value of a function, as in Ruby, Elixir and Rust, a plain value at the end counts like a return, as before.
+- 2027-01-01 — 88d5c0d: an old body that ends with a plain value, in Ruby or Rust, was still replaced by lines with a return behind a condition. One check now asks whether the new lines return something for sure, for a return and for a value. An old body with a syntax error asks the model too.
