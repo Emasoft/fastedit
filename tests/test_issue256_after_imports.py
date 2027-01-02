@@ -80,9 +80,12 @@ def test_without_imports_at_the_top_level_nothing_is_written(run, name, source):
 @pytest.mark.parametrize(("name", "imports", "rest"), [
     ("a.rs", "const A: u8 = 1;\nuse a::b;\n", "\nfn a() {}\n\nuse c::d;\n"),
     ("a.rs", "mod z;\nuse a::b;\n", "\nfn a() {}\n"),
+    ("a.pl", "package A;\nuse strict;\n", "\nsub a { 1 }\n"),
     ("a.cs", "namespace A;\n\nusing System;\n", "\nclass B {}\n"),
 ])
 def test_the_first_run_of_imports_counts(run, name, imports, rest):
+    if detect_language(name) is None:
+        pytest.skip("needs the all-grammars extra")
     assert run(name, imports + rest, "edit", "--after-imports", "--snippet", "use x;")[1].startswith(imports + "\nuse x;\n")
 
 

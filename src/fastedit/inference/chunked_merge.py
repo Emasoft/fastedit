@@ -1218,7 +1218,7 @@ def _refuse_lost_methods(
     def delete_finds(path: str, node) -> bool:
         """Whether `delete` with *path* removes *node*, not a namesake."""
         try:
-            return _resolve_symbol(path, nodes) is node
+            return _resolve_symbol(path, nodes, goes_away=True) is node
         except ValueError:
             return False
 
