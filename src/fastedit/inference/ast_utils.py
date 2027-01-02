@@ -1455,7 +1455,7 @@ def definition_lines(lines: list[str], node: ASTNode) -> str:
 
 def _markdown_heading_depth(heading: str) -> int:
     """The level of a heading, from its text: ``#`` marks, or the ``===`` or ``---`` below it."""
-    lines = heading.strip().splitlines()
+    lines = split_lines(heading.strip())
     if len(lines) > 1:
         return 1 if lines[-1].lstrip().startswith("=") else 2
     return len(lines[0]) - len(lines[0].lstrip("#")) if lines else 0
