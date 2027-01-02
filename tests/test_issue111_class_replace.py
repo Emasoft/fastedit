@@ -152,17 +152,16 @@ def test_a_decorator_that_names_the_class_can_change(old, new):
 
 @pytest.mark.parametrize("tail", [" class D { int y; }", " // end of C"])
 def test_text_after_the_class_on_its_last_line_counts(tail):
-    """The class is replaced by whole lines, so the text beside it would go."""
+    """The text beside a class stays, or its loss is refused: a comment goes with its line."""
     for original in (JAVA[:-1] + tail + "\n", "class C { int a() { return 1; } }" + tail + "\n"):
-        with pytest.raises(ValueError, match="leaves out 1 line of 'C' outside its methods"):
-            _replace(original, original.replace(tail, ""), "java")
         changed = original.replace("return 1", "return 9")
         if "class D" in tail:
-            # Two classes on a line need a line edit: one snippet holds one class.
-            with pytest.raises(ValueError, match="additional symbol"):
-                _replace(original, changed, "java")
+            # Issue #247: only the text of C is replaced, so class D beside it stays.
+            assert _replace(original, original.replace(tail, ""), "java").merged_code == original
         else:
-            assert _replace(original, changed, "java").merged_code == changed
+            with pytest.raises(ValueError, match="leaves out 1 line of 'C' outside its methods"):
+                _replace(original, original.replace(tail, ""), "java")
+        assert _replace(original, changed, "java").merged_code == changed
 
 
 def test_a_lost_export_is_named():
@@ -223,13 +222,10 @@ def test_a_blank_line_in_the_head_is_not_named():
     assert _replace(original, "@dec\n" + PY).note == ""
 
 
-def test_text_after_the_class_can_be_moved_as_the_message_says():
+def test_text_after_the_class_stays_when_the_class_is_replaced():
     original = "class C {\n  int a() { return 1; }\n} class D { }\n"
     snippet = "class C {\n  int a() { return 9; }\n}\n"
-    with pytest.raises(ValueError, match="restate them. Another definition after the class on its last line must first move to a line of its own"):
-        _replace(original, snippet, "java")
-    merged = _replace(original.replace("} class D", "}\nclass D"), snippet, "java").merged_code
-    assert merged == snippet + "class D { }\n"
+    assert _replace(original, snippet, "java").merged_code == original.replace("1", "9")  # issue #247
 
 
 @pytest.mark.parametrize(("language", "end"), [("java", "}"), ("c_sharp", "}"), ("cpp", "};")])

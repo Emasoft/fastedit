@@ -41,6 +41,8 @@ class ASTNode:
     # A new neighbour goes below this line, where that is not *line_end*: a tag below a Markdown section closes what is
     # around it (issue #240).
     below_line: int | None = None
+    # Where the in-memory walk found the symbol: the bytes of its first character and behind its last one.
+    span: tuple[int, int] | None = field(default=None, compare=False)
 
     @property
     def insert_line(self) -> int:
@@ -223,9 +225,12 @@ def get_ast_map_from_source(
         prefix, suffix = _MEMBER_SNIPPET_CONTAINERS[language]
         whole = prefix + source_code + suffix
         if not parse_code(whole, language).root_node.has_error:
-            shift = prefix.count("\n")
+            shift, width = prefix.count("\n"), len(prefix.encode())
             return [
-                replace(n, line_start=n.line_start - shift, line_end=n.line_end - shift)
+                replace(
+                    n, line_start=n.line_start - shift, line_end=n.line_end - shift,
+                    span=n.span and (n.span[0] - width, n.span[1] - width),
+                )
                 for n in get_ast_map_from_source(whole, file_path, language) or []
             ]
 
@@ -294,7 +299,7 @@ def get_ast_map_from_source(
     def _add(
         name: str, kind: str, start: int, end: int, parent: str | None, node=None,
         definition: tuple[str, int | None] = ("", None), doubtful: bool = False, labelled: bool = False,
-        below_line: int | None = None,
+        below_line: int | None = None, span: tuple[int, int] | None = None,
     ) -> None:
         if not name or name == "<anonymous>":
             return
@@ -302,6 +307,8 @@ def get_ast_map_from_source(
         if key in seen_keys:
             return
         seen_keys.add(key)
+        if span is None and node is not None:
+            span = (node.start_byte, node.end_byte)
         nodes.append(ASTNode(
             name=name, kind=kind,
             line_start=start, line_end=end,
@@ -312,7 +319,7 @@ def get_ast_map_from_source(
             name_line=definition[1],
             owner=_owner_of(node) if parent is None and node is not None else None,
             parent_is_label=labelled,
-            below_line=below_line,
+            below_line=below_line, span=span,
             end_known=not doubtful and (node is None or language not in _MISREADS_VALID_CODE or not _is_misread(node, end)),
         ))
 
@@ -410,7 +417,7 @@ def get_ast_map_from_source(
                 format_spec.kind_by_node.get(nt, format_spec.kind),
                 start, end, format_spec.owner(node, source_bytes) if format_spec.owner else parent_class,
                 doubtful=by_text is not None and by_text != end, labelled=format_spec.owner is not None,
-                below_line=below_line,
+                below_line=below_line, span=(node.start_byte, node.end_byte),
             )
             if format_spec.recurse:
                 for child in node.children:
@@ -518,7 +525,7 @@ def get_ast_map_from_source(
             if name:
                 start = node.start_point[0] + 1
                 end = _line_end(node)
-                _add(name, "constant", start, end, parent_class)
+                _add(name, "constant", start, end, parent_class, span=(node.start_byte, node.end_byte))
             for child in node.children:  # `class C { ... } first;` defines the class too (issue #120)
                 if child.type in _CLASS_NODE_TYPES_WITH_BODY.get(language, set()) and all(
                     child.child_by_field_name(part) for part in ("name", "body")
@@ -546,6 +553,7 @@ def get_ast_map_from_source(
                     node.start_point[0] + 1,
                     _line_end(node),
                     parent_class,
+                    span=(node.start_byte, node.end_byte),
                 )
                 for child in node.children:
                     _walk(child, display)
@@ -554,7 +562,10 @@ def get_ast_map_from_source(
         # Issue #5: collect the file's import statements; after the walk the
         # leading run becomes the one `imports` pseudo-symbol.
         if nt in import_node_types:
-            import_spans.append((node.start_point[0] + 1, _line_end(node)))
+            # Only imports at the top level of the file count: a line below one in an `if` or `try` would be part of
+            # that block (issue #248). A file with a syntax error can hold them in an ERROR node.
+            if node.parent == root or node.parent.type == "ERROR" and not node.start_point[1]:
+                import_spans.append((node.start_point[0] + 1, _line_end(node), node.start_byte, node.end_byte))
             return
 
         # Recurse structurally — needed for wrappers like TS
@@ -575,16 +586,17 @@ def get_ast_map_from_source(
             (n.line_start for n in nodes), default=None,
         )
         leading = [
-            (start, end) for start, end in import_spans
-            if first_symbol_line is None or start < first_symbol_line
+            span for span in import_spans
+            if first_symbol_line is None or span[0] < first_symbol_line
         ]
         if leading:
             _add(
                 _IMPORTS_SYMBOL_NAME,
                 _IMPORTS_SYMBOL_KIND,
-                min(start for start, _ in leading),
-                max(end for _, end in leading),
+                min(span[0] for span in leading),
+                max(span[1] for span in leading),
                 None,
+                span=(leading[0][2], leading[-1][3]),
             )
 
     nodes.sort(key=lambda n: n.line_start)
@@ -955,6 +967,7 @@ def find_import_block(source: str, language: str | None) -> ASTNode | None:
     return ASTNode(
         name=_IMPORTS_SYMBOL_NAME, kind=_IMPORTS_SYMBOL_KIND,
         line_start=found[0].start_point[0] + 1, line_end=row + (column > 0), signature="",
+        span=(found[0].start_byte, found[-1].end_byte),
     )
 
 

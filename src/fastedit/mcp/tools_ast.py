@@ -10,7 +10,7 @@ from pathlib import Path
 from ..data_gen.ast_analyzer import detect_language, validate_parse
 from ..file_lock import edit_lock_or_refusal
 from ..inference.chunked_merge import delete_symbol, move_symbol
-from ..inference.rename import RenameAnalysisError, do_rename_ast
+from ..inference.rename import NAME_ALONE, RenameAnalysisError, do_rename_ast
 from ..io_utils import UnsupportedEncodingError, read_source
 from ..split_join import split_lines_keepends
 from .backup import (
@@ -261,6 +261,11 @@ async def fast_move(file_path: str, symbol: str, after: str) -> str:
         )
 
 
+def _note_lines(notes: list[str]) -> str:
+    """The notes of a rename, one line each, for the answer."""
+    return "".join(f"\nNote: {note}" for note in notes)
+
+
 @mcp.tool(
     description=(
         "Rename all AST-verified references to a symbol in a single file. "
@@ -268,7 +273,8 @@ async def fast_move(file_path: str, symbol: str, after: str) -> str:
         "skips substrings inside strings, comments, and docstrings and never "
         "touches partial matches (renaming 'get' won't touch 'get_all'). "
         "Use fast_rename_all for cross-file renames. Instant, no model. "
-        "Pass dry_run=True to preview without writing."
+        "Pass dry_run=True to preview without writing. "
+        + NAME_ALONE
     ),
 )
 @says_what_is_unchecked
@@ -282,6 +288,10 @@ async def fast_rename(file_path: str, old_name: str, new_name: str, dry_run: boo
     the safety stance of fast_rename_all.
 
     Pass ``dry_run=True`` to preview what would change without writing any file.
+
+    The rename goes by the name alone: a parameter, a property or a member of another class that has
+    the old name is renamed too, and the answer says so.
+    A new name that the file does not take, or that is taken there, is refused.
     """
     ctx = mcp.get_context()
     lc = ctx.request_context.lifespan_context
@@ -308,8 +318,9 @@ async def fast_rename(file_path: str, old_name: str, new_name: str, dry_run: boo
 
         # tldr subprocess + tree walk: worker thread, off the event loop.
         try:
+            notes: list[str] = []
             renamed, count, skipped = await asyncio.to_thread(
-                do_rename_ast, path, old_name, new_name, strict=True,
+                do_rename_ast, path, old_name, new_name, strict=True, notes=notes,
             )
         except RenameAnalysisError as e:
             return f"Error: {e}"
@@ -328,6 +339,7 @@ async def fast_rename(file_path: str, old_name: str, new_name: str, dry_run: boo
             return (
                 f"Dry run: would rename '{old_name}' -> '{new_name}' in "
                 f"1 file, {count} replacement(s){skip_note}: {file_path}"
+                f"{_note_lines(notes)}"
             )
 
         error = _persist_ast(
@@ -348,7 +360,7 @@ async def fast_rename(file_path: str, old_name: str, new_name: str, dry_run: boo
 
         return (
             f"Renamed '{old_name}' -> '{new_name}' in {file_path}: "
-            f"{count} replacement(s).{skip_note} 0 model tokens.\n\n{diff_text}"
+            f"{count} replacement(s).{skip_note} 0 model tokens.{_note_lines(notes)}\n\n{diff_text}"
         )
 
 @mcp.tool(
@@ -363,7 +375,8 @@ async def fast_rename(file_path: str, old_name: str, new_name: str, dry_run: boo
         "would change without writing. Not scope-aware — renames every "
         "matching identifier, so unique names are safer than short common "
         "ones. For scope-aware refactors use an LSP-backed tool. Instant, no "
-        "model."
+        "model. "
+        + NAME_ALONE
     ),
 )
 @says_what_is_unchecked
@@ -374,7 +387,12 @@ async def fast_rename_all(
     dry_run: bool = False,
     kind_filter: str | None = None,
 ) -> str:
-    """Rename all occurrences of a symbol across a directory tree."""
+    """Rename all occurrences of a symbol across a directory tree.
+
+    The rename goes by the name alone: a parameter, a property or a member of another class that has
+    the old name is renamed too, and the answer says so.
+    A new name that one of the files does not take, or that is taken there, is refused, and no file is written.
+    """
     from ..inference.rename import do_cross_file_rename
 
     ctx = mcp.get_context()
@@ -417,7 +435,7 @@ async def fast_rename_all(
         for path, (_new_content, count, skipped, _stat) in sorted(plan.items()):
             skip_note = f" ({skipped} skipped)" if skipped else ""
             lines.append(f"  {path} — {count} replacement(s){skip_note}")
-        return "\n".join(lines) + warning
+        return "\n".join(lines) + _note_lines(plan.notes) + warning
 
     # Apply. Lock each file individually so concurrent callers on unrelated
     # files don't serialize through a single global lock. A target held by
@@ -456,7 +474,7 @@ async def fast_rename_all(
     return (
         f"Renamed '{old_name}' -> '{new_name}' in {len(plan)} file(s), "
         f"{total_count} replacement(s).{skip_note} 0 model tokens."
-        f"{refused_note}{warning}"
+        f"{refused_note}{_note_lines(plan.notes)}{warning}"
     )
 
 
@@ -565,8 +583,7 @@ async def fast_move_to_file(
     No import is added to the two files. For Python only, a warning names what
     the source or the target file lacks after the move.
     """
-    from ..inference.caller_safety import _find_project_root
-    from ..inference.move_to_file import move_to_file
+    from ..inference.move_to_file import move_to_file, root_for_move
 
     ctx = mcp.get_context()
     lc = ctx.request_context.lifespan_context
@@ -580,7 +597,7 @@ async def fast_move_to_file(
     if not to_path.exists():
         return f"Error: target file not found: {to_file}"
 
-    project_root = _find_project_root(from_path)
+    project_root = root_for_move(from_path, to_path)
 
     # Hold locks on BOTH files for the duration of the move so a
     # concurrent edit doesn't interleave with our two-file write — both the

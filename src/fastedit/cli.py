@@ -743,6 +743,13 @@ def _try_deterministic_replace(path, original_code, original_lines, snippet, rep
             file=sys.stderr,
         )
         sys.exit(1)
+    from .inference.shared_lines import replace_shared_symbol
+    shared = replace_shared_symbol(original_code, snippet, replace_sym, str(path), language, indent=indent_override)
+    if shared is not None:  # whole lines would take other code with them (issue #247)
+        return ChunkedMergeResult(
+            merged_code=shared[0], parse_valid=True, chunks_used=0, chunk_regions=[], model_tokens=0, latency_ms=0.0,
+            note=shared[1],
+        )
     if language:
         from .inference.chunked_merge import _finish_documented_replace
         from .inference.doc_prefix import plan_doc_replacement
@@ -3428,7 +3435,8 @@ def _cmd_rename_locked(args):
     # of being silently overwritten by a rename computed from stale bytes.
     try:
         original, encoding, read_stat = read_source(path, return_stat=True)
-        renamed, count, skipped = do_rename_ast(path, args.old_name, args.new_name, strict=True)
+        notes: list[str] = []
+        renamed, count, skipped = do_rename_ast(path, args.old_name, args.new_name, strict=True, notes=notes)
     except FileNotFoundError:
         print(f"Error: file not found: {args.file}", file=sys.stderr)
         sys.exit(1)
@@ -3453,6 +3461,7 @@ def _cmd_rename_locked(args):
             f"Dry run: would rename '{args.old_name}' -> '{args.new_name}' in "
             f"1 file, {count} replacement(s){skip_note}: {args.file}"
         )
+        _print_notes(notes)
         return
 
     backups = BackupStore()
@@ -3474,7 +3483,14 @@ def _cmd_rename_locked(args):
         f"Renamed '{args.old_name}' -> '{args.new_name}' in {args.file}: "
         f"{count} replacement(s).{skip_note} 0 model tokens."
     )
+    _print_notes(notes)
     print("".join(diff), end="")
+
+def _print_notes(notes: list[str]) -> None:
+    """The notes of a rename, one line each, after what it says it did."""
+    for note in notes:
+        print(f"Note: {note}")
+
 
 def cmd_rename_all(args):
     """Rename a symbol across every supported file in a directory tree."""
@@ -3520,6 +3536,7 @@ def cmd_rename_all(args):
         for path, (_new_content, count, skipped, _stat) in sorted(plan.items()):
             skip_note = f" ({skipped} skipped)" if skipped else ""
             print(f"  {path} — {count} replacement(s){skip_note}")
+        _print_notes(plan.notes)
         return
 
     backups = BackupStore()
@@ -3545,6 +3562,7 @@ def cmd_rename_all(args):
         f"Renamed '{args.old_name}' -> '{args.new_name}' in {len(plan)} file(s), "
         f"{total_count} replacement(s).{skip_note} 0 model tokens."
     )
+    _print_notes(plan.notes)
 
 def cmd_move_to_file(args):
     """Move a symbol from one file to another and rewrite consumer imports.
@@ -3576,8 +3594,7 @@ def cmd_move_to_file(args):
 
 def _cmd_move_to_file_locked(args):
     """cmd_move_to_file's body, under both endpoints' cross-process locks."""
-    from .inference.caller_safety import _find_project_root
-    from .inference.move_to_file import move_to_file
+    from .inference.move_to_file import move_to_file, root_for_move
 
     from_path = Path(args.from_file)
     to_path = Path(args.to_file)
@@ -3589,7 +3606,7 @@ def _cmd_move_to_file_locked(args):
         print(f"Error: target file not found: {args.to_file}", file=sys.stderr)
         sys.exit(1)
 
-    project_root = _find_project_root(from_path)
+    project_root = root_for_move(from_path, to_path)
 
     try:
         plan = move_to_file(
@@ -4668,10 +4685,13 @@ def _run_command():
     mv_p.add_argument("--after", required=True, help="Move after this symbol (NAME@top: the NAME that is no member)")
 
     # --- rename (no model) ---
+    from .inference.rename import NAME_ALONE
+
     rn_p = sub.add_parser(
         "rename",
         help="Rename all AST-verified occurrences of a symbol in a single "
              "file (skips strings/comments; supports --dry-run)",
+        description=NAME_ALONE,
     )
     rn_p.add_argument("file", help="Path to source file")
     rn_p.add_argument("old_name", help="Current symbol name")
@@ -4685,6 +4705,7 @@ def _run_command():
     ra_p = sub.add_parser(
         "rename-all",
         help="Rename a symbol across every supported file in a directory",
+        description=NAME_ALONE,
     )
     ra_p.add_argument("root", help="Directory to walk")
     ra_p.add_argument("old_name", help="Current symbol name")
