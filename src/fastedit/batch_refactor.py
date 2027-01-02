@@ -57,7 +57,7 @@ def plan_symbol_rename(root, definition_file, qualified_symbol, new_name):
         raise BatchRenameError(f"cannot read definition file: {exc}") from exc
     nodes = get_ast_map_from_source(original, str(target))
     try:
-        definition = _resolve_symbol(qualified_symbol, nodes)
+        definition = _resolve_symbol(qualified_symbol, nodes, goes_away=True)
     except ValueError as exc:
         raise BatchRenameError(str(exc)) from exc
     if definition is None:

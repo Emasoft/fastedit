@@ -158,7 +158,7 @@ class TagPairs:
                 row = last
         rows = range(block.start_point[0], block.end_point[0] + bool(block.end_point[1]))
         self._html.update(rows)
-        if self._summaries:  # not closed here: perhaps a text about the tag, see _clean_top
+        if self._summaries:  # not closed here: perhaps a text about the tag, see _rows_of_summaries
             self._body.update(range(self._summary_row, rows.stop))
             self._summaries = 0
 
@@ -238,9 +238,7 @@ class TagPairs:
         tags = self._between(first, end)
         if all(first <= tag.partner < end for tag in tags):
             return end, None
-        # No block that opens above the last content goes on without it, so those tags are not looked at one by one.
-        content = self._last_content(first, end, is_mark)
-        top = next((top for tag in tags if tag.partner >= end and tag.row > content and (top := self._clean_top(tag, first, end, is_mark)) is not None), end)
+        top = self._top_of_the_next(tags, first, end, is_mark)
         cut = _Cut((tag for tag in tags if not first <= tag.partner < end), first)
         fewest = cut.cost
         depth = lowest = 0
@@ -267,27 +265,42 @@ class TagPairs:
         moved = last != self._last_filled(end)
         return last if moved else end, below if below != last and (moved or lowest < 0) else None
 
-    def _clean_top(self, opening: _Tag, first: int, end: int, is_mark: Callable[[int], bool]) -> int | None:
-        """The row where the block of *opening* starts that goes on below *end*; None when content of this section stands there.
+    def _top_of_the_next(self, tags: list[_Tag], first: int, end: int, is_mark: Callable[[int], bool]) -> int:
+        """The first row from which only blocks open that go on below *end*; *end* when there is none.
 
-        A summary is none: it is about the whole block.
+        A block with content of this section in it is none of these. A summary is no content: it is about the whole block.
+        The rows are read once from below, not again for each tag that opens (issues #245 and #259).
         """
+        summary_of = self._rows_of_summaries(first, end)
+        top, needs = end, end  # the row above which a summary has to open, for the content read up to now
+        opening = {}
+        for tag in tags:
+            if tag.partner >= end:
+                opening.setdefault(tag.row, tag)
+        for row in range(end - 1, first, -1):
+            if not (row in self._html and row not in self._body or not self._lines[row].strip() or is_mark(row)):
+                if row not in summary_of:
+                    break
+                needs = min(needs, summary_of[row])
+            if (tag := opening.get(row)) is not None and row <= needs and (above := self._row_above_marks(tag, first)) is not None:
+                top = above
+        return top
+
+    def _row_above_marks(self, opening: _Tag, first: int) -> int | None:
+        """The row where the line of *opening* starts, with a comment that ends on it; None when content stands before the tag."""
         top = opening.row
         while top in self._broken:  # a comment that began above ends on this line
             top -= 1
         if top <= first or any(self._shown.get(row, opening.at) < opening.at for row in range(top, opening.row + 1)):
             return None
-        return top if self._last_content(opening.row, end, is_mark) < opening.row else None
+        return top
 
-    def _last_content(self, first: int, end: int, is_mark: Callable[[int], bool]) -> int:
-        """The last row from *first* to *end* with content that is no summary and no tag; the row above *first* when there is none."""
-        # A summary with blank lines in it is no single block, so its rows are known only from the two tags.
-        in_summary: set[int] = set()
+    def _rows_of_summaries(self, first: int, end: int) -> dict[int, int]:
+        """The rows of each summary with the row where it opens. One with blank lines in it is no single block, so only its two tags tell."""
+        rows: dict[int, int] = {}
         for tag in self._between(first, end):
             if tag.name == b"summary" and tag.row < tag.partner < end and self._shown.get(tag.row, tag.at) >= tag.at:
                 closes = max(other.at for other in self._between(tag.partner, tag.partner + 1) if other.partner == tag.row and other.name == tag.name)
-                in_summary.update(range(tag.row, tag.partner + (self._last_shown.get(tag.partner, 0) < closes)))
-        for row in range(end - 1, first - 1, -1):
-            if not (row in in_summary or row in self._html and row not in self._body or not self._lines[row].strip() or is_mark(row)):
-                return row
-        return first - 1
+                # Of two that share a row the lower one counts: a tag between them stands in the block of that one.
+                rows.update(dict.fromkeys(range(tag.row, tag.partner + (self._last_shown.get(tag.partner, 0) < closes)), tag.row))
+        return rows

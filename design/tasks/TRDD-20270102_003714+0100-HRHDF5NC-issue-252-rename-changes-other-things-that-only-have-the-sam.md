@@ -1,10 +1,10 @@
 ---
 trdd-id: HRHDF5NC
 title: Issue 252 rename changes other things that only have the same name
-column: todo
+column: dev
 status: tasked
 created: 2027-01-02T00:37:14+0100
-updated: 2027-01-02T00:37:31+0100
+updated: 2027-01-02T02:37:37+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix
@@ -22,6 +22,7 @@ approval-datetime: 2027-01-02T00:37:14+0100
 ## Approval log
 
 - 2027-01-02T00:37:14+0100 — MANDATE issued by main-agent@fastedit (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
+- 2027-01-02T02:37:37+0100 — column → dev by main-agent@fastedit.
 
 ## Goal
 

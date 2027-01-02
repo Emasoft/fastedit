@@ -43,6 +43,7 @@ from ..text_heuristics import (
 from .ast_utils import (  # noqa: F401
     _CALL_SYMBOL_SPECS,
     _FORMAT_SYMBOL_SPECS,
+    _IMPORTS_SYMBOL_NAME,
     ASTNode,
     BatchEdit,
     ChunkedMergeResult,
@@ -55,6 +56,7 @@ from .ast_utils import (  # noqa: F401
     _snippet_head_is_same_kind_definition,
     code_behind,
     extending_word,
+    find_import_block,
     get_ast_map,
     get_ast_map_from_source,
     symbol_name,
@@ -1216,7 +1218,7 @@ def _refuse_lost_methods(
     def delete_finds(path: str, node) -> bool:
         """Whether `delete` with *path* removes *node*, not a namesake."""
         try:
-            return _resolve_symbol(path, nodes) is node
+            return _resolve_symbol(path, nodes, goes_away=True) is node
         except ValueError:
             return False
 
@@ -5510,6 +5512,13 @@ def chunked_merge(
             file_path, len(original_lines), source=original_code,
         )
         anchor_node = _resolve_symbol(after, ast_nodes)
+        if anchor_node is None and after == _IMPORTS_SYMBOL_NAME:
+            anchor_node = find_import_block(original_code, language)
+            if anchor_node is None:
+                raise ValueError(
+                    f"{symbol_not_found(after, file_path, ast_nodes)} Imports are looked for at the top level of the file, "
+                    "in the languages that `fastedit edit --help` names."
+                )
         if anchor_node is None:
             raise ValueError(symbol_not_found(after, file_path, ast_nodes))
 
@@ -5646,7 +5655,9 @@ def chunked_merge(
                         break
                     file_blanks += 1
                 if snippet_tail == 0 and file_blanks == 0:
-                    trailing = [line_ending]
+                    # The closing line of the block is no seam between two definitions (issue #257).
+                    closes = is_last_in_its_block(original_lines, anchor_start_idx, following) and _closes_something(after_lines[0])
+                    trailing = [] if closes else [line_ending]
                 elif file_blanks >= snippet_tail:
                     if snippet_tail:
                         snippet_parts = snippet_parts[:-snippet_tail]

@@ -95,7 +95,7 @@ def delete_symbol(
         ast_nodes = get_ast_map(file_path, total_lines)
 
     # Find the target node (supports 'Class.method' qualification)
-    target = _resolve_symbol(symbol, ast_nodes)
+    target = _resolve_symbol(symbol, ast_nodes, goes_away=True)
 
     if target is None:
         raise ValueError(symbol_not_found(symbol, file_path, ast_nodes))
@@ -228,7 +228,7 @@ def move_symbol(
         ast_nodes = get_ast_map(file_path, total_lines)
 
     # Find both nodes (supports 'Class.method' qualification)
-    source_node = _resolve_symbol(symbol, ast_nodes)
+    source_node = _resolve_symbol(symbol, ast_nodes, goes_away=True)
     target_node = _resolve_symbol(after, ast_nodes)
 
     if source_node is None:

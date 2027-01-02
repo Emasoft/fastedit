@@ -910,6 +910,53 @@ _IMPORT_BLOCK_NODE_TYPES: dict[str, set[str]] = {
     "tsx": {"import_statement"},
 }
 
+# The same for languages whose symbol map does not list the block: it is looked up only when an edit names it (issue #256).
+_IMPORT_STATEMENTS: dict[str, frozenset[str]] = {
+    "c": frozenset({"preproc_include"}),
+    "cpp": frozenset({"preproc_include"}),
+    "c_sharp": frozenset({"using_directive"}),
+    "css": frozenset({"import_statement"}),
+    "go": frozenset({"import_declaration"}),
+    "java": frozenset({"import_declaration"}),
+    "julia": frozenset({"import_statement", "using_statement"}),
+    "kotlin": frozenset({"import"}),
+    "perl": frozenset({"use_statement"}),
+    "php": frozenset({"namespace_use_declaration"}),
+    "rust": frozenset({"extern_crate_declaration", "use_declaration"}),
+    "scala": frozenset({"import_declaration"}),
+    "swift": frozenset({"import_declaration"}),
+}
+# Languages that import with a call, and the names of these calls.
+_IMPORT_CALLS: dict[str, frozenset[str]] = {
+    "ruby": frozenset({"require", "require_relative"}),
+}
+
+
+def find_import_block(source: str, language: str | None) -> ASTNode | None:
+    """The first run of imports at the top level of *source* as one symbol; None when there are none.
+
+    It ends at the first statement that is none: a new import below that could come too late for it.
+    """
+    from ..data_gen.ast_analyzer import canonical_language_name, parse_code
+
+    language = canonical_language_name(language) if language else ""
+    statements, calls = _IMPORT_STATEMENTS.get(language, frozenset()), _IMPORT_CALLS.get(language, frozenset())
+    if not statements and not calls:
+        return None
+    found = []
+    for node in parse_code(source, language).root_node.named_children:
+        if node.type in statements or node.type == "call" and node.children[0].text.decode() in calls:
+            found.append(node)
+        elif found and "comment" not in node.type:
+            break
+    if not found:
+        return None
+    row, column = found[-1].end_point  # an `#include` ends at the start of the next line
+    return ASTNode(
+        name=_IMPORTS_SYMBOL_NAME, kind=_IMPORTS_SYMBOL_KIND,
+        line_start=found[0].start_point[0] + 1, line_end=row + (column > 0), signature="",
+    )
+
 
 # ---------------------------------------------------------------------------
 # Issue #5: member-shaped snippets. A class constructor (a method shorthand,
@@ -2216,9 +2263,9 @@ def _ambiguity(name: str, matches: list[ASTNode], ast_nodes: list[ASTNode]) -> V
     return ValueError(message)
 
 
-def _resolve_symbol(name: str, ast_nodes: list[ASTNode]) -> ASTNode | None:
+def _resolve_symbol(name: str, ast_nodes: list[ASTNode], *, goes_away: bool = False) -> ASTNode | None:
     """The node that :func:`_find_symbol` finds. ValueError when its end is not known (issue #178)."""
-    node = _find_symbol(name, ast_nodes)
+    node = _find_symbol(name, ast_nodes, goes_away=goes_away)
     if node is not None and not node.end_known:
         raise ValueError(
             f"fastedit cannot tell where the {node.kind} '{name}' ends in this type of file; it starts at line "
@@ -2228,7 +2275,7 @@ def _resolve_symbol(name: str, ast_nodes: list[ASTNode]) -> ASTNode | None:
     return node
 
 
-def _find_symbol(name: str, ast_nodes: list[ASTNode]) -> ASTNode | None:
+def _find_symbol(name: str, ast_nodes: list[ASTNode], *, goes_away: bool = False) -> ASTNode | None:
     """Find an AST node by name, supporting dotted qualification.
 
     Grammar:
@@ -2257,10 +2304,20 @@ def _find_symbol(name: str, ast_nodes: list[ASTNode]) -> ASTNode | None:
     single distinct symbol carries it. Multiple distinct literal matches are
     ambiguous (same B25 refusal as bare duplicates).
 
+    The name of a type means its definition, not an ``impl`` or ``extension``
+    that adds to it (issue #255). With *goes_away* it stays ambiguous: a
+    delete, a move or a planned rename is about all of them.
+
     Returns None when nothing matches — callers keep their existing
     not-found refusal behaviour.
     """
     matches = _matching(name, ast_nodes)
+    if len(matches) > 1 and not goes_away:
+        adding = frozenset().union(*_WORDS_THAT_EXTEND_A_TYPE.values())
+        defining = [node for node in matches if node.word not in adding]
+        # `extension Date` beside a `Date` inside of another type is about a type that this file does not define.
+        if len(defining) == 1 and len({_path_of(node, ast_nodes) for node in matches}) == 1:
+            return defining[0]
     if len(matches) > 1:
         raise _ambiguity(name, matches, ast_nodes)
     return matches[0] if matches else None
