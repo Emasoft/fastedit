@@ -4,7 +4,7 @@ title: Issue 247 edit --replace of a symbol that shares its line with other code
 column: dev
 status: tasked
 created: 2027-01-02T00:34:40+0100
-updated: 2027-01-02T02:37:29+0100
+updated: 2027-01-02T03:26:47+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix
@@ -33,3 +33,7 @@ Issue https://github.com/Emasoft/fastedit/issues/247. What it expects holds, and
 - [ ] The new tests pass, and they fail on the code before
 - [ ] The full suite passes on the commit that is merged
 - [ ] The commit is on main
+
+## Design
+
+Measured on 2027-01-02 on 3,206 real files with 51,846 symbols, before the merge of the agent's fix (shared_lines.py): no symbol is flagged in Python, Rust, Go, Swift, Lua, PHP and TSX, 0.45 percent in TypeScript, 3.3 in Java, 8.9 in JavaScript, most of them a statement with several names, which is right. Wrongly flagged, to correct before the merge: Ruby 'private def f' and a definition with 'if' or 'unless' behind it, and C++ 'extern "C"' before a function. These wrappers belong to the definition when they end with it.
