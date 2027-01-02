@@ -1,0 +1,32 @@
+---
+trdd-id: FKEIXKAD
+title: Issue 255 Rust a struct that has an impl cannot be edited by its name
+column: todo
+status: tasked
+created: 2027-01-02T01:42:28+0100
+updated: 2027-01-02T01:44:24+0100
+current-owner: main-agent@fastedit
+created-by: main-agent@fastedit
+task-type: bugfix
+min-approval-requirement: none
+assignee: main-agent@fastedit
+mandate: true
+mandated-by: none
+approved: true
+approval-judge: main-agent@fastedit
+approval-datetime: 2027-01-02T01:42:28+0100
+---
+
+# Issue 255 Rust a struct that has an impl cannot be edited by its name
+
+## Approval log
+
+- 2027-01-02T01:42:28+0100 — MANDATE issued by main-agent@fastedit (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
+
+## Goal
+
+Issue https://github.com/Emasoft/fastedit/issues/255. The name of a Rust type means its definition, or another name selects it.
+
+## Checks
+
+- [ ] The new tests pass, the full suite passes on the merged commit, and it is on main
