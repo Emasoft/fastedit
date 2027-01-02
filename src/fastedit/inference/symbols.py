@@ -270,6 +270,8 @@ def move_symbol(
         found_gap = gap_to_sibling_above(original_lines, ast_nodes, target_node, range(src_start, src_end))
         gap = gap if found_gap is None else found_gap
     gap = [original_lines[line] for line in gap]
+    if not gap and target_node.insert_line > target_node.line_end:
+        gap = [line_ending]  # right below a closing tag a heading is a part of the HTML (issue #246)
 
     # Only the last line of a file can lack its line end. Without one the line spliced
     # below it would be glued to it, exit code 0. The end of the file keeps its state.

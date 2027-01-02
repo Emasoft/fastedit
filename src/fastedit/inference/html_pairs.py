@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from bisect import bisect_left
 from collections import Counter
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from typing import NamedTuple
 
 import tree_sitter
@@ -34,6 +34,7 @@ _MARKERS = [re.compile(rb"<!--+\s*" + form, re.IGNORECASE | re.DOTALL) for form 
 )]
 _WORD = re.compile(rb"[^\s:,;()]*\w[^\s:,;()]*")
 _NUMBER = re.compile(rb"v?\d[\d.]*$", re.IGNORECASE)
+_MOST_OPEN = 100  # start comments of one name that an end is compared with, so that thousands of them take no long time
 _NEVER_CLOSED = frozenset(b"area base br col embed hr img input link meta source track wbr".split())
 _SHOWN = frozenset(name.encode() for name in SHOWN)
 
@@ -53,6 +54,38 @@ class _Opened(NamedTuple):
 
 def _begin_alike(some: list[bytes], others: list[bytes]) -> bool:
     return all(a == b for a, b in zip(some, others, strict=False))
+
+
+class _Cut:
+    """The tags that stay without a partner when a part of the text goes."""
+
+    def __init__(self, tags: Iterable[_Tag], first: int) -> None:
+        self._first = first  # a partner above this row opens, one below the part closes
+        self._tags: set[_Tag] = set()
+        self._rest: Counter[bytes] = Counter()
+        self._alone = 0
+        for tag in tags:
+            self.turn(tag)
+
+    def turn(self, tag: _Tag) -> None:
+        """Take *tag* out when it is in, else put it in. The sum is kept, so a long part is not counted again for each of its rows."""
+        step = 1 if tag.partner < self._first else -1
+        if tag in self._tags:
+            self._tags.remove(tag)
+            step = -step
+        else:
+            self._tags.add(tag)
+        before = self._rest[tag.name]
+        self._rest[tag.name] += step
+        self._alone += abs(before + step) - abs(before)
+
+    def __contains__(self, tag: _Tag) -> bool:
+        return tag in self._tags
+
+    @property
+    def cost(self) -> tuple[int, int]:
+        """How many tags stay without a partner, and how many pairs are cut."""
+        return self._alone, len(self._tags)
 
 
 class TagPairs:
@@ -172,7 +205,7 @@ class TagPairs:
         if not (found.get("end") or found.get("end2") or found.get("slash")):
             standing.append((_Opened(name, row, token.start()), more, numbers))
             return
-        number = next((n for n in range(len(standing) - 1, -1, -1) if _begin_alike(more, standing[n][1]) and _begin_alike(numbers, standing[n][2])), None)
+        number = next((n for n in range(len(standing) - 1, max(len(standing) - _MOST_OPEN, 0) - 1, -1) if _begin_alike(more, standing[n][1]) and _begin_alike(numbers, standing[n][2])), None)
         if number is None:
             return
         start, *words = standing.pop(number)
@@ -205,9 +238,11 @@ class TagPairs:
         tags = self._between(first, end)
         if all(first <= tag.partner < end for tag in tags):
             return end, None
-        top = next((top for tag in tags if tag.partner >= end and (top := self._clean_top(tag, first, end, is_mark)) is not None), end)
-        cut = {tag for tag in tags if not first <= tag.partner < end}
-        fewest = self._cost(cut, first)
+        # No block that opens above the last content goes on without it, so those tags are not looked at one by one.
+        content = self._last_content(first, end, is_mark)
+        top = next((top for tag in tags if tag.partner >= end and tag.row > content and (top := self._clean_top(tag, first, end, is_mark)) is not None), end)
+        cut = _Cut((tag for tag in tags if not first <= tag.partner < end), first)
+        fewest = cut.cost
         depth = lowest = 0
         last, below, row = end, end, end
         while fewest != (0, 0) and row - 1 > first:
@@ -216,27 +251,21 @@ class TagPairs:
                 break
             for tag in self._between(row, row + 1):
                 if tag in cut:
-                    cut.remove(tag)
+                    cut.turn(tag)
                 else:
-                    cut |= {other for other in self._between(tag.partner, tag.partner + 1) if other.partner == row}
+                    for other in self._between(tag.partner, tag.partner + 1):
+                        if other.partner == row and other not in cut:
+                            cut.turn(other)
                 depth += 1 if tag.partner < row else -1
             if row in self._broken or row > top:
                 continue
-            if (cost := self._cost(cut, first)) < fewest:
+            if (cost := cut.cost) < fewest:
                 fewest, last = cost, row
             if depth <= lowest:
                 lowest, below = depth, row
         last, below = self._last_filled(last), self._last_filled(below)
         moved = last != self._last_filled(end)
         return last if moved else end, below if below != last and (moved or lowest < 0) else None
-
-    @staticmethod
-    def _cost(cut: set[_Tag], first: int) -> tuple[int, int]:
-        """How many tags stay without a partner when the tags of *cut* go, and how many pairs are cut."""
-        rest: Counter[bytes] = Counter()
-        for tag in cut:
-            rest[tag.name] += 1 if tag.partner < first else -1
-        return sum(map(abs, rest.values())), len(cut)
 
     def _clean_top(self, opening: _Tag, first: int, end: int, is_mark: Callable[[int], bool]) -> int | None:
         """The row where the block of *opening* starts that goes on below *end*; None when content of this section stands there.
@@ -248,14 +277,17 @@ class TagPairs:
             top -= 1
         if top <= first or any(self._shown.get(row, opening.at) < opening.at for row in range(top, opening.row + 1)):
             return None
-        rows = range(opening.row, end)
+        return top if self._last_content(opening.row, end, is_mark) < opening.row else None
+
+    def _last_content(self, first: int, end: int, is_mark: Callable[[int], bool]) -> int:
+        """The last row from *first* to *end* with content that is no summary and no tag; the row above *first* when there is none."""
         # A summary with blank lines in it is no single block, so its rows are known only from the two tags.
         in_summary: set[int] = set()
-        for tag in self._between(opening.row, end):
+        for tag in self._between(first, end):
             if tag.name == b"summary" and tag.row < tag.partner < end and self._shown.get(tag.row, tag.at) >= tag.at:
                 closes = max(other.at for other in self._between(tag.partner, tag.partner + 1) if other.partner == tag.row and other.name == tag.name)
                 in_summary.update(range(tag.row, tag.partner + (self._last_shown.get(tag.partner, 0) < closes)))
-        goes_on = all(
-            row in in_summary or row in self._html and row not in self._body or not self._lines[row].strip() or is_mark(row) for row in rows
-        )
-        return top if goes_on else None
+        for row in range(end - 1, first - 1, -1):
+            if not (row in in_summary or row in self._html and row not in self._body or not self._lines[row].strip() or is_mark(row)):
+                return row
+        return first - 1

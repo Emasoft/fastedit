@@ -1,11 +1,13 @@
 """Issue 240: a pair of tags that reaches across the end of a Markdown section stays whole when the section is edited."""
 import json
+import sys
 
 import pytest
 
 from fastedit import cli
 from fastedit.data_gen.ast_analyzer import parse_code
 from fastedit.inference.ast_utils import get_ast_map_from_source
+from fastedit.inference.symbols import move_symbol
 
 NEW = "## New\n\ntext new\n"
 A, B = "## A\n\ntext a\n", "## B\n\ntext b\n"
@@ -295,3 +297,49 @@ def test_the_start_marker_of_another_part_stays(run, one, two):
     rest = f"<!-- BEGIN {two} -->\n\n{B}\n<!-- END {two} -->\n"
     source = f"<!-- BEGIN {one} -->\n\n{A}\n<!-- END {one} --> **more**\n\n{rest}"
     assert run(source, "delete", "A", "--force")[:2] == (0, f"<!-- BEGIN {one} -->\n\n{rest}")
+
+
+@pytest.mark.parametrize("shape", ["starts above, ends in order", "starts above, ends reversed", "starts in the section", "tags above", "tags with text"])
+def test_the_work_grows_evenly(shape):
+    """Counted in executed lines, so a busy machine does not matter: for each row all open tags were counted again once."""
+    from fastedit.inference import html_pairs
+
+    def work(many):
+        numbers = range(many)
+        starts, ends = [f"<!-- BEGIN step {n} -->\n" for n in numbers], [f"<!-- END step {n} -->\n" for n in numbers]
+        source = "\n".join({
+            "starts above, ends in order": [*starts, A, *ends, B],
+            "starts above, ends reversed": [*starts, A, *ends[::-1], B],
+            "starts in the section": [A, *starts, B, *ends[::-1]],
+            "tags with text": [A, *["<div>\n\nx\n"] * many, B, *["</div>\n"] * many],
+            "tags above": [*["<div>\n"] * many, A, *["</div>\n"] * many, B],
+        }[shape])
+        lines = 0
+
+        def count(frame, event, _):
+            nonlocal lines
+            if frame.f_code.co_filename != html_pairs.__file__:
+                return None
+            lines += event == "line"
+            return count
+
+        before = sys.gettrace()
+        sys.settrace(count)
+        try:
+            get_ast_map_from_source(source, "a.md", "markdown")
+        finally:
+            sys.settrace(before)
+        return lines
+
+    assert work(800) < 2.5 * work(400)
+
+
+@pytest.mark.parametrize(("start", "end"), [("<div>", "</div>"), ("<!-- x:start -->", "<!-- x:end -->")])
+@pytest.mark.parametrize("rest", ["", "\n## C\n\ntext c\n"])
+@pytest.mark.parametrize("line_end", ["\n", "\r\n"])
+def test_a_section_that_moves_below_a_closing_tag(tmp_path, start, end, rest, line_end):
+    """The gap of the old place was copied, and without one the heading stood right below the tag: no heading then (issue #246)."""
+    path = tmp_path / "a.md"
+    path.write_bytes(f"{A}{start}\n\n{B}\n{end}\n{rest}".replace("\n", line_end).encode())
+    expected = f"{start}\n\n{B}\n{end}\n\n{A}{rest}".replace("\n", line_end)
+    assert move_symbol(str(path), "A", "B").merged_code == expected
