@@ -500,8 +500,6 @@ def test_a_member_with_the_name_of_its_class(tmp_path, name, text, renamed):
 @pytest.mark.parametrize(("name", "text"), [
     ("a.js", "try { g = 1; } catch (e) {}\nconsole.log(f);\nf();\n"),  # the other name is set for the whole script
     ("a.js", "function k() {\n  { g = 1; }\n}\nlet f = 2;\nconsole.log(f);\n"),
-    ("a.py", "g = 1\nk = lambda x=(f := 2): x\nprint(g)\n"),  # a default is worked out around the lambda
-    ("a.py", "g = 1\n\n\ndef k(x=(f := 2)):\n    return x\n\n\nprint(g)\n"),
 ])
 def test_a_name_set_without_a_declaration_is_taken(tmp_path, name, text):
     path = tmp_path / name
@@ -568,3 +566,23 @@ def test_nonlocal_finds_a_name_that_a_definition_or_an_import_binds(tmp_path, in
     path.write_text(text)
     with pytest.raises(RenameAnalysisError, match="'g' is declared at line"):
         do_rename_ast(str(path), "f", "g")
+
+
+@pytest.mark.parametrize("text", [
+    "g = 1\nk = lambda x=(f := 2): x\nprint(g)\n",
+    "g = 1\n\n\ndef k(x=(f := 2)):\n    return x\n\n\nprint(g)\n",
+    "g = 1\n\n\ndef k(x: int = (f := 2)):\n    return x\n\n\nprint(g)\n",
+])
+def test_a_name_set_in_a_default_belongs_to_the_scope_around_the_function(tmp_path, text):
+    path = tmp_path / "a.py"
+    path.write_text(text)
+    with pytest.raises(RenameAnalysisError, match="'g' is declared at line 1 .* in the same scope"):
+        do_rename_ast(str(path), "f", "g")
+
+
+def test_nonlocal_leaves_a_name_of_the_file_alone(tmp_path):
+    # The assignment behind `nonlocal` sets the `f` of `a`, which `def f` binds there, not a name of the file.
+    text = "def a():\n    def f():\n        pass\n    def b():\n        nonlocal f\n        f = 2\n    b()\n    return f\n\n\nprint(a(), len('ab'))\n"
+    path = tmp_path / "a.py"
+    path.write_text(text)
+    assert do_rename_ast(str(path), "f", "len")[1] == 4
