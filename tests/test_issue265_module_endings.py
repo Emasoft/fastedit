@@ -1,4 +1,4 @@
-"""Issue 265: imports in .mjs, .cjs, .mts, .cts, .pyi and .pyw files were not read by move-to-file."""
+"""Issue 265: move-to-file with .mts, .cts and .mjs files, and imports it did not read or name in .mts, .cts, .cjs, .pyi and .pyw files."""
 from pathlib import Path
 
 import pytest
