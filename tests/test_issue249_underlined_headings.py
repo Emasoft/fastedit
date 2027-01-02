@@ -9,7 +9,10 @@ from pathlib import Path
 
 import pytest
 
-from fastedit.inference.ast_utils import get_ast_map_from_source
+from fastedit.inference.ast_utils import (
+    _markdown_heading_depth,
+    get_ast_map_from_source,
+)
 from fastedit.inference.symbols import delete_symbol, move_symbol
 
 SRC = Path(__file__).resolve().parents[1] / "src"
@@ -236,3 +239,12 @@ def test_delete_does_not_turn_an_indented_heading_into_list_text(tmp_path: Path)
     done = _cli(tmp_path, "delete", str(file), "B", "--force")
     assert (done.returncode, file.read_text()) == (1, text)
     assert "Traceback" not in done.stderr
+
+
+@pytest.mark.parametrize(("heading", "level"), [
+    ("# A", 1), ("### A\n", 3), ("Two\n---", 2), ("Top\n===", 1), ("Two\r\n---\r\n", 2), ("Long\nheading\n===", 1),
+    ("# A\u2028B", 1), ("# A\x0cB", 1), ("A\u2028B\n---", 2),
+])
+def test_the_level_of_a_heading_is_read_with_the_line_model_of_the_file(heading: str, level: int) -> None:
+    # str.splitlines() also ends a line at U+2028 and at a form feed, so a "#" heading with one of them counted as underlined.
+    assert _markdown_heading_depth(heading) == level
