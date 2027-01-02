@@ -170,6 +170,8 @@ _SENT_TO_THE_TOP = {"python": ("global_statement",), "php": ("global_declaration
 _SENT_OUTSIDE = {"python": ("nonlocal_statement",)}
 # The names of a key of an object or of a field, which are in no scope.
 _MEMBER_LEAVES = frozenset({"property_identifier", "field_identifier", "shorthand_property_identifier", "hash_key_symbol"})
+# The nodes of an entry of an object that is written out, whose key no class declares.
+_OBJECT_ENTRIES = frozenset({"pair", "object", "object_pattern", "hash", "keyed_element"})
 # What gives a name to a block of JavaScript; `var` and a name that is only set belong to the function or the script.
 _JS_LEXICAL = frozenset({
     "lexical_declaration", "class_declaration", "function_declaration", "generator_function_declaration", "catch_clause",
@@ -596,8 +598,8 @@ class _File:
         return holder is not None and not re.search(r"namespace|module|mod_item|package", holder.type)
 
     def is_read_of_itself(self, place: int) -> bool:
-        """Whether the member at *place* is read from the object itself, as in `self.a` or `this->a`."""
-        return re.search(rb"(?<![\w$])(self|this|cls|super(\(\))?)\s*(\.|->|::)\s*$", self.data[max(0, place - 40):place]) is not None
+        """Whether the member at *place* is read from the object itself, as in `self.a`, `this->a` or `Self::a`."""
+        return re.search(rb"(?<![\w])(self|Self|this|cls|static|super(\(\))?)\s*(\.|->|::)\s*$", self.data[max(0, place - 40):place]) is not None
 
     def is_in_an_import(self, leaf) -> bool:
         node = leaf.parent
@@ -786,7 +788,7 @@ class RenameCheck:
             )
 
         # A renamed member can be what a read of the new name after a `.` finds now: only types could tell.
-        keys = any(leaf.type in _MEMBER_LEAVES for leaf, _scope in old)
+        keys = any(leaf.type in _MEMBER_LEAVES and leaf.parent.type in _OBJECT_ENTRIES for leaf, _scope in old)
         members = keys or any(
             scope[1] == "class" and (before.is_in_a_class(leaf) or before.is_own_attribute(leaf, leaf.parent))
             for leaf, scope in old

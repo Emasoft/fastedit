@@ -526,6 +526,9 @@ def test_nonlocal_sets_the_name_of_the_function_that_has_it(tmp_path, between):
     ("a.py", "class K:\n    def __init__(self):\n        self.f = 1\n\n    def k(self):\n        return self.g\n", 6),
     ("a.java", "class K {\n  int f() { return 1; }\n  int k() { return this.g; }\n}\n", 3),
     ("a.cpp", "struct K {\n  int f() { return 1; }\n  int k() { return this->g; }\n};\n", 3),
+    ("b.js", "class K {\n  f() { return 1; }\n  k() { return this.g; }\n}\n", 3),
+    ("a.php", "<?php\nclass K {\n  function f() { return 1; }\n  function k() { return $this->g; }\n}\n", 4),
+    ("a.rs", "struct K;\nimpl K {\n  fn f() -> i32 { 1 }\n  fn k() -> i32 { Self::g() }\n}\n", 4),
 ])
 def test_a_member_that_gets_a_name_read_as_a_member_is_named(tmp_path, name, text, line):
     path = tmp_path / name
@@ -542,6 +545,11 @@ def test_a_member_that_gets_a_name_read_as_a_member_is_named(tmp_path, name, tex
     ("a.java", "import a.g.B;\n\nclass K {\n  int f() { return 1; }\n}\n"),
     ("a.cpp", "namespace n {\nint f() { return 1; }\n}\nint k(T* t) { return t->g; }\n"),  # no member is renamed
     ("a.rb", "module M\n  def self.f; 1; end\nend\nputs x.g\n"),
+    ("a.js", "class K {\n  f() { return 1; }\n}\nconsole.log(x.g());\n"),  # a method is no key of an object
+    ("a.cpp", "struct K { int f(); };\nint k(T* t) { return t->g; }\n"),
+    ("a.go", "package m\n\ntype T struct{}\n\nfunc (T) f() int { return 1 }\n\nfunc k(x X) int { return x.g }\n"),
+    ("a.rb", "class K\n  def f; 1; end\nend\nclass L\n  def self.g; 2; end\nend\n"),  # that one declares
+    ("a.py", "import self.g\n\n\nclass K:\n    def f(self):\n        return 1\n"),  # only the import tells
 ])
 def test_no_such_note_where_the_read_is_of_something_else(tmp_path, name, text):
     path = tmp_path / name
