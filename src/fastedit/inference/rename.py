@@ -9,6 +9,7 @@ from __future__ import annotations
 import contextlib
 import os
 import re
+from itertools import accumulate
 from pathlib import Path
 
 from ..split_join import split_lines_keepends
@@ -148,6 +149,13 @@ _MIN_REFERENCE_CONFIDENCE = 0.9
 TLDR_REFERENCE_LIMIT = 1_000_000
 
 
+# Said in --help of both commands, in the MCP descriptions and in the answer that needs it (issue #252).
+NAME_ALONE = (
+    "The rename goes by the name alone: a parameter, a property or a member of another class that has the old name "
+    "is renamed too."
+)
+
+
 class RenamePlan(dict):
     """``{path: (new text, count, skipped, stat)}`` with what the writer of the plan needs beside it."""
 
@@ -155,6 +163,7 @@ class RenamePlan(dict):
         super().__init__()
         self.encodings: dict[Path, str] = {}
         self.unreadable: list[Path] = []
+        self.notes: list[str] = []
 
 
 class RenameAnalysisError(ValueError):
@@ -538,7 +547,7 @@ def _tldr_col_to_byte_offset(line_bytes: bytes, col_1_indexed: int) -> int:
 
 
 def _apply_refs_to_content(
-    content: str, refs: list[dict], old_name: str, new_name: str,
+    content: str, refs: list[dict], old_name: str, new_name: str, places: list[int] | None = None,
 ) -> tuple[str, int]:
     """Apply a list of tldr reference hits to file content.
 
@@ -546,7 +555,8 @@ def _apply_refs_to_content(
                  end_column: int, kind: str}. We rewrite right-to-left per
     line so earlier edits don't shift later column positions.
 
-    Returns (new_content, replacement_count).
+    Returns (new_content, replacement_count). The byte offset in *content* of each replaced name
+    goes into *places*.
     """
     if not refs:
         return content, 0
@@ -577,6 +587,8 @@ def _apply_refs_to_content(
     old_bytes = old_name.encode("utf-8")
     new_bytes = new_name.encode("utf-8")
 
+    # Where each line starts in *content*, taken before any line is changed.
+    line_starts = list(accumulate((len(line.encode("utf-8")) for line in lines), initial=0))
     for idx, line_refs in per_line.items():
         raw = lines[idx].encode("utf-8")
         # Sort by column descending so replacements don't invalidate earlier
@@ -594,6 +606,8 @@ def _apply_refs_to_content(
                 continue
             raw = raw[:byte_start] + new_bytes + raw[byte_end:]
             count += 1
+            if places is not None:  # right to left, so this offset is that of the original
+                places.append(line_starts[idx] + byte_start - (3 if content.startswith("\ufeff") else 0))
         lines[idx] = raw.decode("utf-8")
 
     return "".join(lines), count
@@ -653,6 +667,7 @@ def do_cross_file_rename(
     from pathlib import Path
 
     from ..io_utils import UnsupportedEncodingError
+    from .rename_check import RenameCheck
 
     _refuse_path(old_name)
     plan = RenamePlan()
@@ -717,6 +732,7 @@ def do_cross_file_rename(
         refs_by_file.setdefault(resolved, []).append(ref)
 
     word_pattern = re.compile(r"\b" + re.escape(old_name) + r"\b")
+    check = RenameCheck(old_name, new_name)  # refuses before any file is written
     for resolved, refs in refs_by_file.items():
         original_path = resolved_to_original[resolved]
         try:
@@ -727,12 +743,14 @@ def do_cross_file_rename(
             original, encoding, read_stat = _read_with_bom(original_path)
         except (OSError, UnsupportedEncodingError):
             continue
+        places: list[int] = []
         new_content, count = _apply_refs_to_content(
-            original, refs, old_name, new_name,
+            original, refs, old_name, new_name, places,
         )
         if count == 0:
             continue
         _check_that_it_fits(new_name, encoding, original_path)
+        check.file(original_path, original, new_content, places)
         # 'skipped' is the number of raw word-boundary occurrences that tldr
         # did *not* verify as a reference -- i.e. hits that live inside
         # strings, comments, or docstrings. Computed client-side because
@@ -741,6 +759,7 @@ def do_cross_file_rename(
         skipped = max(0, raw_hits - count)
         plan[original_path] = (new_content.removeprefix("\ufeff"), count, skipped, read_stat)
         plan.encodings[original_path] = encoding
+    plan.notes = check.notes()
     return plan
 
 
@@ -778,6 +797,7 @@ def do_rename_ast(
     old_name: str,
     new_name: str,
     strict: bool = False,
+    notes: list[str] | None = None,
 ) -> tuple[str, int, int]:
     """Rename all AST-verified references to old_name in a single file.
 
@@ -804,10 +824,14 @@ def do_rename_ast(
         tldr did *not* verify as a real reference (i.e., substrings inside
         strings, comments, or docstrings). Computed client-side because
         tldr references does not carry a per-file skip count.
+
+    A new name that a file does not take (issue #250) or that is taken there (issue #251) raises
+    RenameAnalysisError. What the answer must say about the renamed places goes into *notes*.
     """
     from pathlib import Path
 
     from ..io_utils import UnsupportedEncodingError
+    from .rename_check import RenameCheck
 
     _refuse_path(old_name)
     path = Path(file_path)
@@ -835,9 +859,15 @@ def do_rename_ast(
             continue
         refs.append(ref)
 
+    places: list[int] = []
     new_content, count = _apply_refs_to_content(
-        original, refs, old_name, new_name,
+        original, refs, old_name, new_name, places,
     )
+    if count:
+        check = RenameCheck(old_name, new_name)
+        check.file(path, original, new_content, places)
+        if notes is not None:
+            notes.extend(check.notes())
 
     # skipped = raw word-boundary hits not verified as references. Mirrors
     # the semantics exposed by do_cross_file_rename so callers get a

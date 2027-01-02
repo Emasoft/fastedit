@@ -5412,6 +5412,21 @@ def chunked_merge(
             f"smaller snippets (one target per call)."
         )
 
+    known_nodes = None  # the symbols of the file, when they are read here already
+    if replace and (not after or preserve_siblings):
+        from .shared_lines import replace_shared_symbol
+
+        known_nodes = get_ast_map_from_source(normalize_bare_cr_for_ast(original_code), file_path, language)
+        shared = replace_shared_symbol(
+            original_code, snippet, replace, file_path, language, whole_lines=True, nodes=known_nodes,
+            preserve_siblings=preserve_siblings,
+        )
+        if shared is not None:  # whole lines would take other code with them (issue #247)
+            return ChunkedMergeResult(
+                merged_code=shared[0], parse_valid=True, chunks_used=0, chunk_regions=[], model_tokens=0, latency_ms=0.0,
+                note=shared[1],
+            )
+
     if language and replace and (not after or preserve_siblings):
         from .doc_prefix import has_doc_prefix, plan_doc_replacement
 
@@ -5549,6 +5564,10 @@ def chunked_merge(
                 "definition line) instead of the span end L%d",
                 after, insert_after_line, anchor_node.insert_line,
             )
+        else:
+            from .shared_lines import refuse_insert_below
+
+            refuse_insert_below(original_code, anchor_node, file_path, language)
         before = original_lines[:insert_after_line]
         after_lines = original_lines[insert_after_line:]
 
@@ -5719,7 +5738,7 @@ def chunked_merge(
         # path for why we do not consult the tldr daemon here. B3: the
         # caller's `language` rides along as an explicit hint. The parser does
         # not take a bare CR for a line end, so the lines would not match.
-        ast_nodes = get_ast_map_from_source(
+        ast_nodes = known_nodes if known_nodes is not None else get_ast_map_from_source(
             normalize_bare_cr_for_ast(original_code), file_path, language,
         )
         try:

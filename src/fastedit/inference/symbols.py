@@ -102,6 +102,9 @@ def delete_symbol(
 
     # For methods, delete just the method. For top-level items, find
     # enclosing boundaries to clean up properly.
+    from .shared_lines import refuse_shared_lines
+
+    refuse_shared_lines(original_code, target, file_path, language, "deleting it")
     around = Surroundings(original_code, language or detect_language(file_path))
     first_line = around.first_line(target.line_start, header_length(file_path, original_lines), target.line_end)
     start_idx, end_idx = first_line - 1, target.line_end  # 0-indexed, exclusive end
@@ -247,6 +250,10 @@ def move_symbol(
             f"Cannot move '{symbol}' after '{after}': their indentation differs, and move does not change it. "
             "Delete it first, then insert its code with `edit --after`."
         )
+    from .shared_lines import refuse_insert_below, refuse_shared_lines
+
+    refuse_shared_lines(original_code, source_node, file_path, language, "moving it")
+    refuse_insert_below(original_code, target_node, file_path, language)
     around = Surroundings(original_code, language or detect_language(file_path))
     first_line = around.first_line(source_node.line_start, header_length(file_path, original_lines), source_node.line_end)
     src_start = first_line - 1

@@ -838,7 +838,7 @@ _M4_LANG_FIXTURES: dict[str, dict] = {
         "to_name": "b.scala",
         "caller_name": "caller.scala",
         "symbol": "foo",
-        "from_src": "object A { def foo(): Int = 1 }\n",
+        "from_src": "def foo(): Int = 1\n",  # alone on its line: beside `object A {` it is refused (issue #247)
         "to_src": "object B { def existing(): Int = 2 }\n",
         "caller_src": (
             "import foo\n\n"

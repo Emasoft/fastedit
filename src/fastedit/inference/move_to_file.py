@@ -45,13 +45,14 @@ from __future__ import annotations
 
 import ast
 import codecs
+import contextlib
 import os
 import re
 import warnings
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from ..data_gen.ast_analyzer import detect_language, validate_parse
+from ..data_gen.ast_analyzer import detect_language, parse_code, validate_parse
 from ..io_utils import UnsupportedEncodingError, read_source
 from ..split_join import (
     detect_line_ending,
@@ -68,6 +69,7 @@ from .ast_utils import (
     symbol_name,
     symbol_not_found,
 )
+from .caller_safety import _PROJECT_ROOT_MARKERS, _find_project_root
 from .file_named_imports import (
     block_around_the_file,
     end_of_guard,
@@ -80,6 +82,9 @@ from .file_named_imports import (
 )
 from .missing_names import missing_name_warnings
 from .rename import (
+    _collect_skip_ranges,
+    _files_tldr_searches,
+    _in_skip_zone,
     _run_tldr_references,
     with_files_tldr_misreads,
 )
@@ -106,6 +111,8 @@ from .surroundings import Surroundings, header_length
 
 _PY_EXTS = frozenset({".py"})
 _TS_EXTS = frozenset({".ts", ".tsx", ".js", ".jsx"})
+# The endings of an import path that stand for a TS file, by the ending of that file (TS ES modules).
+_TS_STAND_INS = {".ts": (".js",), ".tsx": (".js", ".jsx")}
 _JAVA_EXTS = frozenset({".java"})
 _KOTLIN_EXTS = frozenset({".kt", ".kts"})
 _SCALA_EXTS = frozenset({".scala"})
@@ -223,7 +230,8 @@ class MoveToFilePlan:
 # grammar; they run against the line's stripped content.
 _IMPORT_LINE_PATTERNS: dict[str, re.Pattern] = {
     "python": re.compile(r"^\s*(from\s+\S+\s+import\b|import\s+\S)"),
-    "ts": re.compile(r"^\s*import\b"),
+    # ``export ... from`` imports a name too, although tldr calls it a read (issue #254).
+    "ts": re.compile(r"^\s*(?:import\b|export(?:\s+type)?\s*(?:\*(?:\s*as\s+[\w$]+)?|\{[^}]*\})\s*from\b)"),
     "java": re.compile(r"^\s*import\s+[\w.]+;?\s*$"),
     "kotlin": re.compile(r"^\s*import\s+[\w.]+(?:\s+as\s+\w+)?\s*$"),
     "scala": re.compile(r"^\s*import\s+[\w.]+(?:\.\{[^}]+\})?\s*$"),
@@ -286,6 +294,8 @@ def _filter_refs_to_imports(
 # for lines mentioning the source file's basename, within an import-
 # shaped line.
 _FILE_NAMED_IMPORT_FAMILIES = frozenset({"ruby", "go", "lua", "c", "cpp"})
+# Their new path comes from the old import line. Go, like the dotted languages, names it from the searched folder.
+_PATH_FROM_THE_IMPORT = _FILE_NAMED_IMPORT_FAMILIES - {"go"}
 
 # Issue 39: families whose import line names the moved SYMBOL itself, so the
 # import of it in the destination is dropped or narrowed once the symbol is
@@ -617,6 +627,21 @@ def _ts_relative_path(from_file: Path, to_file: Path) -> str:
     return rel
 
 
+def _ts_specifier_like(new_specifier: str, old_specifier: str, target_suffix: str) -> str:
+    """*new_specifier* with the kind of ending that *old_specifier* has (issue #254).
+
+    A path with an ending keeps one: an ES module is not found without it. One that stands for a TS file stays;
+    any other names the file itself, so it is that of the target.
+    """
+    ending = Path(old_specifier).suffix
+    if ending not in _TS_EXTS:
+        return new_specifier
+    stand_ins = _TS_STAND_INS.get(target_suffix, ())
+    if target_suffix and ending not in stand_ins:
+        ending = stand_ins[0] if stand_ins and ending == ".jsx" else target_suffix
+    return new_specifier + ending
+
+
 # ---------------------------------------------------------------------------
 # Import-line rewriters (per language family).
 # ---------------------------------------------------------------------------
@@ -710,8 +735,44 @@ def _rewrite_python_import_line(
     return remaining_line + new_line_for_symbol, True, ""
 
 
+# ``export { a, b as c } from "x";`` alone on its line: the head, the names, the quoted path and what follows.
+_TS_REEXPORT_RE = re.compile(
+    r"""(\s*export(?:\s+type)?\s*)\{([^{}]*)\}(\s*from\s*)(["'])([^"']+)\4(\s*;?\s*(?://.*)?)""",
+)
+
+
+def _rewrite_ts_reexport_line(
+    line: str, symbol: str, new_specifier: str, target_suffix: str = "",
+) -> tuple[str | None, bool, str]:
+    """Rewrite a single TS/JS ``export { ... } from "..."`` line (issue #254).
+
+    Same return contract as :func:`_rewrite_python_import_line`.
+    """
+    stripped = line.rstrip("\n")
+    newline = line[len(stripped):] or "\n"
+    found = _TS_REEXPORT_RE.fullmatch(stripped)
+    if found is None:
+        return None, False, "a re-export that is not one list of names alone on its line"
+    head, listed, between, quote, old_specifier, tail = found.groups()
+    names = [n.strip() for n in listed.split(",") if n.strip()]
+    matching = [n for n in names if re.split(r"\s+as\s+", n.removeprefix("type "))[0] == symbol]
+    if not matching:
+        return None, False, "symbol not in the re-exported names"
+    remaining = [n for n in names if n not in matching]
+    pad = " " if listed.startswith(" ") else ""
+    new_path = _ts_specifier_like(new_specifier, old_specifier, target_suffix)
+
+    def statement(items: list[str], path: str, end: str) -> str:
+        return f"{head}{{{pad}{', '.join(items)}{pad}}}{between}{quote}{path}{quote}{end}{newline}"
+
+    if not remaining:
+        return statement(matching, new_path, tail), False, ""
+    added = statement(matching, new_path, tail.split("//")[0].rstrip())
+    return statement(remaining, old_specifier, tail) + added, True, ""
+
+
 def _rewrite_ts_import_line(
-    line: str, symbol: str, new_specifier: str,
+    line: str, symbol: str, new_specifier: str, target_suffix: str = "",
 ) -> tuple[str | None, bool, str]:
     """Rewrite a single TS/JS ``import { ... } from "..."`` line.
 
@@ -722,6 +783,8 @@ def _rewrite_ts_import_line(
 
     s = stripped.strip()
 
+    if s.startswith("export"):
+        return _rewrite_ts_reexport_line(line, symbol, new_specifier, target_suffix)
     # Out of scope: side-effect imports, default imports, namespace
     # imports, dynamic imports.
     if s.startswith("import *"):
@@ -758,6 +821,9 @@ def _rewrite_ts_import_line(
     # can reuse it on the residual line when we split.
     tail_after_brace = s[brace_end + 1:]  # includes ``from "<spec>";``
 
+    old_specifier = re.search(r"""["']([^"']+)["']""", tail_after_brace)
+    if old_specifier:  # the moved name keeps the kind of ending that the line had
+        new_specifier = _ts_specifier_like(new_specifier, old_specifier[1], target_suffix)
     new_symbol_line = (
         f'{indent}import {{ {moved_piece} }} from "{new_specifier}";{newline}'
     )
@@ -1601,7 +1667,7 @@ def _compute_import_specifier(
 
 
 def _rewrite_line_for_family(
-    family: str, line: str, symbol: str, specifier: str,
+    family: str, line: str, symbol: str, specifier: str, target_suffix: str = "",
 ) -> tuple[str | None, bool, str]:
     """Dispatch to the family's import-rewriter. See the individual
     ``_rewrite_<family>_import_line`` docstrings for semantics.
@@ -1609,7 +1675,7 @@ def _rewrite_line_for_family(
     if family == "python":
         return _rewrite_python_import_line(line, symbol, specifier)
     if family == "ts":
-        return _rewrite_ts_import_line(line, symbol, specifier)
+        return _rewrite_ts_import_line(line, symbol, specifier, target_suffix)
     if family == "java":
         return _rewrite_java_import_line(line, symbol, specifier)
     if family == "kotlin":
@@ -1882,6 +1948,9 @@ def _extract_span(
     target, ast_nodes = _find_symbol(symbol, file_path, original)
     if target is None:
         raise ValueError(symbol_not_found(symbol, file_path, ast_nodes))
+    from .shared_lines import refuse_shared_lines
+
+    refuse_shared_lines(original, target, file_path, None, "moving it")
 
     header = header_length(file_path, lines)
     # Comments and attributes right above the symbol belong to it (issue #142).
@@ -2053,7 +2122,9 @@ def _uses_through_the_module(
             continue
         # The words of the imports that name the module; an alias (``import s as q``) is one of them.
         imported = {
-            word for line in lines if _is_import_line_for(family, line) or _LOADS_MODULE_RE.search(line)
+            word for line in lines
+            # A re-export hands a name on and binds none here, so it reaches nothing (issue #254).
+            if (_is_import_line_for(family, line) and not line.lstrip().startswith("export")) or _LOADS_MODULE_RE.search(line)
             for word in (re.findall(r"\w+", line) if re.search(rf"\b{re.escape(module)}\b", line) else ())
         }
         # It defines the name, imports it by name, or will define it: the target.
@@ -2069,6 +2140,144 @@ def _uses_through_the_module(
                 reason=f"it seems to reach '{symbol}' through a module named {module}, not by an import of the name",
             ))
             break
+    return review
+
+
+def _has_marker(root: Path) -> bool:
+    return any((root / name).exists() for name in _PROJECT_ROOT_MARKERS)
+
+
+def _outside_the_packages(folder: Path) -> Path:
+    """The first folder at or above *folder* that is no regular Python package: where its imports start from."""
+    while (folder / "__init__.py").exists() and folder != folder.parent:
+        folder = folder.parent
+    return folder
+
+
+def root_for_move(from_path: Path, to_path: Path) -> Path:
+    """The folder that is searched for the imports of a moved symbol (issue #253).
+
+    Without a marker, the folder of the source would miss the files beside its package. Imports start above the
+    outermost package. The current folder tells nothing: it can hold other projects, whose files would be changed.
+    """
+    root = _find_project_root(from_path)
+    # The other languages name the new module from the searched folder, so a wider one would change what is written.
+    named_from_the_import = _PATH_FROM_THE_IMPORT | {"python", "ts"}
+    if _has_marker(root) or _ext_family(from_path.suffix.lower()) not in named_from_the_import:
+        return root
+    folder = _outside_the_packages(from_path.resolve().parent)
+    # The home folder and the disk are not projects.
+    return root if Path.home().resolve().is_relative_to(folder) else folder
+
+
+def _python_module_as_written(line: str, caller: Path, source: Path, target: Path, root: Path) -> str | None:
+    """The module of *target* in the form that the from-import *line* has for *source*, or None (issue #253).
+
+    A relative import stays relative. It can go up as many packages as the old one did, or as ``__init__.py``
+    files show; else the folder above the packages of *caller* is the one that its imports surely start from.
+    An absolute one keeps the folder that it starts from, which need not be the one that was searched.
+    """
+    written = re.match(r"\s*from\s+([\w.]+)\s+import\b", line)
+    if written is None:
+        return _python_module_for(target, root)  # the rewriter refuses such a line
+    old, new = (path.resolve().with_suffix("") for path in (source, target))
+    old, new = (path.parent if path.name == "__init__" else path for path in (old, new))
+    name = written[1].lstrip(".")
+
+    def dotted(base: Path) -> str | None:
+        parts = new.relative_to(base).parts if new.is_relative_to(base) else None
+        return None if parts is None or not all(map(str.isidentifier, parts)) else ".".join(parts)
+
+    if name == written[1]:  # absolute
+        parts = tuple(name.split("."))
+        for place in (old, old.parent):  # the module, or the package that hands the name on
+            if place.parts[-len(parts):] == parts:
+                return dotted(Path(*place.parts[:-len(parts)])) or None
+        return None
+    folder = caller.resolve().parent
+    above, up = folder, 0
+    while not new.is_relative_to(above):
+        above, up = above.parent, up + 1
+    top = root.resolve()
+    marked = _has_marker(top)
+    # ``__init__.py`` in the marked folder itself does not prove that imports start above it (issue #253).
+    proven = up < len(written[1]) - len(name) or not (marked and above == top) and all(
+        (p / "__init__.py").exists() for p in [folder, *folder.parents][:up + 1])
+    if proven:
+        below = dotted(above)
+        return None if below is None else "." * (up + 1) + below
+    base = _outside_the_packages(folder)
+    # No package shows where imports start from, or the marked folder is itself one: imports are taken to start
+    # there, as they always were (issue #253).
+    if marked and (base == folder or not base.is_relative_to(top)):
+        base = top
+    return None if base == folder and not marked else dotted(base) or None
+
+
+# Statements that hand every name of a module on, or hand names on over several lines (issue #254).
+# ``tldr references`` does not report the first, and a rewriter sees one line of the second.
+_HAND_ON_RES = {
+    "python": re.compile(r"^[ \t]*from[ \t]+(?P<path>[\w.]+)[ \t]+import[ \t]+(?P<names>\*)", re.MULTILINE),
+    "ts": re.compile(
+        r"""^[ \t]*export(?:\s+type)?\s*(?P<names>\*(?:\s*as\s+[\w$]+)?|\{[^{}]*\})\s*from\s*["'](?P<path>[^"'\n]+)["']""",
+        re.MULTILINE,
+    ),
+}
+# Whether a star brought the name on, from the name and the text of the source.
+_STAR_BRINGS = {
+    "python": lambda name, text: not name.startswith("_") or "__all__" in text,
+    "ts": lambda name, text: re.search(
+        rf"^[ \t]*export\b(?!\s+default\b)[^\n]*(?<![\w$]){re.escape(name)}(?![\w$])"
+        rf"|^[ \t]*export\s*\{{[^{{}}]*(?<![\w$]){re.escape(name)}(?![\w$])", text, re.MULTILINE,
+    ) is not None,
+}
+# The path of such a statement, as one line that _import_leads_to reads.
+_HAND_ON_LINES = {"python": "from {} import *", "ts": 'export * from "{}"'}
+
+
+def _unchanged_hand_ons(
+    family: str, symbol: str, from_path: Path, to_path: Path, source_text: str, root: Path,
+) -> list[ImportRewrite]:
+    """The statements that hand the moved symbol on and are not rewritten, for manual review (issue #254)."""
+    pattern = _HAND_ON_RES.get(family)
+    if pattern is None or _only_a_member(from_path, symbol):  # a member of a class is not handed on by its name
+        return []
+    star_brings = _STAR_BRINGS[family](symbol, source_text)
+    review = []
+    for path in _files_tldr_searches(root):
+        if _ext_family(path.suffix.lower()) != family or path.resolve() == from_path.resolve():
+            continue
+        try:
+            text = re.sub(r"\r\n?", "\n", read_source(path)[0])
+        except (OSError, UnsupportedEncodingError):
+            continue
+        if not pattern.search(text):
+            continue
+        skipped_text: list[tuple[int, int]] = []
+        with contextlib.suppress(ImportError, RuntimeError, ValueError):  # no parser: every match counts
+            _collect_skip_ranges(parse_code(text, detect_language(path)).root_node, skipped_text)
+        for found in pattern.finditer(text):
+            at = len(text[:found.start("names")].encode())
+            if _in_skip_zone(at, at + 1, skipped_text):  # it stands in a comment or a string
+                continue
+            names = found["names"]
+            if names.startswith("*"):
+                # The destination defines the name itself.
+                if not star_brings or path.resolve() == to_path.resolve():
+                    continue
+                reason = f"it hands on every name of {from_path.name}, which '{symbol}' leaves"
+            elif "\n" in found[0] and re.search(rf"[{{,]\s*(?:type\s+)?{re.escape(symbol)}(?![\w$])", names):
+                reason = "a re-export over several lines"
+            else:  # one line with names: rewritten like an import
+                continue
+            line = _HAND_ON_LINES[family].format(found["path"])
+            if _import_leads_to(family, line, symbol, path, from_path, root) is False:
+                continue
+            number = text.count("\n", 0, found.start()) + 1
+            review.append(ImportRewrite(
+                file=str(path), line=number, old_import=text.split("\n")[number - 1].strip(), new_import="",
+                manual_review=True, reason=reason,
+            ))
     return review
 
 
@@ -2152,6 +2361,9 @@ def _insert_into_destination(
         anchor, ast_nodes = _find_symbol(after, str(to_path), dst_text)
         if anchor is None:
             raise ValueError(symbol_not_found(after, to_path, ast_nodes, "Anchor"))
+        from .shared_lines import refuse_insert_below
+
+        refuse_insert_below(dst_text, anchor, str(to_path), None)
         insert_at = anchor.line_end  # 0-indexed exclusive == 1-indexed end
     # Issue 39: lines an override dropped ("") leave here; split_lines_keepends
     # never yields an empty line, so "" can only be a dropped one.
@@ -2286,8 +2498,11 @@ def move_to_file(
         import_refs, unclear_imports, foreign = _imports_of_the_source(
             family, import_refs, symbol, from_path, definitions, root,
         )
+        # A re-export binds no name here, so it conflicts only with a declaration that is exported (issue #254).
+        exported = any(line.lstrip().startswith("export") for line in extracted)
         in_target = [
             ref for ref in foreign if Path(ref["file"]).resolve() == to_path.resolve() and _binds(ref["context"], symbol)
+            and (exported or not ref["context"].lstrip().startswith("export"))
         ]
         if in_target:
             raise ValueError(
@@ -2384,6 +2599,11 @@ def move_to_file(
             )
             for ref in unclear_imports if Path(ref["file"]).resolve() != from_path.resolve()
         ]
+    listed = {Path(r.file).resolve() for r in dest_rewrites if r.manual_review}  # a file is named once
+    dest_rewrites += [
+        r for r in _unchanged_hand_ons(family, symbol, from_path, to_path, src_text, root)
+        if Path(r.file).resolve() not in listed
+    ]
     rewrites: list[ImportRewrite] = list(dest_rewrites)
     skipped: list[dict] = []
     unchanged: list[str] = []
@@ -2436,12 +2656,15 @@ def move_to_file(
             old_line = new_content_lines[ln - 1]
             path = specifier
             reason = needs_review(family, old_line) if something_left else ""
-            if family in _FILE_NAMED_IMPORT_FAMILIES and family != "go":
+            if family in _PATH_FROM_THE_IMPORT:
                 path = path_for(family, old_line, caller_path, from_path, to_path)
                 reason = reason or ("" if path else "the target is outside the folder that this path starts from")
+            elif family == "python":
+                path = _python_module_as_written(old_line, caller_path, from_path, to_path, root)
+                reason = reason or ("" if path else "it is not certain how this file would import the target")
             new_text, split = None, False
             if not reason:
-                new_text, split, reason = _rewrite_line_for_family(family, old_line, symbol, path)
+                new_text, split, reason = _rewrite_line_for_family(family, old_line, symbol, path, to_path.suffix)
             has_target = False
             if file_named and new_text is not None:
                 has_target, reason = find_import_of_target(
@@ -2520,6 +2743,11 @@ def move_to_file(
         unchanged_users=list(dict.fromkeys(unchanged)),
         applied=False,
     )
+    if not _has_marker(root.resolve()):  # a file outside this folder can still import it (issue #253)
+        plan.warnings.append(
+            f"No .git, pyproject.toml or package.json marks the project: imports of '{symbol}' were looked for "
+            f"under {root.resolve()} only."
+        )
     if unreadable:
         plan.warnings.append(
             f"imports of '{symbol}' were not looked for in {len(unreadable)} path(s) that cannot be read, such as {unreadable[0]}."
