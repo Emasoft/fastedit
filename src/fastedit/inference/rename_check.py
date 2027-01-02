@@ -461,7 +461,9 @@ class _File:
 
     def may_not_be_named_as(self, leaf, scope: tuple, name: str) -> bool:
         """Whether *name* is the class around *leaf*, in a language that refuses such a member."""
-        if scope[1] != "class" or self.language not in ("cpp", "c_sharp", "java"):
+        if scope[1] != "class" or self.language not in ("cpp", "c_sharp", "java") or leaf.parent.type.startswith("enum") and (
+            leaf.parent.child_by_field_name("body") is None  # a value of an enum may have its name
+        ):
             return False
         if self.language == "java":  # only a class, but it may have the name of no class around it
             if not re.search(r"(class|record|interface|enum|type)_declaration$", leaf.parent.type):

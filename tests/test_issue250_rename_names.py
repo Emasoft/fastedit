@@ -414,6 +414,7 @@ def test_a_name_that_no_use_can_mix_up_may_be_taken(tmp_path, name, text):
 @pytest.mark.parametrize(("name", "text"), [
     ("a.py", "g = 1\n\n\ndef k():\n    f = 2\n    return g + f\n"),
     ("a.js", "const g = 1;\nfunction k() {\n  const f = 2;\n  return g + f;\n}\n"),
+    ("a.py", "g = 1\n\n\ndef k():\n    f = 2\n    return g\n"),  # nothing uses the old name
     ("a.py", "def k(items):\n    f = 2\n    return g(items) + f\n"),  # not declared here, as a builtin
     ("a.js", "const f = 1;\nconst {k = g} = x;\n"),
     ("a.py", "f = 1\nx.g, d[g] = 2, 3\n"),
@@ -461,6 +462,7 @@ def test_only_functions_are_overloads(tmp_path, name, text):
     ("a.java", "class g {\n  int f() { return 1; }\n}\n", 1),
     ("a.cpp", "struct g {\n  struct m {\n    int f();\n  };\n};\n", 1),
     ("a.cpp", "namespace g {\nstruct f {};\n}\n", 1),
+    ("a.cs", "enum g { f, h }\n", 1),
     ("a.cpp", "namespace g {\nvoid f();\n}\nvoid g::f() {}\n", 2),
     ("a.py", "class g:\n    def f(self):\n        pass\n", 1),
 ])
