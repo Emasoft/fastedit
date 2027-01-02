@@ -811,7 +811,8 @@ _M4_LANG_FIXTURES: dict[str, dict] = {
             "    public static int run() { return 1; }\n"
             "}\n"
         ),
-        "to_src": "public class Bar {\n}\n",
+        # A package line: without one, root to root, there is no name to change the import to (issue #261).
+        "to_src": "package util;\n\npublic class Bar {\n}\n",
         "caller_src": (
             "import Foo;\n\n"
             "public class Caller {\n"
@@ -826,7 +827,7 @@ _M4_LANG_FIXTURES: dict[str, dict] = {
         "caller_name": "caller.kt",
         "symbol": "foo",
         "from_src": "fun foo(): Int { return 1 }\n",
-        "to_src": "fun existing(): Int = 2\n",
+        "to_src": "package util\n\nfun existing(): Int = 2\n",
         "caller_src": (
             "import foo\n\n"
             "fun use(): Int = foo()\n"
@@ -839,7 +840,7 @@ _M4_LANG_FIXTURES: dict[str, dict] = {
         "caller_name": "caller.scala",
         "symbol": "foo",
         "from_src": "def foo(): Int = 1\n",  # alone on its line: beside `object A {` it is refused (issue #247)
-        "to_src": "object B { def existing(): Int = 2 }\n",
+        "to_src": "package util\nobject B { def existing(): Int = 2 }\n",
         "caller_src": (
             "import foo\n\n"
             "object Caller { def use(): Int = foo() }\n"
@@ -856,7 +857,7 @@ _M4_LANG_FIXTURES: dict[str, dict] = {
             "    public static int Run() { return 1; }\n"
             "}\n"
         ),
-        "to_src": "public class Bar {}\n",
+        "to_src": "namespace Util;\npublic class Bar {}\n",
         "caller_src": (
             "using Foo;\n\n"
             "public class Caller {\n"
@@ -876,7 +877,7 @@ _M4_LANG_FIXTURES: dict[str, dict] = {
             "    public static function run() { return 1; }\n"
             "}\n"
         ),
-        "to_src": "<?php\nclass Bar {}\n",
+        "to_src": "<?php\nnamespace Util;\nclass Bar {}\n",
         "caller_src": (
             "<?php\n"
             "use Foo;\n\n"

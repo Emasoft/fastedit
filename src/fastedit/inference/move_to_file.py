@@ -81,6 +81,7 @@ from .file_named_imports import (
     path_for,
 )
 from .missing_names import missing_name_warnings
+from .module_level import place_above_first_use, update_all
 from .rename import (
     _collect_skip_ranges,
     _files_tldr_searches,
@@ -109,10 +110,12 @@ from .surroundings import Surroundings, header_length
 # trailing-punctuation differences) share a rewriter; the dispatcher
 # selects the right one per extension.
 
-_PY_EXTS = frozenset({".py"})
-_TS_EXTS = frozenset({".ts", ".tsx", ".js", ".jsx"})
+_PY_EXTS = frozenset({".py", ".pyi", ".pyw"})
+_TS_EXTS = frozenset({".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts"})
 # The endings of an import path that stand for a TS file, by the ending of that file (TS ES modules).
-_TS_STAND_INS = {".ts": (".js",), ".tsx": (".js", ".jsx")}
+_TS_STAND_INS = {".ts": (".js",), ".tsx": (".js", ".jsx"), ".mts": (".mjs",), ".cts": (".cjs",)}
+# A file that no import finds when its path has no ending (issue #265).
+_ENDING_IS_NEEDED = frozenset({".mjs", ".cjs", ".mts", ".cts"})
 _JAVA_EXTS = frozenset({".java"})
 _KOTLIN_EXTS = frozenset({".kt", ".kts"})
 _SCALA_EXTS = frozenset({".scala"})
@@ -131,7 +134,8 @@ _SUPPORTED_EXTS = (
     _PY_EXTS | _TS_EXTS | _JAVA_EXTS | _KOTLIN_EXTS | _SCALA_EXTS
     | _CSHARP_EXTS | _PHP_EXTS | _GO_EXTS | _RUST_EXTS | _SWIFT_EXTS
     | _RUBY_EXTS | _ELIXIR_EXTS | _LUA_EXTS | _C_EXTS | _CPP_EXTS
-)
+# The imports of .pyi and .pyw are read, but fastedit has no symbols for them. In .cjs no `export` loads.
+) - {".pyi", ".pyw", ".cjs"}
 
 
 def _ext_family(ext: str) -> str | None:
@@ -473,6 +477,74 @@ def _php_namespace_for(file_path: Path, project_root: Path) -> str:
     return "\\".join(parts)
 
 
+# The statement with which a file names the package that an import of one of its names starts with, for the
+# languages whose imports name a dotted path: the word, and what may follow the name (issue #261). A block
+# such as ``namespace X {`` does not match: code at the end of the file is not in it.
+_LINE_END = r"[ \t]*;?[ \t]*(?=$|//|/\*)"
+_PACKAGE_STATEMENTS = {
+    "java": ("package", r"\s*;"),
+    "kotlin": ("package", _LINE_END),
+    "scala": (r"package(?![ \t]+object\b)", _LINE_END),  # a package object is not the package of the file
+    "csharp": ("namespace", r"\s*;"),
+    "php": ("namespace", r"\s*;"),
+}
+
+
+def _declared_package(family: str, text: str, path: Path) -> str | None:
+    """The package that *text* says it is in, "" when it says none, None when that cannot be told."""
+    word, end = _PACKAGE_STATEMENTS[family]
+    text = re.sub(r"\r\n?", "\n", text.removeprefix("\ufeff"))
+    skipped: list[tuple[int, int]] = []
+    with contextlib.suppress(ImportError, RuntimeError, ValueError):  # no parser: every match counts
+        _collect_skip_ranges(parse_code(text, detect_language(path)).root_node, skipped)
+    name = re.compile(rf"[ \t]+([\w.\\]+){end}", re.MULTILINE)
+    names: list[str | None] = []
+    for found in re.finditer(rf"(?:^|;|<\?php\b)[ \t]*({word})\b", text, re.MULTILINE):
+        at = len(text[: found.start(1)].encode())
+        if not _in_skip_zone(at, at + 1, skipped):
+            written = name.match(text, found.end())
+            names.append(written[1] if written else None)
+    if not names:
+        return ""
+    if None in names or (len(names) > 1 and family != "scala"):  # Scala adds one clause to the one above
+        return None
+    return ".".join(names)
+
+
+def _package_of_the_target(
+    family: str, symbol: str, old_line: str, from_path: Path, to_path: Path, source_text: str, target_text: str,
+) -> tuple[str, str]:
+    """The package for the new import of *symbol*, or "" and why it is not known (issue #261).
+
+    The folders below the searched one need not be a part of it, as in ``src/main/java``. The package line of
+    the target names it. Without one, the old import shows at which folder names start.
+    """
+    declared = _declared_package(family, target_text, to_path)
+    if declared is None:
+        return "", f"it cannot be told from {to_path.name} which package '{symbol}' is in"
+    if declared:
+        return declared, ""
+    if _declared_package(family, source_text, from_path) != "":
+        return "", f"{to_path.name} has no package line, so it is not known how '{symbol}' would be imported"
+    separator = "\\" if family == "php" else "."
+    written = re.match(r"\s*(?:import|using|use(?:\s+(?:function|const)\b)?)\s+([\w.\\]+)", old_line)
+    names = written[1].split(separator)[:-1] if written else []
+    folder = from_path.resolve().parent.parts
+    target = to_path.resolve().parent
+    if names and list(folder[-len(names) :]) == names:
+        top = Path(*folder[: -len(names)])
+        parts = target.relative_to(top).parts if target.is_relative_to(top) else ()
+        if parts and all(map(str.isidentifier, parts)):
+            return separator.join(parts), ""
+    return "", f"neither a package line nor the old import shows how '{symbol}' would be imported"
+
+
+def _crate_of(path: Path, project_root: Path) -> Path:
+    """The folder of the Rust crate of *path*, the nearest one with a Cargo.toml (issue #261)."""
+    top = project_root.resolve()
+    return next((p for p in path.resolve().parents if p == top or (p / "Cargo.toml").exists()), top)
+
+
 def _go_import_path_for(file_path: Path, project_root: Path) -> str:
     """Go ``module/path/subdir`` — POSIX-path of the containing directory.
 
@@ -634,9 +706,11 @@ def _ts_specifier_like(new_specifier: str, old_specifier: str, target_suffix: st
     any other names the file itself, so it is that of the target.
     """
     ending = Path(old_specifier).suffix
-    if ending not in _TS_EXTS:
-        return new_specifier
     stand_ins = _TS_STAND_INS.get(target_suffix, ())
+    if ending not in _TS_EXTS:
+        if target_suffix not in _ENDING_IS_NEEDED:
+            return new_specifier
+        ending = stand_ins[0] if stand_ins else target_suffix
     if target_suffix and ending not in stand_ins:
         ending = stand_ins[0] if stand_ins and ending == ".jsx" else target_suffix
     return new_specifier + ending
@@ -1652,7 +1726,7 @@ def _compute_import_specifier(
     if family == "go":
         return _go_import_path_for(to_file, project_root)
     if family == "rust":
-        return _rust_use_path_for(to_file, project_root)
+        return _rust_use_path_for(to_file, _crate_of(to_file, project_root))
     if family == "swift":
         return _swift_module_for(to_file, project_root)
     if family == "ruby":
@@ -2312,6 +2386,7 @@ def _insert_into_destination(
     extracted: list[str],
     after: str | None,
     overrides: dict[int, str] | None = None,
+    use: tuple[int, int, int, str, str] | None = None,
 ) -> tuple[str, int]:
     """Return the new content of to_path and the insertion line.
 
@@ -2322,7 +2397,8 @@ def _insert_into_destination(
 
     *overrides* (issue 39) maps a 0-based destination line index to its new
     text, where "" drops the line: the imports of the moved symbol in the
-    destination, planned by _plan_destination_imports.
+    destination, planned by _plan_destination_imports. *use* is what
+    place_above_first_use says of the destination.
     """
     dst_lines = split_lines_keepends(dst_text)
     # Issue 39: overrides replace lines in place, so the list keeps its length
@@ -2341,7 +2417,7 @@ def _insert_into_destination(
     is_c = to_path.suffix.lower() in _C_EXTS | _CPP_EXTS
     insert_at = end_of_guard(dst_lines, to_path.name) if after is None and is_c else None
 
-    if after is None and insert_at is None:
+    if after is None and insert_at is None and use is None:
         prefix = [line for line in dst_lines if line]  # Issue 39: drop "" lines
         if prefix and not prefix[-1].endswith(("\n", "\r")):
             prefix = list(prefix)
@@ -2365,6 +2441,22 @@ def _insert_into_destination(
 
         refuse_insert_below(dst_text, anchor, str(to_path), None)
         insert_at = anchor.line_end  # 0-indexed exclusive == 1-indexed end
+
+    if use is not None:  # the target runs into the name as it is loaded (issue #262)
+        index, floor, line, problem, _warning = use
+        if problem:
+            raise ValueError(problem)
+        if after is None:
+            insert_at = index
+        elif not floor <= insert_at < line:
+            wrong = (
+                f"below line {line} of {to_path}, which uses the name as the file is loaded" if insert_at >= line
+                else f"above line {floor} of {to_path}, which sets a name that it needs"
+            )
+            raise ValueError(
+                f"--after {after} puts the definition {wrong}. Name another symbol, or leave --after out. "
+                "No file was changed."
+            )
     # Issue 39: lines an override dropped ("") leave here; split_lines_keepends
     # never yields an empty line, so "" can only be a dropped one.
     prefix = [line for line in dst_lines[:insert_at] if line]
@@ -2583,8 +2675,9 @@ def move_to_file(
                 project_root=root,
             ),
         )
+    use = place_above_first_use(family, symbol, to_path, dst_text, "".join(extracted))
     new_to_content, insertion_line = _insert_into_destination(
-        to_path, dst_text, extracted, after, dest_overrides,
+        to_path, dst_text, extracted, after, dest_overrides, use,
     )
 
     if something_left:
@@ -2607,6 +2700,10 @@ def move_to_file(
     rewrites: list[ImportRewrite] = list(dest_rewrites)
     skipped: list[dict] = []
     unchanged: list[str] = []
+    kept_source, all_warnings = update_all(  # before the checks, which then see what is written (issue #263)
+        family, symbol, from_path, to_path, "".join(remaining_src_lines), "".join(extracted), dst_text,
+    )
+    remaining_src_lines = split_lines_keepends(kept_source)
     # Every write is staged, so a dry-run is a no-op: content, encoding and stat of the read.
     # The target comes first and the source last: whatever stops the writes, the symbol is never lost.
     _refuse_a_lost_class(symbol, src_text, span, to_path, new_to_content, insertion_line)
@@ -2662,6 +2759,13 @@ def move_to_file(
             elif family == "python":
                 path = _python_module_as_written(old_line, caller_path, from_path, to_path, root)
                 reason = reason or ("" if path else "it is not certain how this file would import the target")
+            elif family in _PACKAGE_STATEMENTS:
+                path, unknown = _package_of_the_target(
+                    family, symbol, old_line, from_path, to_path, src_text, dst_text,
+                )
+                reason = reason or unknown
+            elif family == "rust" and _crate_of(caller_path, root) != _crate_of(to_path, root):
+                reason = reason or "it is in another crate than the target, so its path does not start with `crate`"
             new_text, split = None, False
             if not reason:
                 new_text, split, reason = _rewrite_line_for_family(family, old_line, symbol, path, to_path.suffix)
@@ -2763,6 +2867,9 @@ def move_to_file(
             f"'{symbol}' stands below the #endif of `{block}` in {to_path}. If that is an include guard, move the "
             "function above it, or a second #include defines it twice."
         )
+    plan.warnings.extend(all_warnings)
+    if use and use[4]:
+        plan.warnings.append(use[4])
     plan.warnings.extend(missing_name_warnings(
         family, from_path, to_path, before=src_text, moved="".join(extracted),
         source="".join(remaining_src_lines), target=new_to_content,

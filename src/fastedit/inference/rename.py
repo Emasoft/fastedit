@@ -207,6 +207,10 @@ _TLDR_ONLY_EXTENSIONS = frozenset({
 })
 
 
+# File types that it does not search although fastedit knows them, and the ending under which it reads them (issue #265).
+_READ_AS = {".mts": ".ts", ".cts": ".ts"}
+
+
 def _searched_extensions() -> set[str]:
     from ..data_gen.ast_analyzer import EXTENSION_TO_LANGUAGE
 
@@ -443,9 +447,9 @@ def with_files_tldr_misreads(
 ) -> dict:
     """*answer*, what `tldr references` gave for *root*, completed for the files that it does not read right.
 
-    It leaves out files that are not UTF-8 without a word (issue #152), and it takes a file with bare CR line
-    ends for one line (issue #163). Those that hold the name are searched apart, as copies in UTF-8 with LF, and
-    what *answer* says about them is replaced.
+    It leaves out files that are not UTF-8 (issue #152) and TypeScript modules with their own endings (issue #265)
+    without a word, and it takes a file with bare CR line ends for one line (issue #163). Those that hold the name are
+    searched apart, as copies that it reads, in UTF-8 with LF, and what *answer* says about them is replaced.
     With *strict*, a path that cannot be read or a failed search raises RenameAnalysisError. Paths that cannot
     be read go into *unreadable* instead, when it is given. A UTF-16 file with the name counts as one of them;
     a binary file is left out.
@@ -476,7 +480,7 @@ def with_files_tldr_misreads(
             if re.search(rf"\b{re.escape(name)}\b", data.decode("utf-16", "replace")):
                 not_read(path, "it is UTF-16 text")
             continue
-        misread = not _is_utf8(data) or re.search(rb"\r(?!\n)", data)
+        misread = path.suffix.lower() in _READ_AS or not _is_utf8(data) or re.search(rb"\r(?!\n)", data)
         spelled = {name.encode(codec, "replace") for codec in ("latin-1", "utf-8", declared_encoding(data, path) or "utf-8")}
         if not misread or not any(spelling in data for spelling in spelled):
             continue
@@ -509,7 +513,7 @@ def _search_copies(name: str, files: list[tuple[Path, str]], strict: bool) -> di
     with tempfile.TemporaryDirectory(prefix="fastedit-references-") as folder:
         copies = Path(folder).resolve()
         for number, (path, text) in enumerate(files):
-            copy = copies / f"file{number}" / path.name
+            copy = copies / f"file{number}" / (path.stem + _READ_AS.get(path.suffix.lower(), path.suffix))
             copy.parent.mkdir()
             # A bare CR is no line end for tldr; an LF in its place keeps every position.
             copy.write_bytes(re.sub(r"\r(?!\n)", "\n", text).encode("utf-8"))
@@ -611,6 +615,31 @@ def _apply_refs_to_content(
         lines[idx] = raw.decode("utf-8")
 
     return "".join(lines), count
+
+
+def _add_uses_in_strings(refs_by_file: dict[Path, list[dict]], name: str, root: Path, known: dict[Path, Path]) -> None:
+    """Add to *refs_by_file* the uses of *name* inside of strings (issue #264), also of a file that has no other use.
+
+    *known* maps the resolved path of each file of the rename to the path that the caller gave.
+    """
+    from ..io_utils import UnsupportedEncodingError
+    from .rename_check import uses_in_strings
+
+    if not refs_by_file:
+        return
+    texts: dict[Path, tuple[Path, str]] = {}
+    for resolved in dict.fromkeys([*refs_by_file, *(path.resolve() for path in _files_tldr_searches(root))]):
+        if resolved not in known:
+            continue
+        try:
+            original = _read_with_bom(known[resolved])[0]
+        except (OSError, UnsupportedEncodingError):
+            continue
+        if name in original:
+            texts[known[resolved]] = resolved, original
+    files = [(path, original, refs_by_file.get(resolved, [])) for path, (resolved, original) in texts.items()]
+    for path, refs in uses_in_strings(name, files).items():
+        refs_by_file.setdefault(texts[path][0], []).extend(refs)
 
 
 def do_cross_file_rename(
@@ -730,6 +759,7 @@ def do_cross_file_rename(
         if resolved not in resolved_to_original:
             continue
         refs_by_file.setdefault(resolved, []).append(ref)
+    _add_uses_in_strings(refs_by_file, old_name, root, resolved_to_original)
 
     word_pattern = re.compile(r"\b" + re.escape(old_name) + r"\b")
     check = RenameCheck(old_name, new_name)  # refuses before any file is written
@@ -751,10 +781,10 @@ def do_cross_file_rename(
             continue
         _check_that_it_fits(new_name, encoding, original_path)
         check.file(original_path, original, new_content, places)
-        # 'skipped' is the number of raw word-boundary occurrences that tldr
-        # did *not* verify as a reference -- i.e. hits that live inside
-        # strings, comments, or docstrings. Computed client-side because
-        # tldr's output does not carry a per-file skip count.
+        # 'skipped' is the number of raw word-boundary occurrences that the
+        # rename did not change -- i.e. text of strings, comments, or
+        # docstrings. Computed client-side because tldr's output does not carry
+        # a per-file skip count.
         raw_hits = len(word_pattern.findall(original))
         skipped = max(0, raw_hits - count)
         plan[original_path] = (new_content.removeprefix("\ufeff"), count, skipped, read_stat)
@@ -831,7 +861,7 @@ def do_rename_ast(
     from pathlib import Path
 
     from ..io_utils import UnsupportedEncodingError
-    from .rename_check import RenameCheck
+    from .rename_check import RenameCheck, uses_in_strings
 
     _refuse_path(old_name)
     path = Path(file_path)
@@ -842,10 +872,11 @@ def do_rename_ast(
     if old_name == new_name:
         return original, 0, 0
 
-    if encoding.startswith("utf-8"):
+    if encoding.startswith("utf-8") and path.suffix.lower() not in _READ_AS:
         data = _run_tldr_references(old_name, path, scope="file", strict=strict)
     else:
         data = _search_copies(old_name, [(path, original)], strict)
+    if not encoding.startswith("utf-8"):
         _check_that_it_fits(new_name, encoding, path)
 
     # With --scope file, every reference in the payload belongs to `path`.
@@ -858,6 +889,8 @@ def do_rename_ast(
         if not _ref_passes_filter(ref):
             continue
         refs.append(ref)
+    # tldr leaves out the uses inside of strings (issue #264).
+    refs += uses_in_strings(old_name, [(path, original, refs)]).get(path, [])
 
     places: list[int] = []
     new_content, count = _apply_refs_to_content(

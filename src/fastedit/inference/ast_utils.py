@@ -41,12 +41,18 @@ class ASTNode:
     # A new neighbour goes below this line, where that is not *line_end*: a tag below a Markdown section closes what is
     # around it (issue #240).
     below_line: int | None = None
+    head_end: int | None = None  # the last line of an underlined Markdown heading (issue #249)
     # Where the in-memory walk found the symbol: the bytes of its first character and behind its last one.
     span: tuple[int, int] | None = field(default=None, compare=False)
 
     @property
     def insert_line(self) -> int:
         return self.below_line or self.line_end
+
+    @property
+    def head_lines(self) -> int:
+        """How many lines name the symbol: a heading and its underline are more than one (issue #249)."""
+        return self.head_end - self.line_start + 1 if self.head_end else 1
 
 
 @dataclass
@@ -299,7 +305,7 @@ def get_ast_map_from_source(
     def _add(
         name: str, kind: str, start: int, end: int, parent: str | None, node=None,
         definition: tuple[str, int | None] = ("", None), doubtful: bool = False, labelled: bool = False,
-        below_line: int | None = None, span: tuple[int, int] | None = None,
+        below_line: int | None = None, span: tuple[int, int] | None = None, head_end: int | None = None,
     ) -> None:
         if not name or name == "<anonymous>":
             return
@@ -320,6 +326,7 @@ def get_ast_map_from_source(
             owner=_owner_of(node) if parent is None and node is not None else None,
             parent_is_label=labelled,
             below_line=below_line, span=span,
+            head_end=head_end,
             end_known=not doubtful and (node is None or language not in _MISREADS_VALID_CODE or not _is_misread(node, end)),
         ))
 
@@ -417,7 +424,9 @@ def get_ast_map_from_source(
                 format_spec.kind_by_node.get(nt, format_spec.kind),
                 start, end, format_spec.owner(node, source_bytes) if format_spec.owner else parent_class,
                 doubtful=by_text is not None and by_text != end, labelled=format_spec.owner is not None,
-                below_line=below_line, span=(node.start_byte, node.end_byte),
+                below_line=below_line, head_end=getattr(node, "head_end", None),
+                # A section put together here has no bytes in the tree; its lines are all its own (issue #249).
+                span=(node.start_byte, node.end_byte) if hasattr(node, "start_byte") else None,
             )
             if format_spec.recurse:
                 for child in node.children:
@@ -574,7 +583,8 @@ def get_ast_map_from_source(
         for child in node.children:
             _walk(child, parent_class)
 
-    for top_child in root.children:
+    own = format_spec.own_sections(source_code, root) if format_spec and format_spec.own_sections else None
+    for top_child in root.children if own is None else own:
         _walk(top_child, None)
 
     # Issue #5: the LEADING import run becomes one pseudo-symbol named
@@ -1072,12 +1082,14 @@ def _xml_element_name(node, language: str, source_bytes: bytes) -> str:
 def _markdown_section_name(node, language: str, source_bytes: bytes) -> str:
     """Name of a markdown section: its heading text (markers stripped).
 
-    Works for ATX (``## Title``) and setext (``Title`` + underline) shapes:
-    both carry the heading text on their first line.
+    An underlined heading can take several lines; they are one text (issue #249).
     """
     heading = _first_child_of_type(node, ("atx_heading", "setext_heading"))
     if heading is None:
         return ""
+    if heading.type == "setext_heading":
+        text = _node_text(_first_child_of_type(heading, ("paragraph",)), source_bytes)
+        return " ".join(line.strip() for line in split_lines(text) if line.strip())
     first_line = _node_text(heading, source_bytes).split("\n", 1)[0]
     return first_line.lstrip("#").strip()
 
@@ -1410,6 +1422,14 @@ class _FormatSymbolSpec:
     owner: Callable[..., str | None] | None = None
     # ``(lines, first line) -> last line``, for a parser that is often wrong about it. Where both differ the end is not known.
     last_line_by_text: Callable[[list[str], int], int] | None = None
+    # ``(source, root)`` -> what to walk in place of the top nodes of the tree, or None. For symbols that the parser
+    # does not make a node of (issue #249).
+    own_sections: Callable[..., list | None] | None = None
+    # What a text with such symbols holds: without a match in it there are none.
+    own_sections_mark: re.Pattern | None = None
+    # Lines that meet can be one text: a snippet glued to a last line without a line end, or text right above an
+    # underlined heading (issue #249).
+    joins_lines: bool = False
 
 
 def with_what_follows(snippet: str, original: str, language: str | None) -> str:
@@ -1429,6 +1449,17 @@ def with_what_follows(snippet: str, original: str, language: str | None) -> str:
     return snippet.rstrip("\r\n") + "\n" + "".join(lines[first.end_point[0] + (first.end_point[1] > 0):])
 
 
+def definition_lines(lines: list[str], node: ASTNode) -> str:
+    """The lines that name *node*: a heading can take several, and its level can stand on the last one (issue #249)."""
+    return "".join(lines[node.line_start - 1:node.head_end or node.line_start])
+
+def _markdown_heading_depth(heading: str) -> int:
+    """The level of a heading, from its text: ``#`` marks, or the ``===`` or ``---`` below it."""
+    lines = heading.strip().splitlines()
+    if len(lines) > 1:
+        return 1 if lines[-1].lstrip().startswith("=") else 2
+    return len(lines[0]) - len(lines[0].lstrip("#")) if lines else 0
+
 def _markdown_head_nests_in_anchor(head_line: str, anchor_line: str) -> bool:
     """Markdown nesting: the head heading is DEEPER than the anchor's.
 
@@ -1437,9 +1468,77 @@ def _markdown_head_nests_in_anchor(head_line: str, anchor_line: str) -> bool:
     same-level ``## Troubleshooting`` is a sibling section that belongs
     after the whole span (the pinned golden semantics).
     """
-    head_depth = len(head_line.strip()) - len(head_line.strip().lstrip("#"))
-    anchor_depth = len(anchor_line.strip()) - len(anchor_line.strip().lstrip("#"))
-    return head_depth > anchor_depth
+    return _markdown_heading_depth(head_line) > _markdown_heading_depth(anchor_line)
+
+# A line that can underline a heading, and the level in the name of the node of a heading mark. It is never the first line,
+# and a pattern that starts with the line end before it is found without a try at every line: it runs for every file.
+_UNDERLINE_LINE = re.compile(r"\n {0,3}(?:=+|-+)[ \t\r]*$", re.MULTILINE)
+_HEADING_LEVEL = re.compile(r"_h([1-6])_")
+
+@dataclass
+class _HeadingSection:
+    """A section put together from blocks of the tree, shaped like a node of it."""
+    start_point: tuple[int, int]
+    level: int
+    head_end: int | None  # the last line of an underlined heading
+    children: list = field(default_factory=list)
+    end_point: tuple[int, int] = (0, 0)
+    type: str = "section"
+
+def _markdown_blocks(node):
+    """``(row, block)`` for the blocks of the file itself, in order: not those inside of a list or a quote.
+
+    ``(row, None)`` stands before and after a part that the parser could not read: no section goes on across it.
+    """
+    for child in node.children:
+        if child.type == "ERROR":
+            yield child.start_point[0], None
+            yield from _markdown_blocks(child)
+            yield child.end_point[0] + bool(child.end_point[1]), None
+        elif child.type == "section":
+            yield from _markdown_blocks(child)
+        else:
+            yield child.start_point[0], child
+
+def _markdown_sections(source: str, root) -> list | None:
+    """The top nodes to walk for a text with underlined headings; None keeps the tree of the parser.
+
+    The parser begins a section only at a ``#`` heading, so an underlined one stayed inside the section above it, and a
+    delete of that one took both (issue #249).
+    """
+    from ..data_gen.ast_analyzer import parse_code
+
+    if not _UNDERLINE_LINE.search(source):
+        return None
+    if not source.endswith("\n"):  # without a last line end the parser sees no underline there
+        root = parse_code(source + "\n", "markdown").root_node
+    blocks = list(_markdown_blocks(root))
+    if not any(block is not None and block.type == "setext_heading" for _, block in blocks):
+        return None
+    top: list = []
+    opened: list[_HeadingSection] = []
+
+    def close(level: int, row: int) -> None:
+        while opened and opened[-1].level >= level:
+            opened.pop().end_point = (row, 0)
+
+    for row, block in blocks:
+        if block is None:
+            close(1, row)
+            continue
+        if block.type in ("atx_heading", "setext_heading"):
+            marks = (_HEADING_LEVEL.search(child.type) for child in block.children)
+            level = next((int(found[1]) for found in marks if found), None)
+            if level is None:  # a grammar that names its marks in another way: its own tree is all there is
+                return None
+            close(level, row)
+            head_end = block.end_point[0] + bool(block.end_point[1]) if block.type == "setext_heading" else None
+            section = _HeadingSection((row, 0), level, head_end)
+            (opened[-1].children if opened else top).append(section)
+            opened.append(section)
+        (opened[-1].children if opened else top).append(block)
+    close(1, root.end_point[0] + bool(root.end_point[1]))
+    return top
 
 
 # ---------------------------------------------------------------------------
@@ -1521,6 +1620,9 @@ _FORMAT_SYMBOL_SPECS: dict[str, _FormatSymbolSpec] = {
         definition_line_required=True,
         after_insert_at_definition_line=True,
         snippet_head_nests=_markdown_head_nests_in_anchor,
+        own_sections=_markdown_sections,
+        own_sections_mark=_UNDERLINE_LINE,
+        joins_lines=True,
     ),
     "json": _FormatSymbolSpec(
         node_types=("pair",),

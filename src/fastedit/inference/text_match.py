@@ -1271,6 +1271,17 @@ def _is_first_line_of_target(orig_stripped: list[str], snip_raw: list[str], si: 
     return si == first and bool(orig_stripped) and snip_raw[si].strip() == orig_stripped[0]
 
 
+def _underlines_the_target(orig_stripped: list[str], snip_raw: list[str], si: int) -> bool:
+    """Whether snippet line *si* is the ``===`` or ``---`` below the first line of the target, in both.
+
+    It names the target as that line does, however short it is: taken for a new line, the old body was dropped (issue #249).
+    """
+    return (
+        si > 0 and len(orig_stripped) > 1 and set(orig_stripped[1]) in ({"="}, {"-"})
+        and snip_raw[si].strip() == orig_stripped[1] and _is_first_line_of_target(orig_stripped, snip_raw, si - 1)
+    )
+
+
 def _classify_forward_greedy(
     orig_stripped: list[str],
     orig_lines: list[str],
@@ -1622,6 +1633,9 @@ def _classify_edit_lines(
         if _is_first_line_of_target(orig_stripped, snip_raw, si):
             anchors.append((si, [0]))
             continue
+        if _underlines_the_target(orig_stripped, snip_raw, si):
+            anchors.append((si, [1]))
+            continue
         remaining_significant = any(
             snip_raw[j].strip() and not is_marker_line(snip_raw[j])
             for j in range(si + 1, len(snip_raw))
@@ -1682,6 +1696,7 @@ def deterministic_edit(
     max_drop_gap: int = 20,
     prepend_signature_lines: int = 0,
     refusals: list[str] | None = None,
+    head_lines: int = 1,
 ) -> str | None:
     """Apply an edit via pure text matching — no model needed.
 
@@ -1712,6 +1727,7 @@ def deterministic_edit(
         refusals: When given, receives the reason for a decline that no later
             path may overrule (issue #101): the caller refuses the edit with
             it instead of asking the model.
+        head_lines: How many lines of the original name the symbol.
 
     Returns:
         The edited function text, or None if text matching can't confidently
@@ -1750,7 +1766,7 @@ def deterministic_edit(
     # continuation lines no longer disable the marker-position insert
     # path. Without pinning the legacy "anything beyond line 0" rule
     # applies.
-    body_anchor_floor = max(pinned_count, 1)
+    body_anchor_floor = max(pinned_count, head_lines)
     body_anchors = [
         c for c in context_entries if c[2] >= body_anchor_floor
     ]
@@ -1934,7 +1950,7 @@ def deterministic_edit(
                             context_entries[0] if context_entries else None
                         ),
                         original_func=original_func,
-                        prepend_signature_lines=pinned_count,
+                        prepend_signature_lines=max(pinned_count, head_lines),
                     ))
             else:
                 # Preserve signature (line 0 of original) if present,
@@ -1946,7 +1962,7 @@ def deterministic_edit(
                         context_entries[0] if context_entries else None
                     ),
                     original_func=original_func,
-                    prepend_signature_lines=pinned_count,
+                    prepend_signature_lines=max(pinned_count, head_lines),
                 ))
         elif new_after and not new_before:
             # Pattern: marker + <new_lines> → insert at BOTTOM of body.
@@ -1959,7 +1975,9 @@ def deterministic_edit(
             ))
         # else: marker with no new lines → no-op edit; fall through.
 
-    if len(context_entries) < 2:
+    # The lines that name a symbol are one anchor: a setext heading is its text and its underline. Counted as two,
+    # a replace of the whole section kept the old body below the new one (issue #249).
+    if len(context_entries) - sum(0 < c[2] < head_lines for c in context_entries) < 2:
         _log.info(
             "Text-match: only %d context anchor(s), need ≥2 — falling back to model",
             len(context_entries),
