@@ -522,8 +522,10 @@ def test_nonlocal_sets_the_name_of_the_function_that_has_it(tmp_path, between):
 
 @pytest.mark.parametrize(("name", "text", "line"), [
     ("a.js", "const o = {f: 101, k: 1};\nconsole.log(o.g);\n", 2),
-    ("a.py", "class K:\n    def f(self):\n        return 1\n\n\nprint(x.g())\n", 6),
-    ("a.py", "class K:\n    def __init__(self):\n        self.f = 1\n\n\nprint(x.g)\n", 6),
+    ("a.py", "class K:\n    def f(self):\n        return 1\n\n    def k(self):\n        return self.g()\n", 6),
+    ("a.py", "class K:\n    def __init__(self):\n        self.f = 1\n\n    def k(self):\n        return self.g\n", 6),
+    ("a.java", "class K {\n  int f() { return 1; }\n  int k() { return this.g; }\n}\n", 3),
+    ("a.cpp", "struct K {\n  int f() { return 1; }\n  int k() { return this->g; }\n};\n", 3),
 ])
 def test_a_member_that_gets_a_name_read_as_a_member_is_named(tmp_path, name, text, line):
     path = tmp_path / name
@@ -533,9 +535,17 @@ def test_a_member_that_gets_a_name_read_as_a_member_is_named(tmp_path, name, tex
     assert any(f"'g' is read as a member at line {line}" in note for note in notes), notes
 
 
-def test_no_such_note_for_a_plain_name(tmp_path):
-    path = tmp_path / "a.js"
-    path.write_text("const f = 1;\nconsole.log(o.g, f);\n")
+@pytest.mark.parametrize(("name", "text"), [
+    ("a.js", "const f = 1;\nconsole.log(o.g, f);\n"),
+    ("a.py", "class K:\n    def f(self):\n        return 1\n\n\nprint(x.g())\n"),  # the member of another object
+    ("a.py", "import a.g.b\n\n\nclass K:\n    def f(self):\n        return 1\n"),  # a path of an import
+    ("a.java", "import a.g.B;\n\nclass K {\n  int f() { return 1; }\n}\n"),
+    ("a.cpp", "namespace n {\nint f() { return 1; }\n}\nint k(T* t) { return t->g; }\n"),  # no member is renamed
+    ("a.rb", "module M\n  def self.f; 1; end\nend\nputs x.g\n"),
+])
+def test_no_such_note_where_the_read_is_of_something_else(tmp_path, name, text):
+    path = tmp_path / name
+    path.write_text(text)
     notes: list[str] = []
     do_rename_ast(str(path), "f", "g", notes=notes)
-    assert notes == []
+    assert not any("is read as a member" in note for note in notes), notes

@@ -590,6 +590,23 @@ class _File:
             return kind is not None and kind.type.endswith(("map_type", "array_type", "slice_type"))
         return not self.is_member_access(place) and not self.is_named_argument(place, leaf.text.decode("utf-8", errors="replace"))
 
+    def is_in_a_class(self, leaf) -> bool:
+        """Whether the class around *leaf* is one with objects, not a namespace or a module."""
+        holder = self.class_around(leaf)
+        return holder is not None and not re.search(r"namespace|module|mod_item|package", holder.type)
+
+    def is_read_of_itself(self, place: int) -> bool:
+        """Whether the member at *place* is read from the object itself, as in `self.a` or `this->a`."""
+        return re.search(rb"(?<![\w$])(self|this|cls|super(\(\))?)\s*(\.|->|::)\s*$", self.data[max(0, place - 40):place]) is not None
+
+    def is_in_an_import(self, leaf) -> bool:
+        node = leaf.parent
+        while node is not None:
+            if re.search(r"import|use_declaration|using|include|require", node.type):
+                return True
+            node = node.parent
+        return False
+
     def is_parameter(self, leaf) -> bool:
         node = leaf.parent
         while node is not None and not self.holds_names(node):
@@ -769,8 +786,17 @@ class RenameCheck:
             )
 
         # A renamed member can be what a read of the new name after a `.` finds now: only types could tell.
-        if any(scope[1] == "class" or leaf.type in _MEMBER_LEAVES for leaf, scope in old):
-            read = next((leaf for leaf in before.leaves(self.new_name) if before.is_member_access(leaf.start_byte)), None)
+        keys = any(leaf.type in _MEMBER_LEAVES for leaf, _scope in old)
+        members = keys or any(
+            scope[1] == "class" and (before.is_in_a_class(leaf) or before.is_own_attribute(leaf, leaf.parent))
+            for leaf, scope in old
+        )
+        if members:
+            read = next((
+                leaf for leaf in before.leaves(self.new_name)
+                if before.is_member_access(leaf.start_byte) and (keys or before.is_read_of_itself(leaf.start_byte))
+                and not before.declares(leaf) and not before.is_in_an_import(leaf)
+            ), None)
             if read is not None:
                 self._notes.append(
                     f"'{self.new_name}' is read as a member at line {read.start_point[0] + 1} of {path} already, and the "
