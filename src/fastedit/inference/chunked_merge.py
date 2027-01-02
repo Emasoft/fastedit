@@ -20,6 +20,7 @@ import re
 import textwrap
 from collections import Counter
 
+from ..data_gen.ast_analyzer import detect_language
 from ..lang_attributes import format_for_path
 from ..split_join import (
     detect_line_ending,
@@ -55,6 +56,7 @@ from .ast_utils import (  # noqa: F401
     _resolve_symbol,
     _snippet_head_is_same_kind_definition,
     code_behind,
+    definition_lines,
     extending_word,
     find_import_block,
     get_ast_map,
@@ -4979,6 +4981,7 @@ def _refuse_symbol_the_file_has(
         others = [n for n in others if n.line_start not in apart]
     before, after = original_lines[:target.line_start - 1], original_lines[target.line_end:]
     head = original_lines[target.line_start - 1]
+    heading = definition_lines(original_lines, target)
     level = _indent_width(head)
 
     def placed(text: str) -> tuple[list[str], list]:
@@ -4990,7 +4993,7 @@ def _refuse_symbol_the_file_has(
             n for n in found
             if len(before) < n.line_start <= len(before) + len(new) and n.parent == target.parent
             and _indent_width(lines[n.line_start - 1]) <= level
-            and not (spec and spec.snippet_head_nests and spec.snippet_head_nests(lines[n.line_start - 1], head))
+            and not (spec and spec.snippet_head_nests and spec.snippet_head_nests(definition_lines(lines, n), heading))
         ]
 
     lines, held = placed(_align_snippet_to_symbol_indent(snippet, head))
@@ -5326,6 +5329,70 @@ def _guard_snippet_fan_out(merge):
     return guarded
 
 
+def _refuse_lost_heading(original: str, merged: str, file_path: str, language: str | None, replace: str) -> None:
+    """ValueError when a replace= would leave no heading where the section was, or join another one to text (issue #249).
+
+    Only beside underlined headings: text right above one is a part of it, and without its underline it is plain text.
+    """
+    language = language or detect_language(file_path)
+    spec = _FORMAT_SYMBOL_SPECS.get(language or "")
+    if spec is None or spec.own_sections is None or merged == original:
+        return
+    texts = [normalize_bare_cr_for_ast(text) for text in (original, merged)]
+    if not any(spec.own_sections_mark.search(text) for text in texts):  # two symbol maps saved for most files
+        return
+    before = get_ast_map_from_source(texts[0], file_path, language)
+    target = _resolve_symbol(replace, before)
+    if target is None:
+        return
+    after = get_ast_map_from_source(texts[1], file_path, language)
+    if not any(node.head_end for node in (*before, *after)):
+        return
+    lines = split_lines(merged)
+    moved_by = len(lines) - len(split_lines(original))
+    found = {(node.name, node.line_start) for node in after}
+    lost = [
+        node.name for node in before
+        if node.line_start < target.line_start and (node.name, node.line_start) not in found
+        or node.line_start > target.line_end and (node.name, node.line_start + moved_by) not in found
+    ]
+    around = Surroundings(merged, language)
+    row = target.line_start - 1
+    while row < len(lines) and (not lines[row].strip() or around.attached_at(row)):
+        row += 1
+    # Or it has a heading further down, below a divider or a tag with a blank line after it: one with its name, or
+    # one that is not deeper than it was.
+    heading = definition_lines(split_lines_keepends(original), target)
+    inside = range(target.line_start, target.line_end + moved_by + 1)
+    merged_lines = split_lines_keepends(merged)
+    if row + 1 not in {node.line_start for node in after} and not any(
+        node.line_start in inside
+        and (node.name == target.name or not spec.snippet_head_nests(definition_lines(merged_lines, node), heading))
+        for node in after
+    ):
+        lost.insert(0, target.name)
+    if lost:
+        raise ValueError(
+            f"replacing '{replace}' would lose the heading '{lost[0]}'. Start the snippet with a whole heading, an underlined "
+            f"one with its === or --- line. Text right above an underlined heading becomes a part of it, so keep a blank "
+            f"line between them. Nothing was changed."
+        )
+
+
+def _keeps_headings(merge):
+    """Apply _refuse_lost_heading to the result of every replace=."""
+
+    @functools.wraps(merge)
+    def checked(original_code: str, snippet: str, file_path: str, merge_fn, *args, **kwargs):
+        result = merge(original_code, snippet, file_path, merge_fn, *args, **kwargs)
+        if replace := kwargs.get("replace"):
+            language = args[0] if args else kwargs.get("language")
+            _refuse_lost_heading(original_code, result.merged_code, file_path, language, replace)
+        return result
+
+    return checked
+
+
 def _on_lf_copy(edit):
     """Run *edit* on an LF copy of a file with bare CR or mixed line ends (issues #124, #129)."""
     @functools.wraps(edit)
@@ -5340,6 +5407,7 @@ def _on_lf_copy(edit):
 
 @holds_inner_steps
 @_on_lf_copy
+@_keeps_headings
 @_guard_snippet_fan_out
 def chunked_merge(
     original_code: str,
@@ -5552,12 +5620,12 @@ def chunked_merge(
         head_at_definition_line = _snippet_head_is_same_kind_definition(
             snippet_text, anchor_node, language or "",
             anchor_line=(
-                original_lines[anchor_node.line_start - 1]
+                definition_lines(original_lines, anchor_node)
                 if anchor_node.line_start - 1 < len(original_lines) else ""
             ),
         )
         if head_at_definition_line:
-            insert_after_line = anchor_node.line_start
+            insert_after_line = anchor_node.head_end or anchor_node.line_start
             _log.info(
                 "Fast-path insert after '%s': snippet head restates the "
                 "symbol's definition line — inserting after L%d (the "
@@ -5569,6 +5637,11 @@ def chunked_merge(
 
             refuse_insert_below(original_code, anchor_node, file_path, language)
         before = original_lines[:insert_after_line]
+        # The last line of a file can lack its end: where lines that meet are one text, the snippet would be glued to it,
+        # or a setext underline of the snippet would make a heading of both (issue #249).
+        format_spec = _FORMAT_SYMBOL_SPECS.get(language or "")
+        if format_spec and format_spec.joins_lines and before and not before[-1].endswith(("\n", "\r")):
+            before = [*before[:-1], before[-1] + line_ending]
         after_lines = original_lines[insert_after_line:]
 
         # Align snippet indent to match the anchor's indent level.
@@ -6056,6 +6129,7 @@ def chunked_merge(
                 original_func, snippet,
                 prepend_signature_lines=prepend_signature_lines,
                 refusals=refusals,
+                head_lines=target_node.head_lines,
             )
             if (
                 edited is not None

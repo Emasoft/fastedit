@@ -20,7 +20,7 @@ from ..data_gen.ast_analyzer import (
     parse_diagnostics,
 )
 from ..split_join import normalize_bare_cr_for_ast, split_lines_keepends
-from .rename import NAME_ALONE, RenameAnalysisError
+from .rename import NAME_ALONE, RenameAnalysisError, _apply_refs_to_content
 
 _C = (
     "auto break case char const continue default do double else enum extern float for goto if inline int long register "
@@ -674,6 +674,196 @@ def _overloads(renamed: str, path: Path, language: str, name: str, rows: tuple[i
     nodes = [node for node in get_ast_map_from_source(renamed, str(path), language) if node.name == name]
     one, two = (next((node for node in nodes if _line_of_the_name(node, lines) == row), None) for row in rows)
     return one is not None and two is not None and one != two and not _is_the_same_function(one, lines, two, lines, language)
+
+
+# The code inside of a string stands in a node of one of these types (issue #264). Bash has them outside of a
+# string too, where tldr sees the names; PHP has none, there every named part of a string that is no text is code.
+_EXPANSIONS = frozenset({
+    "interpolation", "template_substitution", "string_interpolation", "interpolated_expression",
+    "simple_expansion", "expansion", "command_substitution", "arithmetic_expansion",
+})
+_BASH_STRINGS = frozenset({"string", "heredoc_body", "herestring_redirect"})
+_PHP_STRINGS = frozenset({"encapsed_string", "heredoc_body", "shell_command_expression"})
+_PHP_TEXT = frozenset({"string_content", "escape_sequence"})
+_PHP_CALLS = {
+    "function_call_expression": "function", "member_call_expression": "name", "scoped_call_expression": "name",
+    "nullsafe_member_call_expression": "name", "function_definition": "name", "method_declaration": "name",
+}
+# Languages that keep variables apart from functions: a use of the one is no use of the other.
+_KEEPS_APART = frozenset({"bash", "php"})
+# Uses that a grammar does not show: the text regions to look at, what is literal in them and what a use looks like.
+# Each pattern ends with the name.
+_HIDDEN = {
+    # `$$` is the process id. Arithmetic ends at a `)` that closes no group of its own, and a backtick that
+    # closes a call has no second one behind it. No scan runs past the next `$((`, so the time stays linear.
+    "bash": (("string", "heredoc_body", "ERROR"), rb"\\.|\$\$", (
+        # `${(U)a}` is how Zsh writes it, and the grammar of Bash does not read that.
+        ("variable", rb"\$(?:\{(?:\([^)\n]*\))?[#!^=~+]{0,2})?NAME"), ("variable", rb"\$\[(?:(?!\$\[)[^]])*?(?<![\w$])NAME"),
+        ("variable", rb"\$\(\((?:[^()]|(?<!\$)\(|\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\))*?(?<![\w$])NAME"),
+        ("function", rb"\$\([ \t]*NAME"), ("function", rb"`[ \t]*NAME(?=(?![\w\x80-\xff])[^`]*`)"),
+    )),
+    "kotlin": (("string_literal", "multiline_string_literal", "ERROR"), rb"\\.", (("variable", rb"\$\{?NAME"),)),
+    # `{a}` and `{:>a$}` of a format string. Only a macro or an attribute reads its string so.
+    "rust": (("string_literal", "raw_string_literal"), rb"\\u\{\w*\}|\\.|\{\{", (
+        ("variable", rb"\{NAME(?=[:}])"), ("variable", rb"\{[^{}\n]*:[^{}\n]*?(?<!\w)NAME(?=\$)"),
+    )),
+    # No grammar in this install: the whole file is one region.
+    "luau": ((), rb"\\.", (("variable", rb"`[^`\n]*?\{[^`\n]*?(?<![\w.])NAME"),)),
+    "scala": ((), rb"\$\$", (("variable", rb"\$\{?NAME"),)),
+}
+
+
+def _is_name(node) -> bool:
+    kind = node.type
+    return kind.endswith(("identifier", "variable")) or kind in (
+        "name", "variable_name", "word", "constant", "hash_key_symbol", "alias",
+    )
+
+
+def _names_in_strings(file: _File, name: str):
+    """The name nodes of *name* in the code that the strings of *file* hold."""
+    wanted, waiting = name.encode("utf-8"), [(file.tree.root_node, False, False)]
+    while waiting:
+        node, string, code = waiting.pop()
+        if code and not node.child_count and node.text == wanted and _is_name(node):
+            yield node
+        string = string or node.type in _BASH_STRINGS
+        for child in node.children:
+            starts = child.type in _EXPANSIONS and (string or file.language != "bash") or (
+                file.language == "php" and node.type in _PHP_STRINGS and child.is_named and child.type not in _PHP_TEXT
+            )
+            waiting.append((child, string, code or starts))
+
+
+def _kind_of(file: _File, leaf) -> str | None:
+    """'function', 'variable' or 'other' for the name *leaf* in Bash or PHP, None for a word that is only text."""
+    above = leaf.parent
+    if file.language == "bash":
+        if above.type in ("command_name", "function_definition"):
+            return "function"
+        if leaf.type == "variable_name" or above.type == "subscript" or above.type == "command" and file.declares(leaf):
+            return "variable"
+        return None
+    if above.type in ("variable_name", "dynamic_variable_name") or "member_access" in above.type:
+        return "variable"
+    field = _PHP_CALLS.get(above.type)
+    if field and above.child_by_field_name(field) == leaf:
+        return "function"
+    if above.type == "subscript_expression":
+        brace = above.prev_sibling
+        if above.named_child(0) == leaf:
+            return "variable" if above.parent.type == "dynamic_variable_name" else "other"  # `${a[0]}`
+        # `"$x[a]"` is the key 'a'; only in braces is it the constant.
+        if above.parent.type in _PHP_STRINGS and (brace is None or brace.type != "{"):
+            return None
+    return "other"
+
+
+def _hidden_use(file: _File | None, data: bytes, language: str, name: str, known: set[int], kinds: set[str]) -> int | None:
+    """The byte offset of the first use of *name* in a string that is not among the places *known*, or None."""
+    regions, literal, patterns = _HIDDEN[language]
+    wanted = name.encode("utf-8")
+    nodes, waiting = [], [file.tree.root_node] if file and regions else []
+    while waiting:
+        node = waiting.pop()
+        # A file that does not parse can leave a string outside of every string node: look at all of it.
+        if (node.type in regions or node.parent is None and node.has_error) and wanted in node.text:
+            nodes.append(node)
+        waiting.extend(node.children)
+    spans = [(node.start_byte, node.end_byte, node) for node in nodes]
+    if not regions and file is None:
+        spans = [(0, len(data), None)]
+    found = []
+    for start, end, region in spans:
+        if language == "rust":
+            above = region.parent
+            while above is not None and above.type != "token_tree":
+                above = above.parent
+            if above is None:
+                continue
+        # A heredoc whose delimiter is quoted is plain text.
+        if language == "bash" and region.type == "heredoc_body" and any(
+            part.type == "heredoc_start" and re.search(rb"['\"\\]", part.text) for part in region.parent.children
+        ):
+            continue
+        text = re.sub(literal, lambda match: b" " * len(match[0]), data[start:end])
+        for kind, pattern in patterns:
+            if language in _KEEPS_APART and kinds and kind not in kinds:
+                continue
+            pattern = pattern.replace(b"NAME", re.escape(wanted)) + (b"" if b"(?=" in pattern else rb"(?![\w\x80-\xff])")
+            for match in re.finditer(pattern, text):
+                place = start + match.end() - len(wanted)
+                node = file.at(place, name) if region is not None else None
+                # Stop at what is no code of this string: a literal, a comment, or a string that is looked at on its own.
+                while node is not None and node != region and not (
+                    node.type in (*regions, "raw_string", "ansi_c_string") or "comment" in node.type
+                ):
+                    node = node.parent
+                if place not in known and (region is None or node == region):
+                    found.append(place)
+    return min(found, default=None)
+
+
+def uses_in_strings(name: str, files: list[tuple[Path, str, list[dict]]]) -> dict[Path, list[dict]]:
+    """The uses of *name* inside of strings, which `tldr references` leaves out (issue #264), as its references.
+
+    *files* holds the path, the text and the references that tldr gave for each file. A use that the grammar of the
+    file does not show raises RenameAnalysisError.
+    """
+    placed, wanted_kinds = [], {}
+    for path, original, refs in files:
+        places: list[int] = []
+        _apply_refs_to_content(original, refs, name, name, places)
+        suffix = path.suffix.lower()
+        # A file type without a language of its own may still have a rule for its strings, as Luau does.
+        language = _PARSED_AS.get(suffix) or detect_language(path) or (suffix[1:] if suffix[1:] in _HIDDEN else "")
+        placed.append((path, original, language, set(places)))
+        if places:
+            wanted_kinds.setdefault(language, set())
+    opened = []
+    for path, original, language, known in placed:
+        # A file of another language than the renamed one has its own names.
+        if language not in wanted_kinds:
+            continue
+        try:
+            file = _File(path, original.removeprefix("\ufeff"), language)
+        except (ValueError, RuntimeError, ImportError):  # no grammar for this file
+            file = None
+        opened.append((path, original, language, file, known))
+        if file and language in _KEEPS_APART:
+            wanted_kinds[language].update(filter(None, (_kind_of(file, file.at(place, name)) for place in known)))
+    found: dict[Path, list[dict]] = {}
+    for path, original, language, file, known in opened:
+        data = file.data if file else normalize_bare_cr_for_ast(original.removeprefix("\ufeff")).encode("utf-8")
+        kinds = wanted_kinds[language]
+        places = set()
+        for leaf in _names_in_strings(file, name) if file else ():
+            kind = _kind_of(file, leaf) if language in _KEEPS_APART else "other"
+            if kind and (language not in _KEEPS_APART or not kinds or kind in kinds):
+                # `"${map[a]}"` reads the variable a, or the key 'a' of an associative array.
+                if language == "bash" and leaf.type == "word" and leaf.parent.type == "subscript" and leaf.start_byte not in known:
+                    raise RenameAnalysisError(
+                        f"'{name}' at line {leaf.start_point[0] + 1} of {path} is a subscript inside of a string: a variable, "
+                        "or a key of an associative array. Change that line by hand, then rename again. No file was changed."
+                    )
+                places.add(leaf.start_byte)
+        if language in _HIDDEN:
+            hidden = _hidden_use(file, data, language, name, known | places, kinds)
+            if hidden is not None:
+                line = data.count(b"\n", 0, hidden) + 1
+                raise RenameAnalysisError(
+                    f"'{name}' may be used inside of a string at line {line} of {path}, where the grammar of {language} "
+                    "does not show the name. Change that use by hand, then rename again. No file was changed."
+                )
+        for place in sorted(places - known):
+            row = data.count(b"\n", 0, place)
+            column = place - data.rfind(b"\n", 0, place)
+            if row == 0 and original.startswith("\ufeff"):  # tldr counts the BOM in its columns
+                column += 3
+            found.setdefault(path, []).append(
+                {"line": row + 1, "column": column, "end_column": column + len(name.encode("utf-8"))}
+            )
+    return found
 
 
 class RenameCheck:

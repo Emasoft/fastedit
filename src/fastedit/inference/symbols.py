@@ -70,7 +70,11 @@ def delete_symbol(
     # of the module import surface); get_ast_map_from_source itself needs no
     # local import -- it is already imported at module level above.
     from ..io_utils import read_source
-    from ..split_join import normalize_bare_cr_for_ast, split_lines_keepends
+    from ..split_join import (
+        detect_line_ending,
+        normalize_bare_cr_for_ast,
+        split_lines_keepends,
+    )
 
     path = Path(file_path)
     # B21: strict decode -- an undecodable byte must never become U+FFFD in
@@ -114,10 +118,12 @@ def delete_symbol(
     # One side's blank lines leave with the symbol, so that the gap to what follows stays as it was.
     gap = _gap_that_goes(around, original_lines, start_idx, end_idx)
     leaving = {*gap, *range(start_idx, end_idx)}
-    result_lines = [line for index, line in enumerate(original_lines) if index not in leaving]
+    order = [index for index in range(total_lines) if index not in leaving]
+    result_lines = [original_lines[index] for index in order]
     # A file without a final line end stays without one when its last line leaves.
     if result_lines and total_lines - 1 in leaving and not original_lines[-1].endswith(("\n", "\r")):
         result_lines[-1] = result_lines[-1].rstrip("\r\n")
+    _part_headings(result_lines, order, ast_nodes, detect_line_ending(original_code), file_path, language)
     merged_code = "".join(result_lines)
     lines_removed = len(leaving)
 
@@ -145,6 +151,42 @@ def _note_on_tags(section: ASTNode) -> str:
     if section.insert_line <= section.line_end:
         return ""
     return f" The tags around it stay, line {section.insert_line} of the old file closes them."
+
+
+def _part_headings(
+    lines: list[str], order: list, nodes: list[ASTNode], line_ending: str, file_path: str, language: str | None,
+) -> None:
+    """Put a blank line where an edit brought other text right above an underlined heading: it would join it (issue #249).
+
+    *order* holds for each of *lines* its index in the file before the edit, and None for a line the edit added.
+    ValueError when a heading that stays would be none in the new place, as an indented one below a list.
+    """
+    headings = {node.line_start - 1 for node in nodes if node.head_end}
+    if not headings:
+        return
+    seams, seam = [], None  # seam: where lines came together in the run of text that a line stands in
+    for place, old in enumerate(order):
+        if not lines[place].strip():
+            seam = None
+            continue
+        if place and lines[place - 1].strip() and order[place - 1] != old - 1:
+            seam = place
+        if old in headings and seam is not None:
+            seams.append(seam)
+            seam = None
+    for place in reversed(seams):
+        lines.insert(place, line_ending)
+        order.insert(place, None)
+    from ..split_join import normalize_bare_cr_for_ast
+
+    after = get_ast_map_from_source(normalize_bare_cr_for_ast("".join(lines)), file_path, language)
+    still = {node.line_start - 1 for node in after if node.head_end}
+    stays = [node for node in nodes if node.head_end and node.line_start - 1 in order]
+    if lost := [node.name for node in stays if order.index(node.line_start - 1) not in still]:
+        raise ValueError(
+            f"the underlined heading '{lost[0]}' would be no heading after this edit, as an indented one below a list is. "
+            f"Nothing was changed. Remove its indentation first, or use `fastedit edit <file> --lines FROM:TO`."
+        )
 
 
 def _gap_that_goes(around: Surroundings, lines: list[str], start: int, end: int) -> range:
@@ -288,6 +330,7 @@ def move_symbol(
     result_lines = [
         line if line.endswith(("\n", "\r")) else line + line_ending for line in [*head, *gap, *moved, *tail]
     ]
+    _part_headings(result_lines, order, ast_nodes, line_ending, file_path, language)
     if unterminated:
         result_lines[-1] = result_lines[-1].rstrip("\r\n")
     merged_code = "".join(result_lines)
@@ -317,7 +360,7 @@ def move_symbol(
         merged_code = "﻿" + merged_code
 
     # Calculate new position
-    new_start = target_end + len(gap) + 1  # 1-indexed
+    new_start = order.index(src_start) + 1  # 1-indexed
     new_end = new_start + (source_node.line_end - first_line)
 
     parse_valid = True

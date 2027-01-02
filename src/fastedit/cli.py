@@ -861,7 +861,7 @@ def _try_deterministic_replace(path, original_code, original_lines, snippet, rep
     refusals: list[str] = []
     edited = (
         None if multi_definition_snippet
-        else deterministic_edit(original_func, snippet, refusals=refusals)
+        else deterministic_edit(original_func, snippet, refusals=refusals, head_lines=target_node.head_lines)
     )
     if edited is not None and indent_override is not None:
         # The text-match keeps the original indentation of every line it
@@ -2409,6 +2409,9 @@ def _cmd_edit_locked(args):
                     path, original_code, original_lines, snippet, replace_sym, language, backups,
                     indent_override=indent,
                 )
+                if result is not None:  # chunked_merge does this itself (issue #249).
+                    from .inference.chunked_merge import _refuse_lost_heading
+                    _refuse_lost_heading(original_code, result.merged_code, args.file, language, replace_sym)
         except ValueError as e:
             # TRDD-CMRMA2YG: the keep-marker guard in _try_deterministic_replace
             # raises ValueError instead of returning None so the failure is a
