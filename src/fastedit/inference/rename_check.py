@@ -438,12 +438,17 @@ class _File:
         if self.is_own_attribute(leaf, leaf.parent):
             return []
         holder = self.class_around(leaf)
-        if self.language == "python" and holder is not None:  # seen in the class, but not inside of its methods
+        if self.language == "python" and holder is not None:  # seen in the class below its place, but not inside of methods
             found = []
             for child in self.body_of(holder).named_children:
+                if child.end_byte <= leaf.start_byte:
+                    continue
                 inner = child.child_by_field_name("definition") or child
-                end = self.body_of(inner).start_byte if self.holds_names(inner) else child.end_byte
-                found.append((child.start_byte, end))
+                start, end = child.start_byte, self.body_of(inner).start_byte if self.holds_names(inner) else child.end_byte
+                # The statement that sets the name; only a loop comes back to what stands above it.
+                if start <= leaf.start_byte and child.type not in ("for_statement", "while_statement"):
+                    start = child.end_byte if self.holds_names(inner) or child.type == "expression_statement" else leaf.end_byte
+                found.append((start, end))
         elif self.language not in _FINDS_MEMBERS:
             found = []
         elif holder is None or self.scope_name(holder) not in (scope[2], None):  # `void A::f() {}` in C++

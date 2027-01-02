@@ -395,6 +395,8 @@ def test_a_name_that_is_a_keyword_in_other_places_can_be_renamed(tmp_path):
     ("a.sh", "f=2\necho g $f\n"),  # text
     ("a.rb", "f = 2\nk(g: f)\nx.g\n"),
     ("a.py", "g = 1\n\n\ndef k(f):\n    return f\n\n\nk(f=g)\n"),  # the name of an argument
+    ("a.py", "g = 1\n\n\nclass K:\n    x = g\n    f = 2\n    y = f\n"),  # a class body runs in order
+    ("a.py", "g = 1\n\n\nclass K:\n    f = g\n    y = f\n"),
     ("a.py", "def f():\n    return 'g'\n\n\nf()\n"),  # a text
     ("a.cs", "class K {\n  void f() { f(); Show(\"g\"); }\n}\n"),
     ("a.js", "const f = `g`;\nk(f, /g/);\n"),
@@ -423,6 +425,9 @@ def test_a_name_that_no_use_can_mix_up_may_be_taken(tmp_path, name, text):
     ("a.php", "<?php\nfunction k($f) {\n  global $h;\n  return $f . $g;\n}\n"),
     ("a.rb", "f = 2\ng\n"),
     ("a.py", "class K:\n    def f(self):\n        pass\n\n    def k(self, x: g):\n        pass\n"),  # found in the class
+    ("a.py", "g = 1\n\n\nclass K:\n    f = 2\n    x = g\n"),
+    ("a.py", "g = 1\n\n\nclass K:\n    for i in range(2):\n        x = g\n        f = 2\n"),  # read again in the second round
+    ("a.py", "g = 1\n\n\nclass K:\n    if g:\n        f = 2\n        x = g\n"),
     ("a.cpp", "struct K {\n  void f();\n};\nvoid K::f() { g(); }\n"),
     ("a.cpp", "struct K {\n  int& f();\n  int* h();\n};\nint& K::f() { return g(); }\n"),
     ("a.cpp", "struct K {\n  void f();\n  int** h();\n};\nint** K::h() { return g(); }\n"),
