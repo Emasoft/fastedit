@@ -1769,7 +1769,7 @@ def _find_symbol(symbol: str, file_path: str, text: str) -> tuple[ASTNode | None
     known = any(node.name in (last, symbol_name(symbol)) for node in in_memory)
     nodes = in_memory if known else get_ast_map(file_path, len(split_lines(text)))
     try:
-        found = _resolve_symbol(symbol, nodes)
+        found = _resolve_symbol(symbol, nodes, goes_away=True)
     except ValueError as exc:
         raise ValueError(f"{Path(file_path).name}: {exc}") from None
     if found is not None and not known:

@@ -1,0 +1,38 @@
+"""Issue 255: the name of a type means its definition, also when an `impl` or an `extension` adds to it."""
+import pytest
+
+from fastedit.inference.chunked_merge import chunked_merge
+from fastedit.inference.symbols import delete_symbol, move_symbol
+
+RUST = "struct P;\n\nimpl P {\n    fn a() {}\n}\n\nimpl Clone for P {\n    fn clone(&self) -> Self { P }\n}\n"
+SWIFT = "struct P {\n    let a: Int\n}\n\nextension P {\n    func b() {}\n}\n"
+
+
+def _no_model(*_, **__):
+    raise AssertionError("the merge model was asked")
+
+
+@pytest.mark.parametrize(("name", "source", "old", "new"), [
+    ("p.rs", RUST, "struct P;\n", "struct P(u8);\n"),
+    ("p.swift", SWIFT, "struct P {\n    let a: Int\n}\n", "struct P {\n    let a: Int\n    let b: Int\n}\n"),
+])
+def test_the_name_is_the_definition(name, source, old, new):
+    language = {"rs": "rust", "swift": "swift"}[name.split(".")[1]]
+    replaced = chunked_merge(source, new, name, _no_model, language=language, replace="P")
+    assert replaced.merged_code == source.replace(old, new, 1)
+    added = chunked_merge(source, "struct Q {}\n", name, _no_model, language=language, after="P")
+    assert added.merged_code == source.replace(old, old + "\nstruct Q {}\n", 1)
+
+
+def test_two_definitions_stay_ambiguous():
+    source = "mod a {\n    struct P;\n}\n\nmod b {\n    struct P;\n}\n\nimpl a::P {}\n"
+    with pytest.raises(ValueError, match="ambiguous"):
+        chunked_merge(source, "struct P(u8);\n", "p.rs", _no_model, language="rust", replace="P")
+
+
+@pytest.mark.parametrize("command", [lambda path: delete_symbol(path, "P"), lambda path: move_symbol(path, "P", "Q")])
+def test_the_definition_does_not_leave_its_impl_alone(tmp_path, command):
+    path = tmp_path / "p.rs"
+    path.write_text(RUST + "\nstruct Q;\n")
+    with pytest.raises(ValueError, match="ambiguous"):
+        command(str(path))
