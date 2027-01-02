@@ -168,6 +168,8 @@ _OWN_SCOPES = {"python": {
 # Statements of a function that declare their names for the whole file, and for the function around it that has them.
 _SENT_TO_THE_TOP = {"python": ("global_statement",), "php": ("global_declaration",)}
 _SENT_OUTSIDE = {"python": ("nonlocal_statement",)}
+# A parameter with a default, whose `value` is worked out where the function is defined, not inside of it.
+_DEFAULTS = {"python": ("default_parameter", "typed_default_parameter")}
 # The names of a key of an object or of a field, which are in no scope.
 _MEMBER_LEAVES = frozenset({"property_identifier", "field_identifier", "shorthand_property_identifier", "hash_key_symbol"})
 # The nodes of an entry of an object that is written out, whose key no class declares.
@@ -369,7 +371,10 @@ class _File:
                 node = waiting.pop()
                 if not node.child_count and node.is_named and self.declares(node):
                     names.add(node.text)
-                elif not self.holds_names(node) and node.type not in _OWN_SCOPES.get(self.language, ()):
+                elif self.holds_names(node):  # a definition inside binds its own name here, and no other
+                    named = self.scope_name(node)
+                    names.update([named.encode("utf-8")] if named else [])
+                elif node.type not in _OWN_SCOPES.get(self.language, ()):
                     waiting.extend(node.children)
             outside = self.sent(holder, _SENT_OUTSIDE) | self.sent(holder, _SENT_TO_THE_TOP)
             self._sent[key] = names - outside
@@ -454,9 +459,16 @@ class _File:
         leaks = leaf.parent.type in _DECLARING_EXPRESSIONS
         own_scopes = [kind for kind, open_to_it in _OWN_SCOPES.get(self.language, {}).items() if not (leaks and open_to_it)]
         outside = False  # after `nonlocal a`: the next function that has the name holds it
-        node = leaf.parent
+        node, below, in_default = leaf.parent, leaf, False
         while node is not None:
             kind = self.holds_names(node)
+            # The default of a parameter is worked out in the scope around its function or lambda.
+            if node.type in _DEFAULTS.get(self.language, ()) and self.field_of(below, node) == "value":
+                in_default = True
+            if in_default and (kind == "function" or node.type in own_scopes):
+                in_default = False
+                below, node = node, node.parent
+                continue
             if kind and self.is_name_of(node, leaf):
                 receiver = node.child_by_field_name("receiver")  # a Go method belongs to the type of its receiver
                 if receiver is not None:
@@ -474,7 +486,7 @@ class _File:
                 pass  # `nonlocal` looks at functions only
             elif kind == "class":
                 return variable, kind, self.scope_name(node) or node.start_byte  # blocks without a name are apart
-            node = node.parent
+            below, node = node, node.parent
         return variable, "top"
 
     def is_variable(self, leaf) -> bool:

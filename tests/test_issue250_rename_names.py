@@ -500,6 +500,8 @@ def test_a_member_with_the_name_of_its_class(tmp_path, name, text, renamed):
 @pytest.mark.parametrize(("name", "text"), [
     ("a.js", "try { g = 1; } catch (e) {}\nconsole.log(f);\nf();\n"),  # the other name is set for the whole script
     ("a.js", "function k() {\n  { g = 1; }\n}\nlet f = 2;\nconsole.log(f);\n"),
+    ("a.py", "g = 1\nk = lambda x=(f := 2): x\nprint(g)\n"),  # a default is worked out around the lambda
+    ("a.py", "g = 1\n\n\ndef k(x=(f := 2)):\n    return x\n\n\nprint(g)\n"),
 ])
 def test_a_name_set_without_a_declaration_is_taken(tmp_path, name, text):
     path = tmp_path / name
@@ -557,3 +559,12 @@ def test_no_such_note_where_the_read_is_of_something_else(tmp_path, name, text):
     notes: list[str] = []
     do_rename_ast(str(path), "f", "g", notes=notes)
     assert not any("is read as a member" in note for note in notes), notes
+
+
+@pytest.mark.parametrize("inner", ["def f():\n        pass", "class f:\n        pass", "import f"])
+def test_nonlocal_finds_a_name_that_a_definition_or_an_import_binds(tmp_path, inner):
+    text = f"def a():\n    {inner}\n    def b():\n        nonlocal f\n        f = 2\n        g = 3\n    b()\n    return f\n"
+    path = tmp_path / "a.py"
+    path.write_text(text)
+    with pytest.raises(RenameAnalysisError, match="'g' is declared at line"):
+        do_rename_ast(str(path), "f", "g")
