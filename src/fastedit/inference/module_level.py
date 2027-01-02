@@ -100,6 +100,11 @@ _JS_LOCAL_FIELDS = {"arrow_function": "parameter", "catch_clause": "parameter", 
 _JS_NOT_READ = frozenset({"export_clause", "type_annotation", "type_alias_declaration", "interface_declaration", "type_arguments"})
 _JS_NAMES = frozenset({"identifier", "shorthand_property_identifier"})
 _JS_BOUND = frozenset({"identifier", "type_identifier", "shorthand_property_identifier_pattern"})
+# The field that holds the default value, per node that can have one.
+_JS_DEFAULTS = {
+    "assignment_pattern": "right", "object_assignment_pattern": "right",
+    "required_parameter": "value", "optional_parameter": "value",
+}
 
 
 def _js_statements(text: str, path: Path) -> list[_Statement]:
@@ -110,7 +115,9 @@ def _js_statements(text: str, path: Path) -> list[_Statement]:
     def bound(node) -> set[str]:
         if node.type in _JS_BOUND:
             return {node.text.decode()}
-        return {name for child in node.named_children for name in bound(child)}
+        # The default of a parameter or of a pattern is read, not bound.
+        default = node.child_by_field_name(_JS_DEFAULTS.get(node.type, ""))
+        return {name for child in node.named_children if child != default for name in bound(child)}
 
     statements, above, end = [], None, -1
     for top in root.named_children:
@@ -287,7 +294,14 @@ def _remove_from_all(text: str, name: str, value: ast.List | ast.Tuple) -> str |
             at = next((i for i, e in enumerate(value.elts) if e.value == name), None)
             if at is None:
                 return text
-            text = _without_element(text, value, at)
+            if was_tuple and len(value.elts) == 1:  # `"f",` without its one name is no expression: the empty tuple
+                body = text.removeprefix("\ufeff")
+                lines = split_lines_keepends(body)
+                data = body.encode()
+                start, end = _offset(lines, value.lineno, value.col_offset), _offset(lines, value.end_lineno, value.end_col_offset)
+                text = text[: len(text) - len(body)] + (data[:start] + b"()" + data[end:]).decode()
+            else:
+                text = _without_element(text, value, at)
             left = _all_statements(_python_tree(text))[0].value
             if was_tuple and isinstance(left, ast.Constant):  # one name in brackets is no tuple without a comma
                 body = text.removeprefix("\ufeff")

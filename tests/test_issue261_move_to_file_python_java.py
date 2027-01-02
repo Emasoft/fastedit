@@ -157,7 +157,8 @@ def test_a_move_without_a_right_place_is_refused_with_the_line(tmp_path, moved, 
     ("export function f() {\n  return 1;\n}\n", "export const y = f();\n", False),  # a declaration is hoisted
     ("export const f = () => 1;\n", "export function g() {\n  return f();\n}\n", False),
     ("export const f = () => 1;\n", "/*\n  Title\n\n  More.\n*/\nexport const y = f();\n", True),  # not into it
-], ids=["const", "class", "through a function", "function declaration", "used later", "below a comment"])
+    ("export const f = () => 1;\n", "function g(x = f()) {\n  return x;\n}\nexport const y = g();\n", True),
+], ids=["const", "class", "through a function", "function declaration", "used later", "below a comment", "in a default"])
 def test_javascript_loads_after_the_move(tmp_path, moved, use, first):
     files = {"package.json": '{"type": "module"}', "a.js": moved + "export const keep = 2;\n",
              "b.js": 'import { f } from "./a.js";\n\n' + use}
@@ -179,7 +180,9 @@ def test_javascript_loads_after_the_move(tmp_path, moved, use, first):
     ('__all__ = ("f", "keep")\n', '__all__ = ("keep",)\n'),
     ('__all__ = "keep", "f"\n', '__all__ = "keep",\n'),
     ('__all__: list[str] = ["f"]\n', "__all__: list[str] = []\n"),
-], ids=["first", "last", "own line", "two on a line", "tuple", "no parentheses", "only"])
+    ('__all__ = "f",\n', "__all__ = ()\n"),
+    ('__all__ = ("f",)\n', "__all__ = ()\n"),
+], ids=["first", "last", "own line", "two on a line", "tuple", "no parentheses", "only", "only, no parentheses", "only, tuple"])
 def test_the_name_leaves_all(tmp_path, before, after):
     folder, run = _move(
         tmp_path, {"pkg/a.py": before + "\n\n" + A, "pkg/b.py": "x = 1\n"}, "pkg/a.py", "pkg/b.py", "f")

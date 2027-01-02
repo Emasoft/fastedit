@@ -114,6 +114,7 @@ _PY_EXTS = frozenset({".py", ".pyi", ".pyw"})
 _TS_EXTS = frozenset({".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts"})
 # The endings of an import path that stand for a TS file, by the ending of that file (TS ES modules).
 _TS_STAND_INS = {".ts": (".js",), ".tsx": (".js", ".jsx"), ".mts": (".mjs",), ".cts": (".cjs",)}
+_TS_BUILT = frozenset(ending for endings in _TS_STAND_INS.values() for ending in endings)
 # A file that no import finds when its path has no ending (issue #265).
 _ENDING_IS_NEEDED = frozenset({".mjs", ".cjs", ".mts", ".cts"})
 _JAVA_EXTS = frozenset({".java"})
@@ -712,7 +713,8 @@ def _ts_specifier_like(new_specifier: str, old_specifier: str, target_suffix: st
             return new_specifier
         ending = stand_ins[0] if stand_ins else target_suffix
     if target_suffix and ending not in stand_ins:
-        ending = stand_ins[0] if stand_ins and ending == ".jsx" else target_suffix
+        # An ending of a built file, as `.js` for a `.ts` file, becomes that of the built target; one of a source file is the target's own.
+        ending = stand_ins[0] if stand_ins and ending in _TS_BUILT else target_suffix
     return new_specifier + ending
 
 

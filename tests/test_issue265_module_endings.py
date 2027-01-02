@@ -29,6 +29,9 @@ def _move(root, files, source, target):
     ("a.mts", "b.mts", "i.mts", "./a.mts", "./b.mts"),
     ("a.ts", "b.mts", "i.ts", "./a", "./b.mjs"),  # without an ending the new file would not be found
     ("a.js", "b.mjs", "i.js", "./a", "./b.mjs"),
+    ("a.ts", "b.mts", "i.ts", "./a.js", "./b.mjs"),  # the ending of the file that is built, not of the source
+    ("a.ts", "b.cts", "i.ts", "./a.js", "./b.cjs"),
+    ("a.mts", "b.ts", "i.ts", "./a.mjs", "./b.js"),
 ])
 def test_an_import_is_rewritten(tmp_path, source, target, caller, old, new):
     line = "import {{ f }} from \"{}\";\nf();\n"
