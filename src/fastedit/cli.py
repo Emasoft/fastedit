@@ -4567,8 +4567,8 @@ def _run_command():
     after_group.add_argument(
         "--after-imports", dest="after_imports", action="store_true",
         help="Insert the snippet directly after the file's import block "
-             "(equivalent to --after imports). The imports have to stand at the top level of the file. "
-             "For C, C++, C#, CSS, Go, Java, JavaScript, Julia, Kotlin, Perl, PHP, Python, Ruby, Rust, Scala, Swift and TypeScript",
+             "(equivalent to --after imports). The imports have to stand at the top level of the file, not inside of the include guard of a header. "
+             "For C, C++, C#, CSS, Go, Java, JavaScript, Julia, Kotlin, Perl, PHP, Python, Ruby, Rust, Scala, Swift and TypeScript; Julia, Perl and Scala need the all-grammars extra",
     )
     edit_p.add_argument(
         "--replace", default=None, type=_symbol_name, help="Replace this symbol with the snippet (NAME@top: the NAME that is no member)",

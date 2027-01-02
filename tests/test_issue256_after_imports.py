@@ -4,7 +4,7 @@ import json
 import pytest
 
 from fastedit import cli
-from fastedit.data_gen.ast_analyzer import canonical_language_name
+from fastedit.data_gen.ast_analyzer import canonical_language_name, detect_language
 from fastedit.inference.ast_utils import (
     _IMPORT_CALLS,
     _IMPORT_STATEMENTS,
@@ -56,6 +56,8 @@ def run(tmp_path, monkeypatch, capsys):
 @pytest.mark.parametrize("language", FILES)
 def test_the_new_line_goes_below_the_imports(run, language, line_end):
     name, imports, rest = FILES[language]
+    if detect_language(name) is None:
+        pytest.skip("needs the all-grammars extra")
     source, new = (imports + rest).replace("\n", line_end), SNIPPETS[language]
     expected = f"{imports}\n{new}\n{rest}".replace("\n", line_end)
     assert run(name, source, "edit", "--after-imports", "--snippet", new)[:2] == (0, expected)
@@ -77,7 +79,7 @@ def test_without_imports_at_the_top_level_nothing_is_written(run, name, source):
 
 @pytest.mark.parametrize(("name", "imports", "rest"), [
     ("a.rs", "const A: u8 = 1;\nuse a::b;\n", "\nfn a() {}\n\nuse c::d;\n"),
-    ("a.pl", "package A;\nuse strict;\n", "\nsub a { 1 }\n"),
+    ("a.rs", "mod z;\nuse a::b;\n", "\nfn a() {}\n"),
     ("a.cs", "namespace A;\n\nusing System;\n", "\nclass B {}\n"),
 ])
 def test_the_first_run_of_imports_counts(run, name, imports, rest):
@@ -103,5 +105,5 @@ def test_the_help_names_the_languages(run, capsys, monkeypatch):
     monkeypatch.setattr("sys.argv", ["fastedit", "edit", "--help"])
     with pytest.raises(SystemExit):
         cli.main()
-    text = " ".join(capsys.readouterr().out.split()).split("top level of the file. For ")[1].split(" and TypeScript")[0]
+    text = " ".join(capsys.readouterr().out.split()).split("include guard of a header. For ")[1].split(" and TypeScript")[0]
     assert {*text.split(", ")} == {*(known.get(language, language.capitalize()) for language in languages), "JavaScript", "Python"}

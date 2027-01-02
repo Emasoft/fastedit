@@ -2304,7 +2304,7 @@ def _find_symbol(name: str, ast_nodes: list[ASTNode], *, goes_away: bool = False
 
     The name of a type means its definition, not an ``impl`` or ``extension``
     that adds to it (issue #255). With *goes_away* it stays ambiguous: a
-    delete or a move of the definition alone would leave those without it.
+    delete, a move or a planned rename is about all of them.
 
     Returns None when nothing matches — callers keep their existing
     not-found refusal behaviour.

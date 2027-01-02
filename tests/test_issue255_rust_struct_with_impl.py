@@ -1,7 +1,11 @@
 """Issue 255: the name of a type means its definition, also when an `impl` or an `extension` adds to it."""
+from pathlib import Path
+
 import pytest
 
+from fastedit.batch_refactor import BatchRenameError, plan_symbol_rename
 from fastedit.inference.chunked_merge import chunked_merge
+from fastedit.inference.move_to_file import move_to_file
 from fastedit.inference.symbols import delete_symbol, move_symbol
 
 RUST = "struct P;\n\nimpl P {\n    fn a() {}\n}\n\nimpl Clone for P {\n    fn clone(&self) -> Self { P }\n}\n"
@@ -30,9 +34,15 @@ def test_two_definitions_stay_ambiguous():
         chunked_merge(source, "struct P(u8);\n", "p.rs", _no_model, language="rust", replace="P")
 
 
-@pytest.mark.parametrize("command", [lambda path: delete_symbol(path, "P"), lambda path: move_symbol(path, "P", "Q")])
+@pytest.mark.parametrize("command", [
+    lambda path: delete_symbol(path, "P"),
+    lambda path: move_symbol(path, "P", "Q"),
+    lambda path: move_to_file("P", path, path.replace("p.rs", "q.rs"), None, project_root=Path(path).parent),
+    lambda path: plan_symbol_rename(Path(path).parent, path, "P", "R"),
+])
 def test_the_definition_does_not_leave_its_impl_alone(tmp_path, command):
     path = tmp_path / "p.rs"
     path.write_text(RUST + "\nstruct Q;\n")
-    with pytest.raises(ValueError, match="ambiguous"):
+    (tmp_path / "q.rs").write_text("struct R;\n")
+    with pytest.raises((ValueError, BatchRenameError), match="ambiguous"):
         command(str(path))
