@@ -1,10 +1,10 @@
 ---
 trdd-id: Z2E1AR8H
 title: Issue 254 move-to-file says nothing about a TypeScript re-export of the moved function
-column: todo
+column: dev
 status: tasked
 created: 2027-01-02T00:38:05+0100
-updated: 2027-01-02T00:38:24+0100
+updated: 2027-01-02T02:37:41+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix
@@ -22,6 +22,7 @@ approval-datetime: 2027-01-02T00:38:05+0100
 ## Approval log
 
 - 2027-01-02T00:38:05+0100 — MANDATE issued by main-agent@fastedit (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
+- 2027-01-02T02:37:41+0100 — column → dev by main-agent@fastedit.
 
 ## Goal
 

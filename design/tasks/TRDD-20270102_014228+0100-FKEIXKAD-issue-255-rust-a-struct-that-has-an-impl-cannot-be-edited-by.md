@@ -1,10 +1,10 @@
 ---
 trdd-id: FKEIXKAD
 title: Issue 255 Rust a struct that has an impl cannot be edited by its name
-column: todo
+column: testing
 status: tasked
 created: 2027-01-02T01:42:28+0100
-updated: 2027-01-02T01:44:24+0100
+updated: 2027-01-02T02:37:23+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix
@@ -22,6 +22,7 @@ approval-datetime: 2027-01-02T01:42:28+0100
 ## Approval log
 
 - 2027-01-02T01:42:28+0100 — MANDATE issued by main-agent@fastedit (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
+- 2027-01-02T02:37:23+0100 — column → testing by main-agent@fastedit.
 
 ## Goal
 
