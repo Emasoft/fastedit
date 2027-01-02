@@ -182,7 +182,9 @@ def test_javascript_loads_after_the_move(tmp_path, moved, use, first):
     ('__all__: list[str] = ["f"]\n', "__all__: list[str] = []\n"),
     ('__all__ = "f",\n', "__all__ = ()\n"),
     ('__all__ = ("f",)\n', "__all__ = ()\n"),
-], ids=["first", "last", "own line", "two on a line", "tuple", "no parentheses", "only", "only, no parentheses", "only, tuple"])
+    ('__all__ = (\n    # the names\n    "f",\n)\n', "__all__ = (\n    # the names\n)\n"),
+], ids=["first", "last", "own line", "two on a line", "tuple", "no parentheses", "only", "only, no parentheses", "only, tuple",
+        "only, tuple with a comment"])
 def test_the_name_leaves_all(tmp_path, before, after):
     folder, run = _move(
         tmp_path, {"pkg/a.py": before + "\n\n" + A, "pkg/b.py": "x = 1\n"}, "pkg/a.py", "pkg/b.py", "f")
@@ -272,6 +274,22 @@ def test_a_call_or_a_decorator_is_one(tmp_path, use):
     folder, run = _move(tmp_path, {"pkg/a.py": source, "pkg/b.py": target}, "pkg/a.py", "pkg/b.py", "f")
     assert run.returncode != 0 and "LIMIT" in run.stderr
     assert (folder / "pkg/b.py").read_text() == target
+
+
+@pytest.mark.parametrize(("ending", "use"), [
+    (".js", "function g(x = f()) {\n  return x;\n}\nexport const y = g();\n"),
+    (".js", "function g({ x = f() } = {}) {\n  return x;\n}\nexport const y = g();\n"),
+    (".ts", "function g(x: number = f()): number {\n  return x;\n}\nexport const y = g();\n"),
+    (".ts", "function g(a: number, x?: number, z = f()): number {\n  return z;\n}\nexport const y = g(1);\n"),
+], ids=["js", "js pattern", "ts typed", "ts optional before"])
+def test_a_call_in_the_default_of_a_parameter_is_a_use_at_load_time(tmp_path, ending, use):
+    # The name that a default reads is no parameter: counted as one, the moved constant went below the call.
+    moved = "export const f = () => 1;\n"
+    files = {"package.json": "{}", f"a{ending}": moved + "export const keep = 2;\n", f"b{ending}": 'import { f } from "./a";\n\n' + use}
+    folder, run = _move(tmp_path, files, f"a{ending}", f"b{ending}", "f")
+    assert run.returncode == 0, run.stderr
+    text = (folder / f"b{ending}").read_text()
+    assert text.index(moved) < text.index("export const y")
 
 
 def test_a_typescript_definition_that_needs_a_later_abstract_class_is_refused(tmp_path):

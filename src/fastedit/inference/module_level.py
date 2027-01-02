@@ -294,11 +294,12 @@ def _remove_from_all(text: str, name: str, value: ast.List | ast.Tuple) -> str |
             at = next((i for i, e in enumerate(value.elts) if e.value == name), None)
             if at is None:
                 return text
-            if was_tuple and len(value.elts) == 1:  # `"f",` without its one name is no expression: the empty tuple
-                body = text.removeprefix("\ufeff")
-                lines = split_lines_keepends(body)
-                data = body.encode()
-                start, end = _offset(lines, value.lineno, value.col_offset), _offset(lines, value.end_lineno, value.end_col_offset)
+            body = text.removeprefix("\ufeff")
+            lines = split_lines_keepends(body)
+            data = body.encode()
+            start, end = _offset(lines, value.lineno, value.col_offset), _offset(lines, value.end_lineno, value.end_col_offset)
+            if was_tuple and len(value.elts) == 1 and not data.startswith(b"(", start):
+                # `"f",` without its one name is no expression: the empty tuple. Inside brackets the name is cut out as anywhere.
                 text = text[: len(text) - len(body)] + (data[:start] + b"()" + data[end:]).decode()
             else:
                 text = _without_element(text, value, at)
