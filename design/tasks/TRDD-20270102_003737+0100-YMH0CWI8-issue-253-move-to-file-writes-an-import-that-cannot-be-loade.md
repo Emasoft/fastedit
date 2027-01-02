@@ -4,7 +4,7 @@ title: Issue 253 move-to-file writes an import that cannot be loaded in a folder
 column: dev
 status: tasked
 created: 2027-01-02T00:37:37+0100
-updated: 2027-01-02T02:37:39+0100
+updated: 2027-01-02T02:53:29+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix
@@ -33,3 +33,7 @@ Issue https://github.com/Emasoft/fastedit/issues/253. What it expects holds, and
 - [ ] The new tests pass, and they fail on the code before
 - [ ] The full suite passes on the commit that is merged
 - [ ] The commit is on main
+
+## Design
+
+Decided on 2027-01-02, before the merge of the agent's fix: without a project marker only the folder above the outermost package is searched. The draft searched the whole current folder, which can hold other projects, and would change their imports.

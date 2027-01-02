@@ -4,7 +4,7 @@ title: Issue 255 Rust a struct that has an impl cannot be edited by its name
 column: testing
 status: tasked
 created: 2027-01-02T01:42:28+0100
-updated: 2027-01-02T02:48:19+0100
+updated: 2027-01-02T02:54:42+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix
@@ -15,7 +15,7 @@ mandated-by: none
 approved: true
 approval-judge: main-agent@fastedit
 approval-datetime: 2027-01-02T01:42:28+0100
-implementation-commits: [6c8629e]
+implementation-commits: [6c8629e, 413015b]
 ---
 
 # Issue 255 Rust a struct that has an impl cannot be edited by its name
@@ -36,3 +36,4 @@ Issue https://github.com/Emasoft/fastedit/issues/255. The name of a Rust type me
 ## Result
 
 6c8629e: when one definition competes only with an impl or extension of the type, the name means the definition. Delete, move and move-to-file still refuse it, because the impl would stay without its type.
+413015b: a planned batch rename refuses the name too, as before; 6c8629e had changed that by mistake. A test holds delete, move, move-to-file and the planned rename.

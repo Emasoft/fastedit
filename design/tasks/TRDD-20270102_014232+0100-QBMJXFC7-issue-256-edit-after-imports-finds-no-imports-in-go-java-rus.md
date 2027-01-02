@@ -4,7 +4,7 @@ title: Issue 256 edit after-imports finds no imports in Go, Java, Rust, Ruby and
 column: testing
 status: tasked
 created: 2027-01-02T01:42:32+0100
-updated: 2027-01-02T02:48:20+0100
+updated: 2027-01-02T02:54:43+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix
@@ -15,7 +15,7 @@ mandated-by: none
 approved: true
 approval-judge: main-agent@fastedit
 approval-datetime: 2027-01-02T01:42:32+0100
-implementation-commits: [6c8629e]
+implementation-commits: [6c8629e, 413015b]
 ---
 
 # Issue 256 edit after-imports finds no imports in Go, Java, Rust, Ruby and others
