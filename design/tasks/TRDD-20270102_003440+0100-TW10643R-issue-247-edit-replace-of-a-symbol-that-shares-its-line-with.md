@@ -4,7 +4,7 @@ title: Issue 247 edit --replace of a symbol that shares its line with other code
 column: dev
 status: tasked
 created: 2027-01-02T00:34:40+0100
-updated: 2027-01-02T05:12:09+0100
+updated: 2027-01-02T05:24:30+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix
@@ -41,3 +41,4 @@ Corrected: there are three kinds of false alarm, not two. All 730 flagged C and 
 Also before the merge: find_import_block returns no span, so the check skips the imports of Java, Go and the other languages that it serves; give it the span of the first and last import. Known limit of the fix: Swift 'let q = 1, r = 2' loses r with exit code 0, as before.
 Supersedes the rule in the entry above about ERROR nodes: that was too wide, a delete took real code beside a symbol again in three of four files with a syntax error. The rule that goes in covers only a declaration in front that the grammar had to end itself (a missing semicolon behind an unknown macro). All ten parts, 51,846 symbols, flagged on the first draft, after the repairs of the second agent, and with the final code: C++ 129, 101, 41; C 730, 730, 684; Ruby 22, 4, 0; JavaScript 210, Java 37 and TypeScript 10 unchanged; none in Python, Rust, Go, Swift, Lua, PHP and TSX. 667 of the 684 in C are in files that end in .h, and 679 in files that the grammar cannot read. The 210 in JavaScript were not read one by one.
 The second agent's final version and the corrections of the main agent are merged. Scan of that code on the same 51,846 symbols: one new flag, right (Go 'var a, b, c'), nine refusals of --after less, all needless ones. It stays a limit that a partial --replace or one with a keep-marker is refused when the first line of the symbol holds real other code, as in 'class C { int a() {'; the code before applied it.
+Corrected: not all nine refusals of --after that fell away with the second agent's version were needless. Five were right: the code goes on in the next line, as in a class head before its brace or 'sizeof(a) <='. Two rules bring that back: refuse when the statement goes on below, and when the grammar could not read the code behind and the line does not end with ; or }. Scan of the final code: 16 new refusals, read with the line below each, 12 right and 4 at '} // namespace x'. On main --after writes between a class head and its brace there.
