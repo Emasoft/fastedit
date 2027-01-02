@@ -182,9 +182,10 @@ def test_javascript_loads_after_the_move(tmp_path, moved, use, first):
     ('__all__: list[str] = ["f"]\n', "__all__: list[str] = []\n"),
     ('__all__ = "f",\n', "__all__ = ()\n"),
     ('__all__ = ("f",)\n', "__all__ = ()\n"),
+    ('__all__ = ("f"),\n', "__all__ = ()\n"),
     ('__all__ = (\n    # the names\n    "f",\n)\n', "__all__ = (\n    # the names\n)\n"),
 ], ids=["first", "last", "own line", "two on a line", "tuple", "no parentheses", "only", "only, no parentheses", "only, tuple",
-        "only, tuple with a comment"])
+        "only, a name in brackets", "only, tuple with a comment"])
 def test_the_name_leaves_all(tmp_path, before, after):
     folder, run = _move(
         tmp_path, {"pkg/a.py": before + "\n\n" + A, "pkg/b.py": "x = 1\n"}, "pkg/a.py", "pkg/b.py", "f")

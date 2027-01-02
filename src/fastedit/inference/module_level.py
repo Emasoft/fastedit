@@ -103,7 +103,7 @@ _JS_BOUND = frozenset({"identifier", "type_identifier", "shorthand_property_iden
 # The field that holds the default value, per node that can have one.
 _JS_DEFAULTS = {
     "assignment_pattern": "right", "object_assignment_pattern": "right",
-    "required_parameter": "value", "optional_parameter": "value",
+    "required_parameter": "value",
 }
 
 
@@ -298,8 +298,10 @@ def _remove_from_all(text: str, name: str, value: ast.List | ast.Tuple) -> str |
             lines = split_lines_keepends(body)
             data = body.encode()
             start, end = _offset(lines, value.lineno, value.col_offset), _offset(lines, value.end_lineno, value.end_col_offset)
-            if was_tuple and len(value.elts) == 1 and not data.startswith(b"(", start):
-                # `"f",` without its one name is no expression: the empty tuple. Inside brackets the name is cut out as anywhere.
+            in_brackets = data.startswith(b"(", start) and data.endswith(b")", start, end)
+            if was_tuple and len(value.elts) == 1 and not in_brackets:
+                # `"f",` or `("f"),` without its one name is no expression: the empty tuple. Inside the brackets of the
+                # tuple itself the name is cut out as anywhere.
                 text = text[: len(text) - len(body)] + (data[:start] + b"()" + data[end:]).decode()
             else:
                 text = _without_element(text, value, at)
