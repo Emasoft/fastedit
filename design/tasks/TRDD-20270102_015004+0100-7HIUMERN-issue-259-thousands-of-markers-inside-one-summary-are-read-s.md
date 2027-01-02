@@ -1,10 +1,10 @@
 ---
 trdd-id: 7HIUMERN
 title: Issue 259 thousands of markers inside one summary are read slowly
-column: dev
+column: testing
 status: tasked
 created: 2027-01-02T01:50:04+0100
-updated: 2027-01-02T02:00:18+0100
+updated: 2027-01-02T02:04:31+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix
@@ -23,6 +23,7 @@ implementation-commits: [a94ae31]
 ## Approval log
 
 - 2027-01-02T01:50:04+0100 — MANDATE issued by main-agent@fastedit (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
+- 2027-01-02T02:04:31+0100 — column → testing by main-agent@fastedit.
 
 ## Goal
 
