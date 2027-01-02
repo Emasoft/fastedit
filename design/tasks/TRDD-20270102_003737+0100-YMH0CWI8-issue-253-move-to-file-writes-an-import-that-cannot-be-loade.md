@@ -1,10 +1,10 @@
 ---
 trdd-id: YMH0CWI8
 title: Issue 253 move-to-file writes an import that cannot be loaded in a folder without .git or pyproject.toml
-column: dev
+column: testing
 status: tasked
 created: 2027-01-02T00:37:37+0100
-updated: 2027-01-02T02:53:29+0100
+updated: 2027-01-02T05:33:26+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix
@@ -15,6 +15,7 @@ mandated-by: none
 approved: true
 approval-judge: main-agent@fastedit
 approval-datetime: 2027-01-02T00:37:37+0100
+implementation-commits: [a6a601f]
 ---
 
 # Issue 253 move-to-file writes an import that cannot be loaded in a folder without .git or pyproject.toml
@@ -23,6 +24,7 @@ approval-datetime: 2027-01-02T00:37:37+0100
 
 - 2027-01-02T00:37:37+0100 — MANDATE issued by main-agent@fastedit (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
 - 2027-01-02T02:37:39+0100 — column → dev by main-agent@fastedit.
+- 2027-01-02T05:33:19+0100 — column → testing by main-agent@fastedit.
 
 ## Goal
 
