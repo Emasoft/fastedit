@@ -5513,7 +5513,7 @@ def chunked_merge(
         )
         anchor_node = _resolve_symbol(after, ast_nodes)
         if anchor_node is None and after == _IMPORTS_SYMBOL_NAME:
-            anchor_node = find_import_block(original_code, language, ast_nodes)
+            anchor_node = find_import_block(original_code, language)
             if anchor_node is None:
                 raise ValueError(
                     f"{symbol_not_found(after, file_path, ast_nodes)} Imports are looked for at the top level of the file, "

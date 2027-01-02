@@ -82,6 +82,8 @@ def test_without_imports_at_the_top_level_nothing_is_written(run, name, source):
     ("a.rs", "mod z;\nuse a::b;\n", "\nfn a() {}\n"),
     ("a.pl", "package A;\nuse strict;\n", "\nsub a { 1 }\n"),
     ("a.cs", "namespace A;\n\nusing System;\n", "\nclass B {}\n"),
+    ("a.rb", 'require "a"\n# for the start\nrequire "b"\n', 'start_the_app\nrequire "c"\n\nclass A\nend\n'),
+    ("a.c", "#include <a.h>\n", "#define X 1\n#include <b.h>\n\nint a(void) { return X; }\n"),
 ])
 def test_the_first_run_of_imports_counts(run, name, imports, rest):
     if detect_language(name) is None:

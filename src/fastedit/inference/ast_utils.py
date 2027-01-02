@@ -932,27 +932,29 @@ _IMPORT_CALLS: dict[str, frozenset[str]] = {
 }
 
 
-def find_import_block(source: str, language: str | None, ast_nodes: list[ASTNode]) -> ASTNode | None:
-    """The first imports at the top level of *source*, up to the next definition, as one symbol; None when there are none."""
+def find_import_block(source: str, language: str | None) -> ASTNode | None:
+    """The first run of imports at the top level of *source* as one symbol; None when there are none.
+
+    It ends at the first statement that is none: a new import below that could come too late for it.
+    """
     from ..data_gen.ast_analyzer import canonical_language_name, parse_code
 
     language = canonical_language_name(language) if language else ""
     statements, calls = _IMPORT_STATEMENTS.get(language, frozenset()), _IMPORT_CALLS.get(language, frozenset())
     if not statements and not calls:
         return None
-    found = [
-        node for node in parse_code(source, language).root_node.children
-        if node.type in statements or node.type == "call" and node.children[0].text.decode() in calls
-    ]
+    found = []
+    for node in parse_code(source, language).root_node.named_children:
+        if node.type in statements or node.type == "call" and node.children[0].text.decode() in calls:
+            found.append(node)
+        elif found and "comment" not in node.type:
+            break
     if not found:
         return None
-    first = found[0].start_point[0] + 1
-    definition = min((node.line_start for node in ast_nodes if node.line_start > first), default=None)
-    found = [node for node in found if definition is None or node.start_point[0] + 1 < definition]
     row, column = found[-1].end_point  # an `#include` ends at the start of the next line
     return ASTNode(
         name=_IMPORTS_SYMBOL_NAME, kind=_IMPORTS_SYMBOL_KIND,
-        line_start=first, line_end=row + (column > 0), signature="",
+        line_start=found[0].start_point[0] + 1, line_end=row + (column > 0), signature="",
     )
 
 
@@ -2313,7 +2315,8 @@ def _find_symbol(name: str, ast_nodes: list[ASTNode], *, goes_away: bool = False
     if len(matches) > 1 and not goes_away:
         adding = frozenset().union(*_WORDS_THAT_EXTEND_A_TYPE.values())
         defining = [node for node in matches if node.word not in adding]
-        if len(defining) == 1:
+        # `extension Date` beside a `Date` inside of another type is about a type that this file does not define.
+        if len(defining) == 1 and len({_path_of(node, ast_nodes) for node in matches}) == 1:
             return defining[0]
     if len(matches) > 1:
         raise _ambiguity(name, matches, ast_nodes)

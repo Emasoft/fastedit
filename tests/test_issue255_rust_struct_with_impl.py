@@ -28,10 +28,14 @@ def test_the_name_is_the_definition(name, source, old, new):
     assert added.merged_code == source.replace(old, old + "\nstruct Q {}\n", 1)
 
 
-def test_two_definitions_stay_ambiguous():
-    source = "mod a {\n    struct P;\n}\n\nmod b {\n    struct P;\n}\n\nimpl a::P {}\n"
+@pytest.mark.parametrize(("language", "source"), [
+    ("rust", "mod a {\n    struct P;\n}\n\nmod b {\n    struct P;\n}\n\nimpl a::P {}\n"),
+    ("rust", "use x::P;\n\nmod a {\n    struct P;\n}\n\nimpl P {}\n"),
+    ("swift", "struct Outer {\n    struct P {}\n}\n\nextension P {\n    func b() {}\n}\n"),
+])
+def test_another_type_of_that_name_stays_ambiguous(language, source):
     with pytest.raises(ValueError, match="ambiguous"):
-        chunked_merge(source, "struct P(u8);\n", "p.rs", _no_model, language="rust", replace="P")
+        chunked_merge(source, "struct P { }\n", "p", _no_model, language=language, replace="P")
 
 
 @pytest.mark.parametrize("command", [
