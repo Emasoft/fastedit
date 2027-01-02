@@ -160,6 +160,10 @@ _BLOCKS = {
     "rust": ("block", "for_expression", "match_arm"),
 }
 _MEMBER_OF = (b".", b"->", b"::")
+# Names of a member, of a key or of a label, and the inside of a text or comment. No scope is searched for them.
+_NEVER_LOOKED_UP = re.compile(
+    r"^(property_identifier|field_identifier|statement_identifier|label_name)$|symbol|string|str_text|content|comment|text$|regex|heredoc"
+)
 
 
 class _File:
@@ -173,6 +177,7 @@ class _File:
         self.tree = parse_code(self.text, language)
         self._fields: dict[int, dict[int, str | None]] = {}
         self._named: dict[tuple[int, str], object] = {}
+        self._parts: dict | None = None
 
     def at(self, place: int, name: str):
         """The smallest node around *name* at the byte *place*."""
@@ -246,6 +251,12 @@ class _File:
         return fields.get(node.id)
 
     def declares(self, leaf) -> bool:
+        above = leaf.parent
+        if (
+            above.type.endswith("_specifier") and above.child_by_field_name("body") is None
+            and above.parent is not None and self.field_of(above, above.parent) == "type"
+        ):
+            return False  # `struct a b;` in C is a use of the type `a`
         node = leaf
         while node.parent is not None:
             above = node.parent
@@ -351,7 +362,7 @@ class _File:
     def scope(self, leaf) -> tuple:
         """Where the name *leaf* is declared. Two declarations with equal answers stand side by side."""
         # PHP and Bash keep variables apart from functions. The one that `read b` fills is a word of a command.
-        variable = "variable_name" in (leaf.type, leaf.parent.type) or (leaf.type, leaf.parent.type) == ("word", "command")
+        variable = self.is_variable(leaf) or (leaf.type, leaf.parent.type) == ("word", "command")
         if self.is_own_attribute(leaf, leaf.parent):  # set in a method, but a member of the class
             node = leaf.parent
             while node is not None and self.holds_names(node) != "class":
@@ -378,6 +389,102 @@ class _File:
             node = node.parent
         return variable, "top"
 
+    def is_variable(self, leaf) -> bool:
+        """Whether *leaf* has the sign of a variable in PHP or Bash, which keep variables apart from functions."""
+        return "variable_name" in (leaf.type, leaf.parent.type)
+
+    def body_of(self, holder):
+        """The part of a class that its members stand in, without its name, its parameters and its bases."""
+        named = reversed(holder.named_children)
+        body = holder.child_by_field_name("body") or next((c for c in named if c.type.endswith(("body", "declaration_list"))), None)
+        return body or holder
+
+    def class_key(self, holder) -> tuple:
+        """The name of the class *holder* and that of the class around it: equal for two parts of one class."""
+        above = holder.parent
+        while above is not None and self.holds_names(above) != "class":
+            above = above.parent
+        return self.scope_name(holder) or holder.start_byte, above and self.scope_name(above)
+
+    def class_parts(self) -> dict:
+        """For each class the ranges where a bare name finds its members: an extension of it counts as well."""
+        if self._parts is None:
+            self._parts, waiting = {}, [self.tree.root_node]
+            while waiting:
+                node = waiting.pop()
+                waiting.extend(node.named_children)
+                if self.holds_names(node) == "class":
+                    body = self.body_of(node)
+                    self._parts.setdefault(self.class_key(node), []).append((body.start_byte, body.end_byte))
+                elif self.language == "cpp" and node.type == "function_definition":  # `void A::f() {}` stands in A
+                    named = node.child_by_field_name("declarator")
+                    while named is not None and named.type != "qualified_identifier":
+                        # The declarator of `int& A::f()` has no field for the one inside of it.
+                        inside = [c for c in named.named_children if c.type.endswith(("declarator", "qualified_identifier"))]
+                        named = named.child_by_field_name("declarator") or next(iter(inside), None)
+                    owner = named and named.child_by_field_name("scope")
+                    if owner:
+                        around = self.class_around(owner)
+                        key = re.sub(r"<.*", "", owner.text.decode("utf-8", errors="replace")), around and self.scope_name(around)
+                        self._parts.setdefault(key, []).append((owner.end_byte, node.end_byte))
+        return self._parts
+
+    def extents(self, leaf, scope: tuple) -> list[tuple[bool, int, int]]:
+        """Where a bare use finds the name *leaf* with this *scope*. Nowhere when only a member access does."""
+        if scope[1] == "top":
+            return [(scope[0], 0, len(self.data) + 1)]
+        if scope[1] == "function":
+            return [(scope[0], scope[2], scope[3])]
+        if self.is_own_attribute(leaf, leaf.parent):
+            return []
+        holder = self.class_around(leaf)
+        if self.language == "python" and holder is not None:  # seen in the class, but not inside of its methods
+            found = []
+            for child in self.body_of(holder).named_children:
+                inner = child.child_by_field_name("definition") or child
+                end = self.body_of(inner).start_byte if self.holds_names(inner) else child.end_byte
+                found.append((child.start_byte, end))
+        elif self.language not in _FINDS_MEMBERS:
+            found = []
+        elif holder is None or self.scope_name(holder) not in (scope[2], None):  # `void A::f() {}` in C++
+            found = self.class_parts().get((re.sub(r"<.*", "", str(scope[2])), holder and self.scope_name(holder)), [])
+        elif self.language == "scala" or not self.body_of(holder).start_byte <= leaf.start_byte:
+            found = [(holder.start_byte, holder.end_byte)]  # a parameter of the class, or a class beside its object
+        else:
+            found = self.class_parts().get(self.class_key(holder), [])
+        return [(scope[0], start, end) for start, end in found]
+
+    def is_function(self, leaf) -> bool:
+        """Whether *leaf* is the name of a function."""
+        defined = self.definition(leaf)
+        return defined is not None and self.holds_names(defined) == "function"
+
+    def may_not_be_named_as(self, leaf, scope: tuple, name: str) -> bool:
+        """Whether *name* is the class around *leaf*, in a language that refuses such a member."""
+        if scope[1] != "class" or re.sub(r"<.*", "", str(scope[2])) != name or self.language not in ("cpp", "c_sharp", "java"):
+            return False
+        holder = self.class_around(leaf)
+        if holder is None:  # `void A::f() {}` in C++, where A can be a namespace too
+            holder = next((d for d in map(self.definition, self.leaves(name)) if d is not None), None)
+        if holder is not None and "namespace" in holder.type:
+            return False
+        return self.language != "java" or re.search(r"(class|record|interface|enum|type)_declaration$", leaf.parent.type) is not None
+
+    def is_bare_use(self, leaf) -> bool:
+        """Whether *leaf*, which declares nothing, is looked up in the scopes around it."""
+        place, above = leaf.start_byte, leaf.parent
+        holder = above.parent
+        if _NEVER_LOOKED_UP.search(leaf.type) or holder is not None and "scoped_property" in holder.type:  # `A::$b` in PHP
+            return False
+        if above.type == "macro_invocation":  # `a!()` in Rust, which keeps macros apart
+            return False
+        if self.language == "bash" and leaf.type == "word":  # text, unless it is the command itself
+            return above.type == "command_name"
+        if above.type == "literal_element" and holder.type == "keyed_element" and holder.named_child(0) == above:
+            kind = holder.parent.parent.child_by_field_name("type")  # Go: a field of `T{b: 1}`, but a key of `map[..]..{b: 1}`
+            return kind is not None and kind.type.endswith(("map_type", "array_type", "slice_type"))
+        return not self.is_member_access(place) and not self.is_named_argument(place, leaf.text.decode("utf-8", errors="replace"))
+
     def is_parameter(self, leaf) -> bool:
         node = leaf.parent
         while node is not None and not self.holds_names(node):
@@ -389,6 +496,8 @@ class _File:
     def is_member_access(self, place: int) -> bool:
         start = max(0, place - 80)
         before = self.data[start:place].rstrip()
+        if self.language == "cpp" and before.endswith(b"template"):  # `T::template a<int>`
+            before = before.removesuffix(b"template").rstrip()
         if not before.endswith(_MEMBER_OF) or before.endswith(b".."):  # `...a` spreads, `0..a` is a range
             return False
         # `->` names a member in C, C++ and PHP. Elsewhere a return type or a branch follows it.
@@ -405,6 +514,17 @@ class _File:
         if above is None or "argument" not in above.type or above.child(0) != node:
             return False
         return above.child(1) is not None and above.child(1).type in ("=", ":")
+
+
+def _reach(use: tuple[int, bool], extents: list[tuple[bool, int, int]]) -> float:
+    """How far around *use* a declaration with these *extents* stands, or infinity when the use does not find it."""
+    place, variable = use
+    return min((end - start for kind, start, end in extents if kind == variable and start <= place < end), default=float("inf"))
+
+
+def _nearest(use: tuple[int, bool], declarations: list) -> float:
+    """The smallest reach of *declarations*: a use finds the one that stands nearest."""
+    return min((_reach(use, extents) for extents in declarations), default=float("inf"))
 
 
 def _overloads(renamed: str, path: Path, language: str, name: str, rows: tuple[int, int]) -> bool:
@@ -491,6 +611,11 @@ class RenameCheck:
         path, starts = before.path, set(places)
         old = [(leaf, before.scope(leaf)) for leaf in before.declarations(self.old_name) if leaf.start_byte in starts]
         for leaf, scope in old:
+            if before.may_not_be_named_as(leaf, scope, self.new_name):
+                self._refuse(
+                    f"'{self.new_name}' is the class that holds '{self.old_name}' at line {leaf.start_point[0] + 1} of {path}, "
+                    f"and {before.language} gives no member the name of its class. Choose another name."
+                )
             place = f"{path}:{leaf.start_point[0] + 1}"
             if before.is_parameter(leaf):
                 self._owners.setdefault(("parameter", path, scope), place)
@@ -507,23 +632,25 @@ class RenameCheck:
             if kind:
                 row = before.data[:place].count(b"\n") + 1
                 self._written_as.setdefault(kind, f"{path}:{row}")
-            if kind != "member":
-                uses.append(place)
-        for other in before.declarations(self.new_name):
-            scope, row = before.scope(other), other.start_point[0]
+            if kind is None:
+                uses.append((place, before.is_variable(before.at(place, self.old_name))))
+        new = [(leaf, before.scope(leaf)) for leaf in before.declarations(self.new_name)]
+        old_extents = [before.extents(leaf, scope) for leaf, scope in old]
+        new_extents = [before.extents(leaf, scope) for leaf, scope in new]
+        for (other, scope), extent in zip(new, new_extents, strict=True):
+            row = other.start_point[0]
+            if old and before.may_not_be_named_as(other, scope, self.old_name):
+                self._refuse(
+                    f"'{self.new_name}' is a member of '{self.old_name}' at line {row + 1} of {path}, and {before.language} "
+                    f"gives no member the name of its class: '{self.old_name}' is the class that holds it. Choose another name."
+                )
             twins = [leaf for leaf, where in old if where == scope]
-            # A bare use of the old name would find this one, if it stands where that name can be seen from there.
-            holder = before.class_around(other) if before.language in _FINDS_MEMBERS else None
-            seen = [p for p in uses if not scope[0] and (
-                scope[1] == "top" or scope[1] == "function" and scope[2] <= p < scope[3]
-                or holder is not None and holder.start_byte <= p < holder.end_byte
-            )]
+            # A use of the old name would find this one, if it stands nearer than the renamed one.
+            seen = [use[0] for use in uses if _reach(use, extent) < _nearest(use, old_extents)]
             if not twins and not seen:
                 continue
-            if twins and before.definition(other) is not None and all(
-                before.definition(leaf) is not None
-                and _overloads(renamed, path, before.language, self.new_name, (leaf.start_point[0], row))
-                for leaf in twins
+            if twins and all(before.is_function(leaf) for leaf in (other, *twins)) and all(
+                _overloads(renamed, path, before.language, self.new_name, (leaf.start_point[0], row)) for leaf in twins
             ):
                 self._notes.append(
                     f"'{self.new_name}' is defined at line {row + 1} of {path} too: the two are now overloads of one name."
@@ -535,6 +662,20 @@ class RenameCheck:
                 f"'{self.new_name}' is declared at line {row + 1} of {path} already, {where}. "
                 "Rename that one first, or choose another name."
             )
+
+        # A use of the new name must not find the renamed one: `g = 1`, and in a function `f = 2` above `return g`.
+        taken = {leaf.start_byte for leaf, _scope in new}
+        for leaf in before.leaves(self.new_name):
+            if leaf.start_byte in taken or not before.is_bare_use(leaf):
+                continue
+            use = leaf.start_byte, before.is_variable(leaf)
+            now = _nearest(use, new_extents)
+            hiding = next((one for (one, _scope), extent in zip(old, old_extents, strict=True) if _reach(use, extent) < now), None)
+            if hiding is not None:
+                self._refuse(
+                    f"'{self.new_name}' is used at line {leaf.start_point[0] + 1} of {path}, and would mean the renamed "
+                    f"'{self.old_name}' of line {hiding.start_point[0] + 1} there. Choose another name."
+                )
 
     def notes(self) -> list[str]:
         """What the answer of the rename must say, each as one line."""

@@ -12,7 +12,7 @@ from types import SimpleNamespace
 import pytest
 from time_limit import ENOUGH_TIME
 
-from fastedit.inference.rename import do_rename_ast
+from fastedit.inference.rename import RenameAnalysisError, do_rename_ast
 
 pytestmark = pytest.mark.skipif(shutil.which("tldr") is None, reason="needs tldr")
 
@@ -332,8 +332,6 @@ def test_a_name_declared_in_a_group_is_taken(root, file):
     ("a.js", "if (x) {\n  const a = 1;\n} else {\n  const b = 2;\n}\n"),
     ("l.js", "for (let b = 0;;) {}\nfor (let a = 0;;) {}\n"),
     ("a.go", "package p\n\nfunc f() {\n\t{\n\t\ta := 1\n\t\t_ = a\n\t}\n\t{\n\t\tb := 2\n\t\t_ = b\n\t}\n}\n"),
-    ("d.js", "const a = 1;\nconst {k = b} = x;\n"),
-    ("a.py", "a = 1\nx.b, d[b] = 2, 3\n"),
 ])
 def test_a_name_in_another_block_or_place_is_no_hindrance(root, file, text):
     _write(root, {file: text})
@@ -385,3 +383,89 @@ def test_a_name_that_is_a_keyword_in_other_places_can_be_renamed(tmp_path):
     path = tmp_path / "Package.swift"
     path.write_text("let package = f()\nprint(package)\n")
     assert do_rename_ast(str(path), "package", "parcel")[0] == "let parcel = f()\nprint(parcel)\n"
+
+
+@pytest.mark.parametrize(("name", "text"), [
+    ("a.py", "g = 1\n\n\ndef k():\n    f = 2\n    return f\n"),  # the local one stands nearer
+    ("a.js", "const g = 1;\nfunction k() {\n  const f = 2;\n  return f;\n}\n"),
+    ("a.go", "package m\n\nvar g = 1\n\nfunc k() int {\n\tf := 2\n\treturn f\n}\n"),
+    ("a.go", "package m\n\nfunc k() T {\n\tf := 2\n\treturn T{g: f}\n}\n"),  # a field, not a variable
+    ("a.jsx", "const f = 2;\nexport const V = <A g={f.g} />;\n"),
+    ("a.php", "<?php\nfunction f() {}\n$g = f();\necho $g, A::$g;\n"),  # a variable, not a function
+    ("a.sh", "f=2\necho g $f\n"),  # text
+    ("a.rb", "f = 2\nk(g: f)\nx.g\n"),
+    ("a.py", "g = 1\n\n\ndef k(f):\n    return f\n\n\nk(f=g)\n"),  # the name of an argument
+    ("a.py", "def f():\n    return 'g'\n\n\nf()\n"),  # a text
+    ("a.cs", "class K {\n  void f() { f(); Show(\"g\"); }\n}\n"),
+    ("a.js", "const f = `g`;\nk(f, /g/);\n"),
+    ("a.py", "def f():\n    pass\n\n\nclass K:\n    def g(self):\n        f()\n    h = g\n\n    @g.setter\n    def z(self):\n        pass\n"),
+    ("a.cpp", "struct g {};\nstruct K : g {\n  int f() { return f(); }\n};\n"),  # the head of a class is not inside of it
+    ("a.cpp", "void f() {\n  typename T::template g<int> x;\n  f();\n}\n"),
+    ("a.c", "void k(void) {\n  struct f a;\n  struct f b;\n  g();\n}\n"),  # a use of the type `f`
+    ("a.rs", "fn f() {\n    g!(f());\n}\n"),  # a macro
+    ("a.swift", "class f {\n  enum g { case a }\n}\nextension f {\n  func k() -> g { g.a }\n}\n"),  # a member of the same class
+])
+def test_a_name_that_no_use_can_mix_up_may_be_taken(tmp_path, name, text):
+    path = tmp_path / name
+    path.write_text(text)
+    assert do_rename_ast(str(path), "f", "g")[1] >= 2
+
+
+@pytest.mark.parametrize(("name", "text"), [
+    ("a.py", "g = 1\n\n\ndef k():\n    f = 2\n    return g + f\n"),
+    ("a.js", "const g = 1;\nfunction k() {\n  const f = 2;\n  return g + f;\n}\n"),
+    ("a.py", "def k(items):\n    f = 2\n    return g(items) + f\n"),  # not declared here, as a builtin
+    ("a.js", "const f = 1;\nconst {k = g} = x;\n"),
+    ("a.py", "f = 1\nx.g, d[g] = 2, 3\n"),
+    ("a.go", "package m\n\nfunc k() M {\n\tf := 2\n\treturn map[int]int{g: f}\n}\n"),
+    ("a.sh", "f=2\necho $g $f\n"),  # a variable of the environment
+    ("a.php", "<?php\nfunction k($f) {\n  global $h;\n  return $f . $g;\n}\n"),
+    ("a.rb", "f = 2\ng\n"),
+    ("a.py", "class K:\n    def f(self):\n        pass\n\n    def k(self, x: g):\n        pass\n"),  # found in the class
+    ("a.cpp", "struct K {\n  void f();\n};\nvoid K::f() { g(); }\n"),
+    ("a.cpp", "struct K {\n  int& f();\n  int* h();\n};\nint& K::f() { return g(); }\n"),
+    ("a.cpp", "struct K {\n  void f();\n  int** h();\n};\nint** K::h() { return g(); }\n"),
+])
+def test_a_use_of_the_new_name_keeps_its_meaning(tmp_path, name, text):
+    path = tmp_path / name
+    path.write_text(text)
+    with pytest.raises(RenameAnalysisError, match="would mean the renamed"):
+        do_rename_ast(str(path), "f", "g")
+
+
+@pytest.mark.parametrize(("name", "text"), [
+    ("a.cpp", "class f {\n  f(int a) {}\n};\nclass g {\n  g() {}\n};\n"),
+    ("a.java", "class f { f(int a) {} }\nclass g { g() {} }\n"),
+    ("a.cs", "class f { f(int a) {} }\nclass g { g() {} }\n"),
+    ("a.kt", "class f(val x: Int)\nclass g(val y: String)\n"),
+    ("a.swift", "struct f {}\nfunc g() {}\n"),
+])
+def test_only_functions_are_overloads(tmp_path, name, text):
+    path = tmp_path / name
+    path.write_text(text)
+    with pytest.raises(RenameAnalysisError, match="is declared at line"):
+        do_rename_ast(str(path), "f", "g")
+
+
+@pytest.mark.parametrize(("name", "text", "allowed"), [
+    ("a.cpp", "struct g {\n  static int f();\n};\n", False),
+    ("a.cs", "class g {\n  int f() { return 1; }\n}\n", False),
+    ("a.java", "class g {\n  class f {}\n}\n", False),
+    ("a.java", "class g {\n  record f(int a) {}\n}\n", False),
+    ("a.cpp", "template<class T> struct g;\ntemplate<> struct g<int> {\n  struct f {};\n};\n", False),
+    ("a.cpp", "struct f {\n  int g();\n};\n", False),  # the class gets the name of its member
+    ("a.cs", "class f {\n  int g() { return 1; }\n}\n", False),
+    ("a.py", "class f:\n    def g(self):\n        pass\n", True),
+    ("a.java", "class g {\n  int f() { return 1; }\n}\n", True),
+    ("a.cpp", "namespace g {\nstruct f {};\n}\n", True),
+    ("a.cpp", "namespace g {\nvoid f();\n}\nvoid g::f() {}\n", True),
+    ("a.py", "class g:\n    def f(self):\n        pass\n", True),
+])
+def test_a_member_with_the_name_of_its_class(tmp_path, name, text, allowed):
+    path = tmp_path / name
+    path.write_text(text)
+    if allowed:
+        assert do_rename_ast(str(path), "f", "g")[1] >= 1
+        return
+    with pytest.raises(RenameAnalysisError, match="the class that holds"):
+        do_rename_ast(str(path), "f", "g")

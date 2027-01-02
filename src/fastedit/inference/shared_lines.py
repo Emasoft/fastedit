@@ -173,6 +173,17 @@ def _has_other_code(source: bytes, root, low: int, high: int, symbol: tuple[int,
     return bool(bytes(left).strip(_SEPARATORS))
 
 
+def _stands_alone(code: str, symbol: ASTNode) -> bool:
+    """Whether nothing but blanks and separators stands beside *symbol*. Saves the parse of a large file for most edits."""
+    if symbol.span is None or symbol.kind == "constant":  # a constant can be one name of several
+        return False
+    source, (start, end) = normalize_bare_cr_for_ast(code).encode(), symbol.span
+    while end > start and source[end - 1] in _BLANKS:
+        end -= 1
+    beside = source[_line_of(source, start)[1]:start] + source[end:_line_of(source, end)[2]]
+    return not beside.strip(_SEPARATORS)
+
+
 def _text_of(parsed, symbol: ASTNode, removing: bool = False) -> _Text | None:
     """The text of *symbol* when its first or last line holds other code; None when the lines are its own."""
     if parsed is None or symbol.span is None:
@@ -337,18 +348,19 @@ def _others(nodes: list[ASTNode], start: int, end: int, target: ASTNode | None =
 
 def replace_shared_symbol(
     code: str, snippet: str, replace: str, file_path: str, language: str | None, indent: int | None = None,
-    *, whole_lines: bool = False,
+    *, whole_lines: bool = False, nodes: list[ASTNode] | None = None, preserve_siblings: bool = False,
 ) -> tuple[str, str] | None:
     """``--replace`` of a symbol that does not have its lines for itself: only its own text changes.
 
     Returns the edited file and a note for the answer, or None when the symbol has its lines for itself, or when the
     edit with whole lines keeps the other code. With *whole_lines*, a class may not lose other lines than it gains, as
-    when its lines are its own (issue #111).
+    when its lines are its own (issue #111). With *preserve_siblings* it keeps the members that the snippet leaves out.
 
     Raises:
         ValueError: The snippet is not the whole symbol, or the result would not keep the rest as it is.
     """
     from .chunked_merge import (
+        _merge_preserve_siblings,
         _new_parse_error,
         _refuse_lost_methods,
         _strip_leading_doc_duplicate,
@@ -362,9 +374,9 @@ def replace_shared_symbol(
     language = canonical_language_name(language) if language else detect_language(file_path)
     if language is None:
         return None
-    nodes = get_ast_map_from_source(code, file_path, language) or []
+    nodes = (get_ast_map_from_source(code, file_path, language) if nodes is None else nodes) or []
     target = _resolve_symbol(replace, nodes)
-    if target is None:
+    if target is None or _stands_alone(code, target):
         return None
     parsed_code = _parse(code, language)
     text = _text_of(parsed_code, target)
@@ -393,7 +405,8 @@ def replace_shared_symbol(
             or not any(node.name == target.name for node in get_ast_map_from_source(snippet, file_path, language) or [])
         )
 
-    if indent is not None or snippet_has_keep_marker(snippet, function, language):
+    # With preserve_siblings a keep-marker says nothing more, so the merge of the class drops it.
+    if indent is not None or not preserve_siblings and snippet_has_keep_marker(snippet, function, language):
         if whole_lines_keep_the_rest():
             return None
         raise ValueError(refusal)
@@ -407,6 +420,13 @@ def replace_shared_symbol(
     alone = (
         source[:text.start - before] + b" " * before + source[text.start:text.end] + source[text.end + behind:]
     ).decode()
+    if preserve_siblings:
+        # The members keep their indentation when the class has that of its line, not one as wide as the code in front.
+        margin = text.before[:len(text.before) - len(text.before.lstrip(" \t"))].encode()
+        on_its_own = (source[:text.start - before] + margin + source[text.start:text.end] + source[text.end + behind:]).decode()
+        whole = split_lines_keepends(_merge_preserve_siblings(on_its_own, stripped, file_path, replace, language).merged_code)
+        behind_it = len(split_lines_keepends(on_its_own)) - target.line_end
+        stripped = "".join(whole[target.line_start - 1:len(whole) - behind_it])
     for candidate in _candidates(stripped, text):
         if not candidate.strip():
             continue

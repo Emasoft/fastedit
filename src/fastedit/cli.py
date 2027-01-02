@@ -744,7 +744,9 @@ def _try_deterministic_replace(path, original_code, original_lines, snippet, rep
         )
         sys.exit(1)
     from .inference.shared_lines import replace_shared_symbol
-    shared = replace_shared_symbol(original_code, snippet, replace_sym, str(path), language, indent=indent_override)
+    shared = replace_shared_symbol(
+        original_code, snippet, replace_sym, str(path), language, indent=indent_override, nodes=ast_nodes,
+    )
     if shared is not None:  # whole lines would take other code with them (issue #247)
         return ChunkedMergeResult(
             merged_code=shared[0], parse_valid=True, chunks_used=0, chunk_regions=[], model_tokens=0, latency_ms=0.0,

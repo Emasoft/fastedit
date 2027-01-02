@@ -49,14 +49,14 @@ def test_replace_keeps_the_condition():
     assert chunked_merge(IF, new, "a.rb", _no_model, language="ruby", replace="A.f").merged_code == IF.replace("    1\n", "    3\n")
 
 
-@pytest.mark.parametrize(("name", "language", "source", "after"), [
+@pytest.mark.parametrize(("name", "language", "source", "after", "reason"), [
     # The grammar of C takes the class head for a declaration of its own. `--after` wrote between it and its `{`.
-    ("a.h", "c", "class X W : public A, public B\n{\n};\n", "X"),
-    ("a.h", "c", "class API W : public A\n{\n  int a;\n};\n", "API"),
-    ("a.cpp", "cpp", "CHECK(sizeof(struct a) <=\n      sizeof(struct b));\n", "a"),
+    ("a.h", "c", "class X W : public A, public B\n{\n};\n", "X", "cannot be read"),
+    ("a.h", "c", "class API W : public A\n{\n  int a;\n};\n", "API", "cannot be read"),
+    ("a.cpp", "cpp", "CHECK(sizeof(struct a) <=\n      sizeof(struct b));\n", "a", "goes on below"),
 ])
-def test_no_line_between_the_parts_of_a_statement(name, language, source, after):
-    with pytest.raises(ValueError, match="goes on below|cannot be read"):
+def test_no_line_between_the_parts_of_a_statement(name, language, source, after, reason):
+    with pytest.raises(ValueError, match=reason):
         chunked_merge(source, "int z;\n", name, _no_model, language=language, after=after)
 
 
@@ -64,3 +64,17 @@ def test_a_line_below_a_loop_on_one_line():
     source = "TEST_CASE(\"t\") {\n  for (int i = 0; i < 5; ++i) use(i);\n  end();\n}\n"
     result = chunked_merge(source, "int z;\n", "a.cpp", _no_model, language="cpp", after="i")
     assert "use(i);\n\n  int z;\n\n  end();" in result.merged_code
+
+
+@pytest.mark.parametrize("new", [
+    "class C {\n  int a() { return 9; }\n}\n",
+    "class C {\n  int a() { return 9; }\n  // ... existing code ...\n}\n",
+    "class E {\n  int a() { return 9; }\n}\n",
+])
+@pytest.mark.parametrize(("front", "behind"), [("", " class D {}"), ("class D {} ", ""), ("class B {} ", " class D {}")])
+def test_members_that_the_snippet_leaves_out_are_kept(new, front, behind):
+    source = f"{front}class C {{\n  int a() {{ return 1; }}\n  int b() {{ return 2; }}\n}}{behind}\nclass F {{}}\n"
+    result = chunked_merge(source, new, "C.java", _no_model, language="java", replace="C", preserve_siblings=True).merged_code
+    assert result.startswith(f"{front}{new[:9]}\n") and result.endswith(f"\n}}{behind}\nclass F {{}}\n")
+    assert "return 9" in result and "return 1" not in result and "existing" not in result
+    assert result.count("  int b() { return 2; }\n") == 1
