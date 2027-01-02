@@ -439,16 +439,19 @@ class _File:
             return []
         holder = self.class_around(leaf)
         if self.language == "python" and holder is not None:  # seen in the class below its place, but not inside of methods
+            body, above, place = self.body_of(holder), leaf.parent, leaf.end_byte
+            while above is not None and above != body:  # a statement sets it at its end; a loop comes back to its start
+                if above.type in ("for_statement", "while_statement"):
+                    place = above.start_byte
+                elif self.holds_names(above) or above.type in ("decorated_definition", "expression_statement"):
+                    place = above.end_byte
+                above = above.parent
             found = []
-            for child in self.body_of(holder).named_children:
-                if child.end_byte <= leaf.start_byte:
-                    continue
+            for child in body.named_children:
                 inner = child.child_by_field_name("definition") or child
-                start, end = child.start_byte, self.body_of(inner).start_byte if self.holds_names(inner) else child.end_byte
-                # The statement that sets the name; only a loop comes back to what stands above it.
-                if start <= leaf.start_byte and child.type not in ("for_statement", "while_statement"):
-                    start = child.end_byte if self.holds_names(inner) or child.type == "expression_statement" else leaf.end_byte
-                found.append((start, end))
+                end = self.body_of(inner).start_byte if self.holds_names(inner) else child.end_byte
+                if end > place:
+                    found.append((max(child.start_byte, place), end))
         elif self.language not in _FINDS_MEMBERS:
             found = []
         elif holder is None or self.scope_name(holder) not in (scope[2], None):  # `void A::f() {}` in C++
