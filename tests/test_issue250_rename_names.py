@@ -396,6 +396,12 @@ def test_a_name_that_is_a_keyword_in_other_places_can_be_renamed(tmp_path):
     ("a.rb", "f = 2\nk(g: f)\nx.g\n"),
     ("a.py", "g = 1\n\n\ndef k(f):\n    return f\n\n\nk(f=g)\n"),  # the name of an argument
     ("a.py", "g = 1\n\n\nclass K:\n    x = g\n    f = 2\n    y = f\n"),  # a class body runs in order
+    ("a.py", "x = [f for f in range(2)]\nprint(g)\n"),  # the name of a comprehension is its own
+    ("a.py", "x = [g for g in range(2)]\nf = 1\nprint(f)\n"),
+    ("a.py", "k = lambda f: f\nprint(g)\n"),
+    ("a.py", "k = lambda: (f := 1) + f\nprint(g)\n"),  # `:=` in a lambda stays in it
+    ("a.py", "def a():\n    f = 0\n    def c():\n        nonlocal f\n        f = 2\n    c()\n    return f\n\n\ndef b():\n    return g\n"),
+    ("a.js", "{\n  let g = 1;\n}\n{\n  let f = 2;\n  f = 3;\n}\n"),
     ("a.py", "g = 1\n\n\nclass K:\n    f = g\n    y = f\n"),
     ("a.py", "g = 1\n\n\nclass K:\n    if g:\n        x = g\n        for i in range(2):\n            f = 2\n    y = f\n"),  # above the loop
     ("a.py", "def f():\n    return 'g'\n\n\nf()\n"),  # a text
@@ -426,6 +432,13 @@ def test_a_name_that_no_use_can_mix_up_may_be_taken(tmp_path, name, text):
     ("a.php", "<?php\nfunction k($f) {\n  global $h;\n  return $f . $g;\n}\n"),
     ("a.rb", "f = 2\ng\n"),
     ("a.py", "class K:\n    def f(self):\n        pass\n\n    def k(self, x: g):\n        pass\n"),  # found in the class
+    ("a.py", "def k():\n    global f\n    f = 2\n\n\nk()\nprint(g)\n"),  # set for the whole module
+    ("a.py", "def a():\n    f = 0\n    def b():\n        def c():\n            nonlocal f\n            f = 2\n        c()\n        return g\n    return b()\n"),
+    ("a.py", "class K:\n    global f\n    f = 2\n\n\nprint(g)\n"),
+    ("a.py", "x = [(f := i) for i in range(2)]\nprint(g)\n"),  # `:=` binds outside of the comprehension
+    ("a.php", "<?php\nfunction k() {\n  global $f;\n  $f = 2;\n}\nk();\necho $g;\n"),
+    ("a.js", "try { f = 1; } catch (e) {}\nconsole.log(g);\n"),  # without a declaration it is set for the whole script
+    ("a.js", "function k() {\n  if (x) { f = 1; }\n}\nconsole.log(f, g);\n"),
     ("a.py", "g = 1\n\n\nclass K:\n    f = 2\n    x = g\n"),
     ("a.py", "g = 1\n\n\nclass K:\n    for i in range(2):\n        x = g\n        f = 2\n"),  # read again in the second round
     ("a.py", "g = 1\n\n\nclass K:\n    if True:\n        for i in range(2):\n            x = g\n            f = 2\n"),
@@ -482,3 +495,47 @@ def test_a_member_with_the_name_of_its_class(tmp_path, name, text, renamed):
         return
     with pytest.raises(RenameAnalysisError, match="the class that holds"):
         do_rename_ast(str(path), "f", "g")
+
+
+@pytest.mark.parametrize(("name", "text"), [
+    ("a.js", "try { g = 1; } catch (e) {}\nconsole.log(f);\nf();\n"),  # the other name is set for the whole script
+    ("a.js", "function k() {\n  { g = 1; }\n}\nlet f = 2;\nconsole.log(f);\n"),
+])
+def test_a_name_set_without_a_declaration_is_taken(tmp_path, name, text):
+    path = tmp_path / name
+    path.write_text(text)
+    with pytest.raises(RenameAnalysisError, match="is declared at line"):
+        do_rename_ast(str(path), "f", "g")
+
+
+@pytest.mark.parametrize("between", ["g = 1", "g = [f for f in range(2)]"])
+def test_nonlocal_sets_the_name_of_the_function_that_has_it(tmp_path, between):
+    text = (
+        f"def a():\n    f = 0\n    def b():\n        {between}\n        def c():\n            nonlocal f\n            f = 2\n"
+        "            return f\n        return c(), g\n    return b()\n"
+    )
+    path = tmp_path / "a.py"
+    path.write_text(text)
+    with pytest.raises(RenameAnalysisError, match="'g' is declared at line 4"):
+        do_rename_ast(str(path), "f", "g")
+
+
+@pytest.mark.parametrize(("name", "text", "line"), [
+    ("a.js", "const o = {f: 101, k: 1};\nconsole.log(o.g);\n", 2),
+    ("a.py", "class K:\n    def f(self):\n        return 1\n\n\nprint(x.g())\n", 6),
+    ("a.py", "class K:\n    def __init__(self):\n        self.f = 1\n\n\nprint(x.g)\n", 6),
+])
+def test_a_member_that_gets_a_name_read_as_a_member_is_named(tmp_path, name, text, line):
+    path = tmp_path / name
+    path.write_text(text)
+    notes: list[str] = []
+    do_rename_ast(str(path), "f", "g", notes=notes)
+    assert any(f"'g' is read as a member at line {line}" in note for note in notes), notes
+
+
+def test_no_such_note_for_a_plain_name(tmp_path):
+    path = tmp_path / "a.js"
+    path.write_text("const f = 1;\nconsole.log(o.g, f);\n")
+    notes: list[str] = []
+    do_rename_ast(str(path), "f", "g", notes=notes)
+    assert notes == []

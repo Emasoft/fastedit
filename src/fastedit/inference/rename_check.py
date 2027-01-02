@@ -160,6 +160,20 @@ _BLOCKS = {
     "rust": ("block", "for_expression", "match_arm"),
 }
 _MEMBER_OF = (b".", b"->", b"::")
+# Expressions with names of their own, which are in no table of functions; True where `:=` binds outside of them.
+_OWN_SCOPES = {"python": {
+    "list_comprehension": True, "set_comprehension": True, "dictionary_comprehension": True, "generator_expression": True,
+    "lambda": False,
+}}
+# Statements of a function that declare their names for the whole file, and for the function around it that has them.
+_SENT_TO_THE_TOP = {"python": ("global_statement",), "php": ("global_declaration",)}
+_SENT_OUTSIDE = {"python": ("nonlocal_statement",)}
+# The names of a key of an object or of a field, which are in no scope.
+_MEMBER_LEAVES = frozenset({"property_identifier", "field_identifier", "shorthand_property_identifier", "hash_key_symbol"})
+# What gives a name to a block of JavaScript; `var` and a name that is only set belong to the function or the script.
+_JS_LEXICAL = frozenset({
+    "lexical_declaration", "class_declaration", "function_declaration", "generator_function_declaration", "catch_clause",
+})
 # Names of a member, of a key or of a label, and the inside of a text or comment. No scope is searched for them.
 _NEVER_LOOKED_UP = re.compile(
     r"^(property_identifier|field_identifier|statement_identifier|label_name)$|symbol|string|str_text|content|comment|text$|regex|heredoc"
@@ -178,6 +192,8 @@ class _File:
         self._fields: dict[int, dict[int, str | None]] = {}
         self._named: dict[tuple[int, str], object] = {}
         self._parts: dict | None = None
+        self._sent: dict[tuple, set[bytes]] = {}
+        self._only_set: dict[bytes, bool] = {}
 
     def at(self, place: int, name: str):
         """The smallest node around *name* at the byte *place*."""
@@ -325,18 +341,76 @@ class _File:
         # A bare call in Ruby reads the keyword; only one with a receiver reads the method.
         return field != "method" or above.child_by_field_name("receiver") is not None
 
+    def sent(self, holder, table: dict) -> set[bytes]:
+        """The names that a statement of the function or class *holder* declares for a scope outside of it."""
+        kinds = table.get(self.language, ())
+        if not kinds:
+            return set()
+        key = holder.id, kinds
+        if key not in self._sent:
+            names, waiting = set(), list(holder.children)
+            while waiting:
+                node = waiting.pop()
+                if node.type in kinds:
+                    names.update(part.text for part in self.leaves_of(node))
+                elif not self.holds_names(node):
+                    waiting.extend(node.children)
+            self._sent[key] = names
+        return self._sent[key]
+
+    def set_in(self, holder) -> set[bytes]:
+        """The names that the function *holder* has for itself: its parameters and what its own statements set."""
+        key = holder.id, "set"
+        if key not in self._sent:
+            names, waiting = set(), list(holder.children)
+            while waiting:
+                node = waiting.pop()
+                if not node.child_count and node.is_named and self.declares(node):
+                    names.add(node.text)
+                elif not self.holds_names(node) and node.type not in _OWN_SCOPES.get(self.language, ()):
+                    waiting.extend(node.children)
+            outside = self.sent(holder, _SENT_OUTSIDE) | self.sent(holder, _SENT_TO_THE_TOP)
+            self._sent[key] = names - outside
+        return self._sent[key]
+
+    def is_set_there(self, leaf) -> bool:
+        """Whether *leaf* is a name that an assignment sets, with no word that declares it."""
+        above = leaf.parent
+        while above.parent is not None and _GROUPS.search(above.type):
+            above = above.parent
+        return leaf.type == "identifier" and above.type == "assignment_expression"
+
+    def is_only_set(self, leaf) -> bool:
+        """Whether no statement of the file declares the name of *leaf*: JavaScript then sets it for the whole script."""
+        if not self.is_set_there(leaf):
+            return False
+        if leaf.text not in self._only_set:
+            name = leaf.text.decode("utf-8", errors="replace")
+            self._only_set[leaf.text] = all(self.is_set_there(one) for one in self.declarations(name))
+        return self._only_set[leaf.text]
+
+    def leaves_of(self, node):
+        waiting = [node]
+        while waiting:
+            node = waiting.pop()
+            if not node.child_count and node.is_named:
+                yield node
+            waiting.extend(node.children)
+
     def is_own_block(self, node, leaf) -> bool:
         """Whether the name *leaf* is gone after the block *node*. The body of a function is no such block."""
         if node.type not in _BLOCKS.get(self.language, ()) or self.holds_names(node.parent):
             return False
-        while self.language in _JAVASCRIPT_LIKE:  # a `var` belongs to the whole function
+        lexical = self.language not in _JAVASCRIPT_LIKE
+        while not lexical:  # a `var` belongs to the whole function, and so does a name that is set without a declaration
             kind = leaf.child_by_field_name("kind")
             if leaf.type == "variable_declaration" or kind is not None and kind.type == "var":
                 return False
+            lexical = leaf.type in _JS_LEXICAL or kind is not None
             if leaf == node:
                 break
             leaf = leaf.parent
-        return True
+        return lexical
 
     def class_around(self, leaf):
         """The class whose member the name *leaf* is, or None."""
@@ -372,6 +446,12 @@ class _File:
         owner = leaf.parent.child_by_field_name("scope")
         if owner is not None and leaf.parent.child_by_field_name("name") == leaf:  # `void A::f() {}` in C++ belongs to A
             return variable, "class", owner.text.decode("utf-8", errors="replace")
+        if self.language in _JAVASCRIPT_LIKE and self.is_only_set(leaf):
+            return variable, "top"
+        # A name that `:=` binds in a comprehension of Python belongs to the scope around it.
+        leaks = leaf.parent.type in _DECLARING_EXPRESSIONS
+        own_scopes = [kind for kind, open_to_it in _OWN_SCOPES.get(self.language, {}).items() if not (leaks and open_to_it)]
+        outside = False  # after `nonlocal a`: the next function that has the name holds it
         node = leaf.parent
         while node is not None:
             kind = self.holds_names(node)
@@ -380,10 +460,16 @@ class _File:
                 if receiver is not None:
                     owner = re.sub(r"\[.*", "", receiver.text.decode("utf-8", errors="replace").strip("()")).split()[-1]
                     return variable, "class", owner.lstrip("*")
-            elif kind == "function":
-                return variable, kind, node.start_byte, node.end_byte
-            elif self.is_own_block(node, leaf):
+            elif (kind or node.parent is None) and leaf.text in self.sent(node, _SENT_TO_THE_TOP):
+                return variable, "top"  # `global a` in Python and PHP
+            elif kind == "function" and leaf.text in self.sent(node, _SENT_OUTSIDE):
+                outside = True
+            elif kind == "function" and outside and leaf.text not in self.set_in(node):
+                pass
+            elif kind == "function" or node.type in own_scopes or self.is_own_block(node, leaf):
                 return variable, "function", node.start_byte, node.end_byte
+            elif kind == "class" and outside:
+                pass  # `nonlocal` looks at functions only
             elif kind == "class":
                 return variable, kind, self.scope_name(node) or node.start_byte  # blocks without a name are apart
             node = node.parent
@@ -682,6 +768,14 @@ class RenameCheck:
                 "Rename that one first, or choose another name."
             )
 
+        # A renamed member can be what a read of the new name after a `.` finds now: only types could tell.
+        if any(scope[1] == "class" or leaf.type in _MEMBER_LEAVES for leaf, scope in old):
+            read = next((leaf for leaf in before.leaves(self.new_name) if before.is_member_access(leaf.start_byte)), None)
+            if read is not None:
+                self._notes.append(
+                    f"'{self.new_name}' is read as a member at line {read.start_point[0] + 1} of {path} already, and the "
+                    f"renamed member '{self.old_name}' has that name now. Check that place."
+                )
         # A use of the new name must not find the renamed one: `g = 1`, and in a function `f = 2` above `return g`.
         taken = {leaf.start_byte for leaf, _scope in new}
         for leaf in before.leaves(self.new_name):
