@@ -461,14 +461,23 @@ class _File:
 
     def may_not_be_named_as(self, leaf, scope: tuple, name: str) -> bool:
         """Whether *name* is the class around *leaf*, in a language that refuses such a member."""
-        if scope[1] != "class" or re.sub(r"<.*", "", str(scope[2])) != name or self.language not in ("cpp", "c_sharp", "java"):
+        if scope[1] != "class" or self.language not in ("cpp", "c_sharp", "java"):
+            return False
+        if self.language == "java":  # only a class, but it may have the name of no class around it
+            if not re.search(r"(class|record|interface|enum|type)_declaration$", leaf.parent.type):
+                return False
+            above = leaf.parent.parent
+            while above is not None:
+                if self.holds_names(above) == "class" and self.scope_name(above) == name:
+                    return True
+                above = above.parent
+            return False
+        if re.sub(r"<.*", "", str(scope[2])) != name:
             return False
         holder = self.class_around(leaf)
         if holder is None:  # `void A::f() {}` in C++, where A can be a namespace too
             holder = next((d for d in map(self.definition, self.leaves(name)) if d is not None), None)
-        if holder is not None and "namespace" in holder.type:
-            return False
-        return self.language != "java" or re.search(r"(class|record|interface|enum|type)_declaration$", leaf.parent.type) is not None
+        return holder is None or "namespace" not in holder.type
 
     def is_bare_use(self, leaf) -> bool:
         """Whether *leaf*, which declares nothing, is looked up in the scopes around it."""

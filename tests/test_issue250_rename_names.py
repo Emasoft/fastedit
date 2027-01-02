@@ -447,25 +447,28 @@ def test_only_functions_are_overloads(tmp_path, name, text):
         do_rename_ast(str(path), "f", "g")
 
 
-@pytest.mark.parametrize(("name", "text", "allowed"), [
-    ("a.cpp", "struct g {\n  static int f();\n};\n", False),
-    ("a.cs", "class g {\n  int f() { return 1; }\n}\n", False),
-    ("a.java", "class g {\n  class f {}\n}\n", False),
-    ("a.java", "class g {\n  record f(int a) {}\n}\n", False),
-    ("a.cpp", "template<class T> struct g;\ntemplate<> struct g<int> {\n  struct f {};\n};\n", False),
-    ("a.cpp", "struct f {\n  int g();\n};\n", False),  # the class gets the name of its member
-    ("a.cs", "class f {\n  int g() { return 1; }\n}\n", False),
-    ("a.py", "class f:\n    def g(self):\n        pass\n", True),
-    ("a.java", "class g {\n  int f() { return 1; }\n}\n", True),
-    ("a.cpp", "namespace g {\nstruct f {};\n}\n", True),
-    ("a.cpp", "namespace g {\nvoid f();\n}\nvoid g::f() {}\n", True),
-    ("a.py", "class g:\n    def f(self):\n        pass\n", True),
+@pytest.mark.parametrize(("name", "text", "renamed"), [  # how many names change, or 0 when the rename is refused
+    ("a.cpp", "struct g {\n  static int f();\n};\n", 0),
+    ("a.cs", "class g {\n  int f() { return 1; }\n}\n", 0),
+    ("a.java", "class g {\n  class f {}\n}\n", 0),
+    ("a.java", "class g {\n  class m {\n    class f {}\n  }\n}\n", 0),  # Java asks every class around it
+    ("a.java", "class f {\n  class m {\n    class g {}\n  }\n}\n", 0),
+    ("a.java", "class g {\n  record f(int a) {}\n}\n", 0),
+    ("a.cpp", "template<class T> struct g;\ntemplate<> struct g<int> {\n  struct f {};\n};\n", 0),
+    ("a.cpp", "struct f {\n  int g();\n};\n", 0),  # the class gets the name of its member
+    ("a.cs", "class f {\n  int g() { return 1; }\n}\n", 0),
+    ("a.py", "class f:\n    def g(self):\n        pass\n", 1),
+    ("a.java", "class g {\n  int f() { return 1; }\n}\n", 1),
+    ("a.cpp", "struct g {\n  struct m {\n    int f();\n  };\n};\n", 1),
+    ("a.cpp", "namespace g {\nstruct f {};\n}\n", 1),
+    ("a.cpp", "namespace g {\nvoid f();\n}\nvoid g::f() {}\n", 2),
+    ("a.py", "class g:\n    def f(self):\n        pass\n", 1),
 ])
-def test_a_member_with_the_name_of_its_class(tmp_path, name, text, allowed):
+def test_a_member_with_the_name_of_its_class(tmp_path, name, text, renamed):
     path = tmp_path / name
     path.write_text(text)
-    if allowed:
-        assert do_rename_ast(str(path), "f", "g")[1] >= 1
+    if renamed:
+        assert do_rename_ast(str(path), "f", "g")[1] == renamed
         return
     with pytest.raises(RenameAnalysisError, match="the class that holds"):
         do_rename_ast(str(path), "f", "g")
