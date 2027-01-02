@@ -299,7 +299,7 @@ def test_the_start_marker_of_another_part_stays(run, one, two):
     assert run(source, "delete", "A", "--force")[:2] == (0, f"<!-- BEGIN {one} -->\n\n{rest}")
 
 
-@pytest.mark.parametrize("shape", ["starts above, ends in order", "starts above, ends reversed", "starts in the section", "tags above", "tags with text"])
+@pytest.mark.parametrize("shape", ["starts above, ends in order", "starts above, ends reversed", "starts in the section", "tags above", "tags with text", "starts in a summary"])
 def test_the_work_grows_evenly(shape):
     """Counted in executed lines, so a busy machine does not matter: for each row all open tags were counted again once."""
     from fastedit.inference import html_pairs
@@ -312,6 +312,7 @@ def test_the_work_grows_evenly(shape):
             "starts above, ends reversed": [*starts, A, *ends[::-1], B],
             "starts in the section": [A, *starts, B, *ends[::-1]],
             "tags with text": [A, *["<div>\n\nx\n"] * many, B, *["</div>\n"] * many],
+            "starts in a summary": [A, "<summary>\n", *starts, "x\n\n</summary>\n", B, *ends[::-1]],
             "tags above": [*["<div>\n"] * many, A, *["</div>\n"] * many, B],
         }[shape])
         lines = 0
