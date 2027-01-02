@@ -4,7 +4,7 @@ title: Issue 257 edit after the last member of a class leaves a blank line befor
 column: testing
 status: tasked
 created: 2027-01-02T01:42:36+0100
-updated: 2027-01-02T02:37:27+0100
+updated: 2027-01-02T02:48:20+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix
@@ -15,6 +15,7 @@ mandated-by: none
 approved: true
 approval-judge: main-agent@fastedit
 approval-datetime: 2027-01-02T01:42:36+0100
+implementation-commits: [6c8629e]
 ---
 
 # Issue 257 edit after the last member of a class leaves a blank line before the closing brace
@@ -31,3 +32,7 @@ Issue https://github.com/Emasoft/fastedit/issues/257. No empty line before the c
 ## Checks
 
 - [ ] The new tests pass, the full suite passes on the merged commit, and it is on main
+
+## Result
+
+6c8629e: no blank line is added when the next line closes the block. One that the file has stays.

@@ -4,7 +4,7 @@ title: Issue 256 edit after-imports finds no imports in Go, Java, Rust, Ruby and
 column: testing
 status: tasked
 created: 2027-01-02T01:42:32+0100
-updated: 2027-01-02T02:37:25+0100
+updated: 2027-01-02T02:48:20+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix
@@ -15,6 +15,7 @@ mandated-by: none
 approved: true
 approval-judge: main-agent@fastedit
 approval-datetime: 2027-01-02T01:42:32+0100
+implementation-commits: [6c8629e]
 ---
 
 # Issue 256 edit after-imports finds no imports in Go, Java, Rust, Ruby and others
@@ -31,3 +32,7 @@ Issue https://github.com/Emasoft/fastedit/issues/256. The new line goes below th
 ## Checks
 
 - [ ] The new tests pass, the full suite passes on the merged commit, and it is on main
+
+## Result
+
+6c8629e: 14 more languages, looked up only when an edit names the imports, so the symbol map is the same as before. New lines go below the first run of imports at the top level. Not found: imports inside of the include guard of a C header and inside of a PHP namespace with braces; the edit is refused then. Dart, R, Solidity, Objective-C and SCSS were in the first draft and are out, because fastedit does not know their files.
