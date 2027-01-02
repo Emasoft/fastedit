@@ -4,7 +4,7 @@ title: Issue 248 edit --after-imports writes into an if or try block that holds 
 column: dev
 status: tasked
 created: 2027-01-02T00:35:08+0100
-updated: 2027-01-02T02:37:30+0100
+updated: 2027-01-02T03:52:16+0100
 current-owner: main-agent@fastedit
 created-by: main-agent@fastedit
 task-type: bugfix
@@ -33,3 +33,7 @@ Issue https://github.com/Emasoft/fastedit/issues/248. What it expects holds, and
 - [ ] The new tests pass, and they fail on the code before
 - [ ] The full suite passes on the commit that is merged
 - [ ] The commit is on main
+
+## Design
+
+To decide with this issue: in Python, JavaScript and TypeScript the block of imports reaches down to the last import above the first definition. With a statement between, as in 'import a', 'start()', 'import b', a new line goes below 'import b', too late for start(). The other languages take the first run since 948980b.
