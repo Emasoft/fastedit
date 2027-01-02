@@ -248,3 +248,12 @@ def test_delete_does_not_turn_an_indented_heading_into_list_text(tmp_path: Path)
 def test_the_level_of_a_heading_is_read_with_the_line_model_of_the_file(heading: str, level: int) -> None:
     # str.splitlines() also ends a line at U+2028 and at a form feed, so a "#" heading with one of them counted as underlined.
     assert _markdown_heading_depth(heading) == level
+
+
+@pytest.mark.parametrize("mark", ["\u2028", "\u2029", "\x0c", "\x0b", "\x85", "\x1c", "\x1d", "\x1e"])
+def test_after_a_hash_heading_with_a_line_mark_in_its_text(tmp_path: Path, mark: str) -> None:
+    # Counted with str.splitlines(), the "#" heading looked underlined, and a deeper heading went behind its whole section.
+    file = _file(tmp_path, f"# A{mark}B\n\ntext\n\n# Z\n\nz\n")
+    done = _cli(tmp_path, "edit", str(file), "--after", f"A{mark}B", "--snippet", "## new part\n\nn")
+    assert done.returncode == 0, done.stderr
+    assert file.read_bytes().decode() == f"# A{mark}B\n## new part\n\nn\n\ntext\n\n# Z\n\nz\n"
